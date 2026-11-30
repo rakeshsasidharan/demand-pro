@@ -136,7 +136,7 @@ one now means a spec revision plus updates to the issues that depend on it.
 | D15 | Measure not defined over a row dimension | **Decided** | Example: Price is defined over Product × Time, and the worksheet rows nest Product > Location. Price is shown under each Location row with its **product-level value**, a "not by Location" indicator, and muted styling. Editing it edits the product-level value. A worksheet option can hide such rows instead. |
 | D16 | Model changes once data exists | **Decided** | Allowed: renaming, adding members, re-parenting members, adding levels below the leaf level, adding measures. **Blocked while values exist:** removing a dimension from a measure or cube, deleting a member that has values, and changing the time configuration type. Extending the time horizon is always allowed. |
 | D17 | Valid combinations | **Decided** | Each cube stores an explicit **intersection set**: the valid leaf member combinations, such as a product-location assortment. Only valid intersections hold values, appear in rows, and receive spread values. |
-| D18 | Hosting | **Decided** | **AWS serverless, `us-west-2` (Oregon), single region.** Nothing bills compute while idle. The region is a CDK context parameter (`region`), so no code depends on it. Three environments: `dev`, `staging`, `prod`, each in its own AWS account. Full design in §15. |
+| D18 | Hosting | **Decided** | **AWS serverless, `us-west-2` (Oregon), single region.** Nothing bills compute while idle. The region is a CDK context parameter (`region`), so no code depends on it. Three environments, `dev`, `staging` and `prod`, all in **one AWS account** (decided 2026-11-29, to get CI/CD running sooner). They are separated by environment-prefixed stack and resource names and by environment-scoped IAM. GitHub Environments gate promotion to staging and prod. Full design in §15. |
 
 ---
 
@@ -1142,13 +1142,16 @@ These are list-price estimates, to be checked in the AWS Pricing Calculator.
 
 | Scenario | Estimate |
 |---|---|
-| **Idle month**, per environment: Route 53 zone USD 0.50, 3 secrets USD 1.20, Aurora storage and backups for a few GB ~USD 0.50, S3 under USD 0.10, plus about USD 1 of alarms in prod only | **≈ USD 2–3.5 per environment**, about USD 8 for all three |
+| **Idle month**, per environment: 3 secrets USD 1.20, Aurora storage and backups for a few GB ~USD 0.50, S3 under USD 0.10, plus about USD 1 of alarms in prod only. No new hosted zones: records go into the existing `rpillai.dev` zone (§15.14). | **≈ USD 1.5–3 per environment**, about USD 6 for all three |
 | **Typical prod month**: 5 planners, about 4 active hours a day, 22 days. Aurora about 90 h × ~1 ACU at ~USD 0.12/ACU-hour ≈ USD 11. Lambda, API Gateway and CloudFront stay mostly within the free tier or under USD 3. | **≈ USD 15–25** |
 | Heavier use | Grows roughly linearly with active hours. The biggest variable is the ACU-hours Aurora uses while awake. |
 
 **Guards:**
-- An AWS Budgets alert per account: USD 30 for prod, USD 10 each for staging
-  and dev.
+- **AWS Budgets** (one account):
+  - An account-wide alert at USD 50.
+  - Per-environment alerts filtered by the `demandpro:environment` cost
+    allocation tag: USD 30 for prod, USD 10 each for staging and dev. Every
+    resource carries the tag, which is activated once in Billing.
 - Lambda reserved concurrency and API Gateway throttling put a ceiling on
   "denial of wallet" traffic.
 
@@ -1173,11 +1176,30 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
 | `NetworkStack` | us-west-2 | VPC, private isolated subnets, S3 gateway endpoint, security groups |
 | `DataStack` | us-west-2 | Aurora Serverless v2 cluster (IAM auth, AWS-managed encryption, RDS-managed master secret). S3 buckets: `web`, `imports` (30-day lifecycle), and `snapshots` (7-day lifecycle). All buckets block public access and use SSE-S3. |
 | `AppStack` | us-west-2 | Lambdas (`api`, `auth`, `import`, `snapshot`, `migrate`) with a `live` alias each, HTTP API, CloudFront distribution and OAC, Route 53 alias records, S3 event notifications, SSM access parameters (created empty and retained), secrets |
-| `ObservabilityStack` | us-west-2 | Dashboard, alarms, SNS topic, budget |
+| `ObservabilityStack` | us-west-2 | Dashboard, alarms, SNS topic, budgets |
+| `DeployAccessStack` | us-west-2 | Shared by all environments: the single deploy role (§15.9). It **imports** the account's existing GitHub OIDC provider and never creates or deletes it. |
+
+**Environment isolation in a single account:**
+- Every environment-specific stack is deployed once per environment, named
+  `DemandPro-<env>-<Stack>`, for example `DemandPro-prod-Data`.
+- Every resource name starts with `demandpro-<env>-`. Parameter and secret
+  paths are `/demandpro/<env>/…` and `demandpro/<env>/…`.
+- Every resource is tagged `demandpro:environment=<env>`.
+- Each environment has its own VPC, Aurora cluster, buckets, Lambdas, HTTP
+  API and CloudFront distribution. **Nothing that holds data is shared
+  between environments.**
+- IAM grants are scoped to the environment's own resource ARNs. For
+  example, a `dev` Lambda's role can never read `demandpro-prod-*` buckets,
+  prod secrets or the prod database.
+- Prod stacks have termination protection. Prod Aurora has deletion
+  protection, and prod buckets are retained on stack deletion.
+- **CDK bootstrap:** the account is already bootstrapped (`CDKToolkit`) in
+  us-west-2 and us-east-1; `CertStack` deploys to us-east-1. DemandPro
+  reuses the existing bootstrap and doesn't re-bootstrap.
 
 - AWS-managed KMS keys are used throughout, which avoids the USD 1 per month
   charge for each customer-managed key.
-- IAM is least-privilege:
+- IAM is least-privilege, within each environment:
   - `api` can read and write `imports/*`, read `snapshots/*`, and write
     `snapshot-requests/*`, and can `rds-db:connect` as `app_user`.
   - `import` and `snapshot` can additionally write `snapshots/*`.
@@ -1207,8 +1229,20 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
    the previous web assets, which are kept under their build-SHA prefix.
    Migrations are never rolled back automatically.
 
-GitHub Actions assumes a per-account deploy role through OIDC, so no
-long-lived AWS keys exist.
+**Deploy access (single account):**
+- **OIDC provider:** the account already has the GitHub OIDC provider
+  (`token.actions.githubusercontent.com`), shared with other projects and
+  not managed by any stack. `DeployAccessStack` **imports** it with
+  `OpenIdConnectProvider.fromOpenIdConnectProviderArn` and must never create,
+  modify or delete it.
+- **Deploy role:** one role, `demandpro-github-deploy`, created by
+  `DeployAccessStack`. No long-lived AWS keys exist.
+- The role's trust policy accepts only this repository's `main` branch and
+  its `staging` and `prod` GitHub Environments.
+- The role can deploy only `DemandPro-*` stacks, through the CDK bootstrap
+  roles.
+- Promotion to staging and prod is gated by required reviewers on those
+  GitHub Environments.
 
 ### 15.10 Monitoring and alarms (prod)
 
@@ -1290,26 +1324,28 @@ Lambda uses.
 
 ### 15.14 Domains and DNS
 
-The parent zone `rpillai.dev` already exists in Route 53.
+The public hosted zone `rpillai.dev` already exists in Route 53, in the
+same AWS account that DemandPro deploys to. All environments use it directly.
+**No new hosted zones and no NS delegation are needed.**
 
-| Environment | Hostname | Hosted zone (owning account) |
+| Environment | Hostname | Hosted zone |
 |---|---|---|
-| prod | `demandpro.rpillai.dev` | `demandpro.rpillai.dev` (prod account) |
-| staging | `staging.demandpro.rpillai.dev` | `staging.demandpro.rpillai.dev` (staging account) |
-| dev | `dev.demandpro.rpillai.dev` | `dev.demandpro.rpillai.dev` (dev account) |
+| prod | `demandpro.rpillai.dev` | `rpillai.dev` (existing) |
+| staging | `staging.demandpro.rpillai.dev` | `rpillai.dev` (existing) |
+| dev | `dev.demandpro.rpillai.dev` | `rpillai.dev` (existing) |
 
-- **Delegation, done once:**
-  - Add an `NS` record for `demandpro.rpillai.dev` in the `rpillai.dev`
-    zone, pointing at the prod account's subzone.
-  - The prod zone delegates `staging.` and `dev.` to their own accounts in
-    the same way.
-  - Each environment then manages only its own zone, and no cross-account
-    write access to `rpillai.dev` is needed.
-  - CDK outputs the name servers of each new zone, so the delegation records
-    can be added once, by hand or with a small `DnsDelegationStack`.
+- **Referencing the zone:** CDK references the zone by ID through
+  `HostedZone.fromHostedZoneAttributes`; the ID comes from CDK context
+  `hostedZoneId`. CDK never owns or modifies the zone itself.
+- **Records:** each environment's stacks create and delete only their own
+  records: the alias records and the certificate's validation records. The
+  zone's other records are never touched.
+- **Deploy role:** limited to `route53:ChangeResourceRecordSets` on that zone
+  for names under `demandpro.rpillai.dev`, using the
+  `route53:ChangeResourceRecordSetsNormalizedRecordNames` condition.
 - **TLS:** each environment's ACM certificate lives in us-east-1
-  (`CertStack`) and is validated by DNS in that environment's zone. It
-  renews automatically.
+  (`CertStack`) and is validated by DNS records in `rpillai.dev`. It renews
+  automatically.
 - **Records:** `A`/`AAAA` alias records from each hostname to that
   environment's CloudFront distribution.
 - **Direct access:** the S3 web bucket is reachable only through CloudFront,
@@ -1376,12 +1412,12 @@ When an issue and this list disagree, the issue is authoritative.
 36. `[FEATURE]` Performance benchmarks against the §12 budgets, report, and optimization
 
 **Phase 7 — Hosting (AWS serverless)**
-37. `[FEATURE]` CDK infrastructure: Cert (us-east-1), Network (no NAT), Data (Aurora Serverless v2 at 0 ACU, S3), App (Lambdas, HTTP API, CloudFront), and Observability stacks
-38. `[FEATURE]` GitHub Actions deploy pipeline: OIDC role, esbuild bundles, migrate Lambda, alias shifting, web asset upload and invalidation, gated promotion
+37. `[FEATURE]` CDK infrastructure in one account: environment-prefixed Cert (us-east-1), Network (no NAT), Data (Aurora Serverless v2 at 0 ACU, S3), App (Lambdas, HTTP API, CloudFront), Observability, plus a shared DeployAccess stack
+38. `[FEATURE]` GitHub Actions deploy pipeline: single OIDC deploy role, esbuild bundles, migrate Lambda, alias shifting, web asset upload and invalidation, gated promotion
 39. `[FEATURE]` Auth Lambda with Google sign-in: OAuth + PKCE, ID-token validation, session and refresh cookies, fail-closed email allowlist from SSM, logout, CSRF and origin-verify, dev mode
 40. `[FEATURE]` S3 presigned import uploads with S3-triggered import Lambda and `import_job` status
 41. `[FEATURE]` CloudWatch dashboard, alarms (EMF metrics), AWS Budgets alerts, AWS Backup cross-region copy, DR runbook
-42. `[FEATURE]` DNS and TLS: per-environment hosted zones under `demandpro.rpillai.dev`, NS delegation, us-east-1 ACM certificates, CloudFront aliases
+42. `[FEATURE]` DNS and TLS: records in the existing `rpillai.dev` zone, us-east-1 ACM certificates, CloudFront aliases
 43. `[FEATURE]` Cube snapshots in S3 and version catch-up for consistency across Lambda instances
 44. `[FEATURE]` Cold-start handling: health `resuming` state, "waking up" screen with backoff, `pg` idle release so Aurora can pause
 
@@ -1438,4 +1474,6 @@ before anything is deployed to staging.
 | Cube outgrows Lambda memory (10 GB maximum) | About 20 times headroom over the scale target. Beyond that, move the cube to a container service, accepting that it bills while idle. |
 | Aurora writer instance failure | Aurora replaces the instance within minutes. Storage is replicated across 3 AZs, so no data is lost. |
 | Runaway traffic drives up the bill | Reserved concurrency, API Gateway throttling, Budgets alerts, and WAF available behind a flag |
+| One account for all environments: a dev mistake could reach prod | Environment-scoped IAM on resource ARNs, `demandpro-<env>-` prefixes, no shared data resources, prod termination and deletion protection, and required reviewers before any prod deploy (§15.8, §15.9). Splitting into separate accounts later is possible, because stacks are already parameterized by environment. |
+| CDK changes break other records in the shared `rpillai.dev` zone | The zone is referenced, never owned. The deploy role can only change records under `demandpro.rpillai.dev`. |
 | Import Lambda hits its 15-minute limit | The importer checks file size up front and asks for the file to be split |
