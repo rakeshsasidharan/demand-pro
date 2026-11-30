@@ -23,6 +23,8 @@ export interface DimensionIndex {
   readonly parent: Int32Array;
   /** Distance from a root; roots are 0. */
   readonly depth: Int32Array;
+  /** Depth of the deepest member, or -1 for an empty dimension. */
+  readonly maxDepth: number;
   /** Level index from the payload. */
   readonly levelIndex: Int32Array;
   /** Root member indices, in sibling order. */
@@ -184,6 +186,9 @@ export function buildDimensionIndex(payload: CompactMembers): DimensionIndex {
     );
   }
 
+  let maxDepth = -1;
+  for (let i = 0; i < n; i++) if ((depth[i] as number) > maxDepth) maxDepth = depth[i] as number;
+
   const ancestorsOf = (index: number): number[] => {
     const out: number[] = [];
     for (let p = parent[index] as number; p !== -1; p = parent[p] as number) out.push(p);
@@ -198,6 +203,7 @@ export function buildDimensionIndex(payload: CompactMembers): DimensionIndex {
     idToIndex,
     parent,
     depth,
+    maxDepth,
     levelIndex: Int32Array.from(payload.levelIndex),
     roots,
     children,
