@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/domain" },
+    { "path": "./packages/hierarchy" },
+    { "path": "./packages/aggregation" },
+    { "path": "./packages/calendar" },
+    { "path": "./apps/api" },
+    { "path": "./apps/auth" },
+    { "path": "./apps/web" },
+    { "path": "./tsconfig.tooling.json" }
+  ]
+}

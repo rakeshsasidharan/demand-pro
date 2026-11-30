@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.tsbuild/
+coverage/
+cdk.out/
+pnpm-lock.yaml
+design/

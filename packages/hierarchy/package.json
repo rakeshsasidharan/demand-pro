@@ -1,0 +1,10 @@
+{
+  "name": "@demandpro/hierarchy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pure hierarchy indexes, expansion state and row/column projection for DemandPro worksheets.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+  - tools/*
+  - infra
+  - e2e
+
+onlyBuiltDependencies:
+  - esbuild
