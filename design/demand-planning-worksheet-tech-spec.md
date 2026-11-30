@@ -1177,7 +1177,7 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
 | `DataStack` | us-west-2 | Aurora Serverless v2 cluster (IAM auth, AWS-managed encryption, RDS-managed master secret). S3 buckets: `web`, `imports` (30-day lifecycle), and `snapshots` (7-day lifecycle). All buckets block public access and use SSE-S3. |
 | `AppStack` | us-west-2 | Lambdas (`api`, `auth`, `import`, `snapshot`, `migrate`) with a `live` alias each, HTTP API, CloudFront distribution and OAC, Route 53 alias records, S3 event notifications, SSM access parameters (created empty and retained), secrets |
 | `ObservabilityStack` | us-west-2 | Dashboard, alarms, SNS topic, budgets |
-| `DeployAccessStack` | us-west-2 | Shared by all environments: GitHub OIDC provider and the single deploy role (§15.9) |
+| `DeployAccessStack` | us-west-2 | Shared by all environments: the single deploy role (§15.9). It **imports** the account's existing GitHub OIDC provider and never creates or deletes it. |
 
 **Environment isolation in a single account:**
 - Every environment-specific stack is deployed once per environment, named
@@ -1193,8 +1193,9 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
   prod secrets or the prod database.
 - Prod stacks have termination protection. Prod Aurora has deletion
   protection, and prod buckets are retained on stack deletion.
-- **CDK bootstrap:** once per region, in us-west-2 and in us-east-1 (for
-  `CertStack`).
+- **CDK bootstrap:** the account is already bootstrapped (`CDKToolkit`) in
+  us-west-2 and us-east-1; `CertStack` deploys to us-east-1. DemandPro
+  reuses the existing bootstrap and doesn't re-bootstrap.
 
 - AWS-managed KMS keys are used throughout, which avoids the USD 1 per month
   charge for each customer-managed key.
@@ -1229,8 +1230,13 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
    Migrations are never rolled back automatically.
 
 **Deploy access (single account):**
-- One GitHub OIDC provider and one deploy role (`demandpro-github-deploy`),
-  created by `DeployAccessStack`. No long-lived AWS keys exist.
+- **OIDC provider:** the account already has the GitHub OIDC provider
+  (`token.actions.githubusercontent.com`), shared with other projects and
+  not managed by any stack. `DeployAccessStack` **imports** it with
+  `OpenIdConnectProvider.fromOpenIdConnectProviderArn` and must never create,
+  modify or delete it.
+- **Deploy role:** one role, `demandpro-github-deploy`, created by
+  `DeployAccessStack`. No long-lived AWS keys exist.
 - The role's trust policy accepts only this repository's `main` branch and
   its `staging` and `prod` GitHub Environments.
 - The role can deploy only `DemandPro-*` stacks, through the CDK bootstrap
