@@ -1,0 +1,10 @@
+{
+  "name": "@demandpro/calendar",
+  "version": "0.0.0",
+  "private": true,
+  "description": "System-managed time dimension generation and validation for DemandPro.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

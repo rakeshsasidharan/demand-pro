@@ -54,10 +54,10 @@ These parts of the product spec still apply:
 
 | Concern | Choice | Rationale |
 |---|---|---|
-| Language | TypeScript 5.x, `strict: true` | Shared types across client and server |
-| Monorepo | pnpm workspaces | Shared packages without publishing |
-| Runtime | Node.js 22 LTS | Current LTS |
-| Frontend | React 19 + Vite 6 | Required by the product spec |
+| Language | TypeScript 6.0, `strict: true` | Shared types across client and server. TypeScript 7 is not yet supported by typescript-eslint (peer range `<6.1`). |
+| Monorepo | pnpm 10 workspaces, pinned via `packageManager` and run through Corepack | Shared packages without publishing |
+| Runtime | Node.js 22 LTS (≥ 22.13) | Matches the Lambda `nodejs22.x` runtime |
+| Frontend | React 19.3 + Vite 8 | Required by the product spec |
 | Server state | TanStack Query 5 | Caching, retry, staleness |
 | View state | Zustand 5 | Small store that can be tested outside React |
 | Grid | **Decided by proof of concept (Phase 2).** Leading candidate: Glide Data Grid (MIT, canvas). Alternate: RevoGrid. | Required by PS §9.4 |
@@ -65,8 +65,8 @@ These parts of the product spec still apply:
 | Contracts | Zod 3, shared by client and server | One schema per payload |
 | Database | PostgreSQL 16: Aurora Serverless v2 in AWS, plain Postgres locally | Relational model, `COPY` bulk I/O, scales to zero |
 | DB access / migrations | Drizzle ORM + drizzle-kit | Type-safe, versioned migrations |
-| Tests | Vitest, React Testing Library, fast-check, Testcontainers, Playwright | Unit, component, property, integration, and end-to-end tests |
-| Lint / format | ESLint + Prettier | Zero warnings, enforced in CI |
+| Tests | Vitest 5 (projects), React Testing Library 16, jsdom 29, fast-check, Testcontainers, Playwright | Unit, component, property, integration, and end-to-end tests |
+| Lint / format | ESLint 10 (flat config) with typescript-eslint, react-hooks and check-file (snake_case names), plus Prettier 3 | Zero warnings, enforced in CI |
 | Logging | pino | Structured logs |
 | Packaging | Lambda bundles built with esbuild (ARM64); static web assets. Docker Compose (Postgres) for local development. | No containers to run or pay for |
 | Hosting | **AWS serverless:** CloudFront + S3, API Gateway HTTP API, Lambda, Aurora Serverless v2 scaling to 0 ACU (§15) | No compute charges while idle |

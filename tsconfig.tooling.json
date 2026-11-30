@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": ".tsbuild/tooling",
+    "rootDir": ".",
+    "types": ["node"]
+  },
+  "include": ["vitest.config.ts", "test/**/*.ts"]
+}

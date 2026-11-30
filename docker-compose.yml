@@ -1,0 +1,24 @@
+# Local development services. Credentials here are for local use only.
+services:
+  # Local stand-in for Aurora Serverless v2 PostgreSQL 16, which runs in AWS (tech spec §15).
+  # When #37 provisions Aurora, pin this image to the same PostgreSQL minor version.
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: demandpro
+      POSTGRES_USER: demandpro
+      POSTGRES_PASSWORD: demandpro_local
+    ports:
+      # Host port defaults to 5433 so it does not clash with other local Postgres instances.
+      - '127.0.0.1:${DEMANDPRO_DB_PORT:-5433}:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U demandpro -d demandpro']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres_data:
