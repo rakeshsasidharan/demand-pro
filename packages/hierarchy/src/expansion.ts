@@ -33,16 +33,22 @@ export interface PathNode {
 export type NodePath = readonly PathNode[];
 
 const escapeSegment = (value: string): string =>
-  value.replace(/%/g, '%25').replace(/\//g, '%2F').replace(/:/g, '%3A');
+  value.replace(/%/g, '%25').replace(/\//g, '%2F').replace(/:/g, '%3A').replace(/#/g, '%23');
 
 const unescapeSegment = (value: string): string =>
-  value.replace(/%3A/g, ':').replace(/%2F/g, '/').replace(/%25/g, '%');
+  value.replace(/%23/g, '#').replace(/%3A/g, ':').replace(/%2F/g, '/').replace(/%25/g, '%');
+
+/** One `dimension:member` step of a path key, escaped. */
+export function nodeKeySegment(dimensionId: string, memberId: string): string {
+  return `${escapeSegment(dimensionId)}:${escapeSegment(memberId)}`;
+}
+
+/** Escapes an id for use after the `#` of a measure-row key. */
+export const escapeKeyPart = escapeSegment;
 
 /** Stable key such as `prod:123/loc:45`; ids are escaped so any id is safe. */
 export function pathKey(path: NodePath): string {
-  return path
-    .map((node) => `${escapeSegment(node.dimensionId)}:${escapeSegment(node.memberId)}`)
-    .join('/');
+  return path.map((node) => nodeKeySegment(node.dimensionId, node.memberId)).join('/');
 }
 
 /** Dimension id of the node a key ends in. */
