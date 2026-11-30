@@ -1175,9 +1175,19 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
 | `CertStack` | us-east-1 | ACM certificate for the environment's hostname. CloudFront requires certificates in us-east-1. |
 | `NetworkStack` | us-west-2 | VPC, private isolated subnets, S3 gateway endpoint, security groups |
 | `DataStack` | us-west-2 | Aurora Serverless v2 cluster (IAM auth, AWS-managed encryption, RDS-managed master secret). S3 buckets: `web`, `imports` (30-day lifecycle), and `snapshots` (7-day lifecycle). All buckets block public access and use SSE-S3. |
-| `AppStack` | us-west-2 | Lambdas (`api`, `auth`, `import`, `snapshot`, `migrate`) with a `live` alias each, HTTP API, CloudFront distribution and OAC, Route 53 alias records, S3 event notifications, SSM access parameters (created empty and retained), secrets |
+| `AppStack` | us-west-2 | Lambdas (`api`, `auth`, `import`, `snapshot`, `migrate`) with a `live` alias each, HTTP API, CloudFront distribution and OAC, Route 53 alias records, S3 event notifications, SSM access parameters (created empty and retained), secrets. The Lambdas arrive in stages (see below). |
 | `ObservabilityStack` | us-west-2 | Dashboard, alarms, SNS topic, budgets |
-| `DeployAccessStack` | us-west-2 | Shared by all environments: the single deploy role (§15.9). It **imports** the account's existing GitHub OIDC provider and never creates or deletes it. |
+| `DeployAccessStack` | us-west-2 | Shared by all environments: the deploy role and the read-only diff role (§15.9). It **imports** the account's existing GitHub OIDC provider and never creates or deletes it. |
+
+**Lambdas arrive in stages.** `AppStack` defines a Lambda only once its code
+exists, so no stub handlers are ever deployed:
+- #37 adds `api` (the Fastify app behind `/api/*`) and `migrate` (a real
+  migration runner, which applies zero migrations until #11 adds the schema).
+  It also provides a shared helper that gives every Lambda a `live` alias,
+  reserved concurrency and environment-scoped IAM.
+- #39 adds `auth` and the CloudFront `/auth/*` behaviour.
+- #40 adds `import` and its S3 notification on `imports/`.
+- #43 adds `snapshot` and its S3 notification on `snapshot-requests/`.
 
 **Environment isolation in a single account:**
 - Every environment-specific stack is deployed once per environment, named
@@ -1207,8 +1217,10 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
 
 ### 15.9 Deployment pipeline (GitHub Actions)
 
-1. **PR:** typecheck, lint, tests (§13), `cdk synth`, and `cdk diff`.
-2. **Merge to `main`, deploy to dev:**
+1. **PR:** typecheck, lint, tests (§13), `cdk synth`, and `cdk diff` against
+   dev using the read-only diff role.
+2. **Merge to `main`, deploy to dev:** the job runs on `main` without a
+   GitHub Environment, so its OIDC subject is `ref:refs/heads/main`.
    - Build the web app (Vite) and the Lambda bundles (esbuild, ARM64).
    - `cdk deploy`.
    - Invoke the `migrate` Lambda.
@@ -1216,6 +1228,7 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
    - Upload the web assets to S3. Hashed files are cached as immutable;
      `index.html` is `no-cache`.
    - Invalidate `/index.html` in CloudFront.
+   - Smoke test `GET /api/health` through CloudFront.
 3. **Staging and prod:** the same build artefacts (by git SHA) are promoted
    through a manual approval on a GitHub Environment.
 4. **Zero downtime:**
@@ -1241,8 +1254,19 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
   its `staging` and `prod` GitHub Environments.
 - The role can deploy only `DemandPro-*` stacks, through the CDK bootstrap
   roles.
+- **Diff role:** `demandpro-github-diff`, also created by
+  `DeployAccessStack`. It is read-only and trusted only for this
+  repository's `pull_request` subject. It is limited to the CDK bootstrap
+  lookup role and CloudFormation read actions, so pull requests can run
+  `cdk diff` but can never deploy.
 - Promotion to staging and prod is gated by required reviewers on those
   GitHub Environments.
+- **Configuration:** workflows read the account ID, role ARNs, region and
+  hosted zone ID from GitHub repository variables. The account ID is never
+  hard-coded.
+- **First deploy:** `DeployAccessStack` must exist before the pipeline can
+  sign in, so the repository owner deploys it once by hand with local AWS
+  credentials. Every later deploy goes through the pipeline.
 
 ### 15.10 Monitoring and alarms (prod)
 
@@ -1445,7 +1469,7 @@ When an issue and this list disagree, the issue is authoritative.
 | #18 | #15, #43 | | #40 | #13, #37 |
 | #19 | #12, #39 | | #41 | #37 |
 | #20 | #1, #2 | | #42 | #37 |
-| #21 | #5, #6, #7, #20 | | #43 | #14 |
+| #21 | #5, #6, #7, #20 | | #43 | #14, #37 |
 | #22 | #17, #21 | | #44 | #16, #20 |
 
 **Critical path:**
