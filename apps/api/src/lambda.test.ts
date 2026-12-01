@@ -10,6 +10,7 @@ vi.hoisted(() => {
   process.env['LOG_LEVEL'] = 'silent';
 });
 
+import { RESUMING_HEADER, resetColdStartForTests } from './telemetry/emf_metrics';
 import { buildLambdaApp, createHandler, handler, ORIGIN_VERIFY_HEADER } from './lambda';
 
 function httpEvent(
@@ -111,5 +112,55 @@ describe('origin-verify check (tech spec §15.4)', () => {
       const result = await invoke(createHandler(buildLambdaApp(unset)), httpEvent('/api/health'));
       expect(result.statusCode).toBe(200);
     }
+  });
+});
+
+describe('request metrics (tech spec §15.10)', () => {
+  it('records a warm request duration through the EMF log', async () => {
+    const lines: string[] = [];
+    const app = buildLambdaApp(undefined, (line) => void lines.push(line));
+    const result = await invoke(createHandler(app), httpEvent('/api/health'));
+    expect(result.statusCode).toBe(200);
+    const record = JSON.parse(
+      lines.find((line) => line.includes('RequestDuration')) ?? '{}',
+    ) as Record<string, unknown>;
+    expect(record['Resuming']).toBe('false');
+    expect(typeof record['RequestDuration']).toBe('number');
+    await app.close();
+  });
+
+  it('marks responses that carry the resuming header so the latency alarm ignores them', async () => {
+    const lines: string[] = [];
+    const app = buildLambdaApp(undefined, (line) => void lines.push(line));
+    app.get('/api/resuming', async (_request, reply) => {
+      reply.header(RESUMING_HEADER, '1');
+      return reply.code(503).send({ status: 'resuming' });
+    });
+    await invoke(createHandler(app), httpEvent('/api/resuming'));
+    const record = JSON.parse(
+      lines.find((line) => line.includes('RequestDuration')) ?? '{}',
+    ) as Record<string, unknown>;
+    expect(record['Resuming']).toBe('true');
+    await app.close();
+  });
+
+  it('reports a cold start only on the first invocation of the instance', async () => {
+    resetColdStartForTests();
+    const written: string[] = [];
+    const original = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      const app = buildLambdaApp(undefined, () => undefined);
+      const lambdaHandler = createHandler(app);
+      await invoke(lambdaHandler, httpEvent('/api/health'));
+      await invoke(lambdaHandler, httpEvent('/api/health'));
+      await app.close();
+    } finally {
+      process.stdout.write = original;
+    }
+    expect(written.filter((line) => line.includes('"ColdStart"'))).toHaveLength(1);
   });
 });

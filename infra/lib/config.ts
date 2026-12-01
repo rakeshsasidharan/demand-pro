@@ -9,6 +9,10 @@ export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
 export const APP_REGION = 'us-west-2';
 /** CloudFront only accepts ACM certificates from this region. */
 export const CERT_REGION = 'us-east-1';
+/** AWS Backup copies the daily prod Aurora backup here (tech spec §15.11). */
+export const DR_REGION = 'us-east-2';
+/** Account-wide budget alert (tech spec §15.6). */
+export const ACCOUNT_BUDGET_USD = 50;
 
 export const DEFAULT_GITHUB_REPOSITORY = 'rakeshsasidharan/demand-pro';
 export const DEFAULT_HOSTED_ZONE_NAME = 'rpillai.dev';
@@ -36,6 +40,8 @@ export interface EnvironmentConfig {
     readonly backupRetention: Duration;
   };
   readonly logRetention: RetentionDays;
+  /** Monthly cost budget filtered by the `demandpro:environment` cost allocation tag (§15.6). */
+  readonly budgetUsd: number;
   /** Prod: termination protection, Aurora deletion protection and retained data. */
   readonly protected: boolean;
 }
@@ -47,6 +53,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     throttle: { rateLimit: 50, burstLimit: 100 },
     aurora: { maxAcu: 8, autoPause: Duration.minutes(10), backupRetention: Duration.days(14) },
     logRetention: RetentionDays.ONE_MONTH,
+    budgetUsd: 30,
     protected: true,
   },
   staging: {
@@ -55,6 +62,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     throttle: { rateLimit: 20, burstLimit: 40 },
     aurora: { maxAcu: 4, autoPause: Duration.minutes(10), backupRetention: Duration.days(7) },
     logRetention: RetentionDays.TWO_WEEKS,
+    budgetUsd: 10,
     protected: false,
   },
   dev: {
@@ -63,9 +71,21 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     throttle: { rateLimit: 20, burstLimit: 40 },
     aurora: { maxAcu: 2, autoPause: Duration.minutes(10), backupRetention: Duration.days(1) },
     logRetention: RetentionDays.ONE_WEEK,
+    budgetUsd: 10,
     protected: false,
   },
 };
+
+/**
+ * An Aurora cluster restored by hand (tech spec §15.11) that an environment's stacks should
+ * use instead of the cluster `DataStack` normally creates.
+ */
+export interface RestoredCluster {
+  readonly identifier: string;
+  readonly endpoint: string;
+  readonly resourceId: string;
+  readonly port: number;
+}
 
 /** Settings shared by every environment, read from CDK context or the process environment. */
 export interface InfraSettings {
@@ -83,6 +103,8 @@ export interface InfraSettings {
   readonly githubOidcProviderArn: string | undefined;
   readonly cdkQualifier: string;
   readonly alertEmail: string | undefined;
+  /** Disaster recovery: clusters restored by hand, by environment. Empty in normal operation. */
+  readonly restoredClusters: Partial<Record<EnvironmentName, RestoredCluster>>;
 }
 
 export function environmentConfig(
@@ -120,6 +142,60 @@ function readBoolean(node: Node, key: string): boolean {
   return value === true || value === 'true';
 }
 
+const CLUSTER_IDENTIFIER = /^[a-z][a-z0-9-]{0,62}$/;
+
+/** Parses the `restoredClusters` context value, given as an object or as a JSON string. */
+export function parseRestoredClusters(
+  raw: unknown,
+): Partial<Record<EnvironmentName, RestoredCluster>> {
+  if (raw === undefined || raw === '') {
+    return {};
+  }
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      throw new Error('"restoredClusters" must be valid JSON, e.g. {"prod":{"identifier":"..."}}.');
+    }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('"restoredClusters" must be an object keyed by environment name.');
+  }
+  const result: Partial<Record<EnvironmentName, RestoredCluster>> = {};
+  for (const [env, entry] of Object.entries(value)) {
+    if (!(ENVIRONMENT_NAMES as readonly string[]).includes(env)) {
+      throw new Error(`"restoredClusters" has unknown environment "${env}".`);
+    }
+    const cluster = entry as Record<string, unknown>;
+    const identifier = cluster['identifier'];
+    const endpoint = cluster['endpoint'];
+    const resourceId = cluster['resourceId'];
+    const port = cluster['port'] ?? 5432;
+    if (typeof identifier !== 'string' || !CLUSTER_IDENTIFIER.test(identifier)) {
+      throw new Error(`restoredClusters.${env}.identifier must be a valid cluster identifier.`);
+    }
+    // A restored cluster is only ever used by its own environment, so it must carry that
+    // environment's prefix: this stops one environment from pointing at another one's data.
+    if (!identifier.startsWith(namePrefix(env as EnvironmentName))) {
+      throw new Error(
+        `restoredClusters.${env}.identifier must start with "${namePrefix(env as EnvironmentName)}".`,
+      );
+    }
+    if (typeof endpoint !== 'string' || !endpoint.includes('.rds.amazonaws.com')) {
+      throw new Error(`restoredClusters.${env}.endpoint must be the cluster's RDS endpoint.`);
+    }
+    if (typeof resourceId !== 'string' || !/^cluster-[A-Z0-9]+$/.test(resourceId)) {
+      throw new Error(`restoredClusters.${env}.resourceId must look like cluster-ABC123.`);
+    }
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error(`restoredClusters.${env}.port must be a valid port.`);
+    }
+    result[env as EnvironmentName] = { identifier, endpoint, resourceId, port };
+  }
+  return result;
+}
+
 /** Reads and validates the settings that are not environment-specific. */
 export function loadSettings(node: Node, defaultBundleDir: string): InfraSettings {
   const account = requireString(node, 'account', 'DEMANDPRO_ACCOUNT_ID');
@@ -142,6 +218,7 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
     cdkQualifier:
       readString(node, 'cdkQualifier', 'DEMANDPRO_CDK_QUALIFIER') ?? DEFAULT_CDK_QUALIFIER,
     alertEmail: readString(node, 'alertEmail', 'DEMANDPRO_ALERT_EMAIL'),
+    restoredClusters: parseRestoredClusters(node.tryGetContext('restoredClusters')),
   };
 }
 

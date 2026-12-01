@@ -32,6 +32,7 @@ export function testSettings(overrides: Partial<InfraSettings> = {}): InfraSetti
     githubOidcProviderArn: undefined,
     cdkQualifier: 'hnb659fds',
     alertEmail: undefined,
+    restoredClusters: {},
     ...overrides,
   };
 }
@@ -72,7 +73,13 @@ export function environmentTemplates(stacks: DemandProStacks, env: EnvironmentNa
 export function allTemplates(stacks: DemandProStacks): Template[] {
   return [
     Template.fromStack(stacks.deployAccess),
-    ...ENVIRONMENT_NAMES.flatMap((env) => environmentTemplates(stacks, env)),
+    Template.fromStack(stacks.accountBudget),
+    ...ENVIRONMENT_NAMES.flatMap((env) => [
+      ...environmentTemplates(stacks, env),
+      ...[stacks.environments[env].backup, stacks.environments[env].backupVault]
+        .filter((stack) => stack !== undefined)
+        .map((stack) => Template.fromStack(stack)),
+    ]),
   ];
 }
 
