@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+    # edited fires when GitHub re-points a stacked PR to main after its base
+    # branch is merged and auto-deleted, so every check re-runs against main.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -13,6 +16,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pr-base:
+    name: PR targets main
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check pull request base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$BASE_REF" != "main" ]; then
+            echo "::error title=Stacked pull request::This pull request targets '$BASE_REF', not main. Merge the pull request for '$BASE_REF' first. GitHub then re-points this one to main and this check re-runs."
+            exit 1
+          fi
+          echo "Base branch is main."
+
   verify:
     name: Typecheck, lint, format and test
     runs-on: ubuntu-latest
