@@ -1,4 +1,4 @@
-import type { CompactMembers } from '@demandpro/domain';
+import type { AttributeValue, CompactMembers } from '@demandpro/domain';
 
 /**
  * Read-only index over one dimension's member tree (tech spec §9.1, §6.3).
@@ -17,6 +17,8 @@ export interface DimensionIndex {
   readonly ids: readonly string[];
   readonly codes: readonly string[];
   readonly names: readonly string[];
+  /** Attribute columns from the payload, each as long as `ids`. */
+  readonly attributes: Readonly<Record<string, readonly AttributeValue[]>>;
   /** Member index → id. */
   readonly idToIndex: ReadonlyMap<string, number>;
   /** Parent member index, or -1 for roots. */
@@ -200,6 +202,7 @@ export function buildDimensionIndex(payload: CompactMembers): DimensionIndex {
     ids: payload.ids,
     codes: payload.codes,
     names: payload.names,
+    attributes: payload.attributes ?? {},
     idToIndex,
     parent,
     depth,
