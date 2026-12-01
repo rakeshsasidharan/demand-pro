@@ -3,5 +3,10 @@
   "compilerOptions": {
     "outDir": ".tsbuild"
   },
-  "include": ["src", "package.json"]
+  "include": ["src", "package.json"],
+  "references": [
+    {
+      "path": "../domain"
+    }
+  ]
 }
