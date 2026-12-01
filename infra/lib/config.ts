@@ -120,18 +120,45 @@ function readBoolean(node: Node, key: string): boolean {
   return value === true || value === 'true';
 }
 
+/**
+ * Every record this app creates is a hostname under `appDomain`, and `appDomain` must sit
+ * inside the existing zone. A typo therefore fails at synth time instead of creating records
+ * (or an IAM condition) for a name the zone cannot serve (tech spec §15.14).
+ */
+export function assertDomainInZone(appDomain: string, hostedZoneName: string): void {
+  const hostname = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+  if (!hostname.test(appDomain) || !hostname.test(hostedZoneName)) {
+    throw new Error(
+      `"appDomain" (${appDomain}) and "hostedZoneName" (${hostedZoneName}) must be lowercase DNS names without a trailing dot.`,
+    );
+  }
+  if (appDomain === hostedZoneName) {
+    throw new Error(
+      `"appDomain" must be a subdomain of "${hostedZoneName}", not the zone apex: the app never owns the zone's own records.`,
+    );
+  }
+  if (!appDomain.endsWith(`.${hostedZoneName}`)) {
+    throw new Error(
+      `"appDomain" (${appDomain}) must be inside the hosted zone "${hostedZoneName}".`,
+    );
+  }
+}
+
 /** Reads and validates the settings that are not environment-specific. */
 export function loadSettings(node: Node, defaultBundleDir: string): InfraSettings {
   const account = requireString(node, 'account', 'DEMANDPRO_ACCOUNT_ID');
   if (!/^\d{12}$/.test(account)) {
     throw new Error(`"account" must be a 12-digit AWS account ID.`);
   }
+  const hostedZoneName =
+    readString(node, 'hostedZoneName', 'DEMANDPRO_HOSTED_ZONE_NAME') ?? DEFAULT_HOSTED_ZONE_NAME;
+  const appDomain = readString(node, 'appDomain', 'DEMANDPRO_APP_DOMAIN') ?? DEFAULT_APP_DOMAIN;
+  assertDomainInZone(appDomain, hostedZoneName);
   return {
     account,
     hostedZoneId: requireString(node, 'hostedZoneId', 'DEMANDPRO_HOSTED_ZONE_ID'),
-    hostedZoneName:
-      readString(node, 'hostedZoneName', 'DEMANDPRO_HOSTED_ZONE_NAME') ?? DEFAULT_HOSTED_ZONE_NAME,
-    appDomain: readString(node, 'appDomain', 'DEMANDPRO_APP_DOMAIN') ?? DEFAULT_APP_DOMAIN,
+    hostedZoneName,
+    appDomain,
     enableWaf: readBoolean(node, 'enableWaf'),
     lambdaBundleDir:
       readString(node, 'lambdaBundleDir', 'DEMANDPRO_LAMBDA_BUNDLE_DIR') ?? defaultBundleDir,

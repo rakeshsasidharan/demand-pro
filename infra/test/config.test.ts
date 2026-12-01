@@ -1,6 +1,13 @@
 import { App } from 'aws-cdk-lib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadSettings, namePrefix, parameterPath, secretName, stackName } from '../lib/config';
+import {
+  assertDomainInZone,
+  loadSettings,
+  namePrefix,
+  parameterPath,
+  secretName,
+  stackName,
+} from '../lib/config';
 
 const BUNDLE_DIR = '/tmp/example-bundles';
 
@@ -76,5 +83,46 @@ describe('naming helpers', () => {
     );
     expect(secretName('staging', 'google-oauth')).toBe('demandpro/staging/google-oauth');
     expect(stackName('prod', 'Data')).toBe('DemandPro-prod-Data');
+  });
+});
+
+describe('assertDomainInZone', () => {
+  it('accepts the default app domain inside rpillai.dev', () => {
+    expect(() => assertDomainInZone('demandpro.rpillai.dev', 'rpillai.dev')).not.toThrow();
+  });
+
+  it('rejects the zone apex, so the zone own records are never touched', () => {
+    expect(() => assertDomainInZone('rpillai.dev', 'rpillai.dev')).toThrow(/not the zone apex/);
+  });
+
+  it('rejects a domain outside the zone, including look-alike suffixes', () => {
+    expect(() => assertDomainInZone('demandpro.example.com', 'rpillai.dev')).toThrow(
+      /inside the hosted zone/,
+    );
+    expect(() => assertDomainInZone('demandproxrpillai.dev', 'rpillai.dev')).toThrow(
+      /inside the hosted zone/,
+    );
+  });
+
+  it('rejects names with uppercase letters, a trailing dot or invalid characters', () => {
+    expect(() => assertDomainInZone('DemandPro.rpillai.dev', 'rpillai.dev')).toThrow(
+      /lowercase DNS names/,
+    );
+    expect(() => assertDomainInZone('demandpro.rpillai.dev.', 'rpillai.dev')).toThrow(
+      /lowercase DNS names/,
+    );
+    expect(() => assertDomainInZone('demand_pro.rpillai.dev', 'rpillai.dev')).toThrow(
+      /lowercase DNS names/,
+    );
+  });
+
+  it('fails synthesis when the configured app domain is outside the zone', () => {
+    expect(() =>
+      settingsFor({
+        account: '123456789012',
+        hostedZoneId: 'Z1',
+        appDomain: 'demandpro.other.dev',
+      }),
+    ).toThrow(/inside the hosted zone/);
   });
 });
