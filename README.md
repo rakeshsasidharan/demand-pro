@@ -50,6 +50,7 @@ it with `DEMANDPRO_DB_PORT`, for example `DEMANDPRO_DB_PORT=5440 pnpm db:up`.
 | `pnpm format:check` | Fails if any file is not formatted                              |
 | `pnpm test`         | Runs every Vitest project once                                  |
 | `pnpm test:watch`   | Runs Vitest in watch mode                                       |
+| `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)             |
 | `pnpm build`        | Type-checks, then runs each package's `build` script            |
 | `pnpm dev`          | Runs each package's `dev` script in parallel                    |
 | `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                     |
