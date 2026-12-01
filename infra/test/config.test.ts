@@ -1,0 +1,80 @@
+import { App } from 'aws-cdk-lib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { loadSettings, namePrefix, parameterPath, secretName, stackName } from '../lib/config';
+
+const BUNDLE_DIR = '/tmp/example-bundles';
+
+function settingsFor(context: Record<string, unknown>) {
+  return loadSettings(new App({ context }).node, BUNDLE_DIR);
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('loadSettings', () => {
+  it('reads the account and hosted zone from context and applies defaults', () => {
+    const settings = settingsFor({ account: '123456789012', hostedZoneId: 'Z123' });
+    expect(settings).toMatchObject({
+      account: '123456789012',
+      hostedZoneId: 'Z123',
+      hostedZoneName: 'rpillai.dev',
+      appDomain: 'demandpro.rpillai.dev',
+      enableWaf: false,
+      lambdaBundleDir: BUNDLE_DIR,
+      githubRepository: 'rakeshsasidharan/demand-pro',
+      cdkQualifier: 'hnb659fds',
+    });
+  });
+
+  it('falls back to environment variables, so nothing is hard-coded', () => {
+    vi.stubEnv('DEMANDPRO_ACCOUNT_ID', '210987654321');
+    vi.stubEnv('DEMANDPRO_HOSTED_ZONE_ID', 'ZENV');
+    const settings = settingsFor({});
+    expect(settings.account).toBe('210987654321');
+    expect(settings.hostedZoneId).toBe('ZENV');
+  });
+
+  it('prefers context over the environment', () => {
+    vi.stubEnv('DEMANDPRO_ACCOUNT_ID', '210987654321');
+    expect(settingsFor({ account: '123456789012', hostedZoneId: 'Z1' }).account).toBe(
+      '123456789012',
+    );
+  });
+
+  it('refuses to run without an account or hosted zone', () => {
+    vi.stubEnv('DEMANDPRO_ACCOUNT_ID', '');
+    vi.stubEnv('DEMANDPRO_HOSTED_ZONE_ID', '');
+    expect(() => settingsFor({ hostedZoneId: 'Z1' })).toThrow(/Missing "account"/);
+    expect(() => settingsFor({ account: '123456789012' })).toThrow(/Missing "hostedZoneId"/);
+  });
+
+  it('rejects an account that is not 12 digits', () => {
+    expect(() => settingsFor({ account: 'not-an-account', hostedZoneId: 'Z1' })).toThrow(
+      /12-digit/,
+    );
+  });
+
+  it('turns WAF on with enableWaf=true as boolean or string', () => {
+    expect(
+      settingsFor({ account: '123456789012', hostedZoneId: 'Z1', enableWaf: true }).enableWaf,
+    ).toBe(true);
+    expect(
+      settingsFor({ account: '123456789012', hostedZoneId: 'Z1', enableWaf: 'true' }).enableWaf,
+    ).toBe(true);
+    expect(
+      settingsFor({ account: '123456789012', hostedZoneId: 'Z1', enableWaf: 'false' }).enableWaf,
+    ).toBe(false);
+  });
+});
+
+describe('naming helpers', () => {
+  it('builds prefixes and paths', () => {
+    expect(namePrefix('dev')).toBe('demandpro-dev-');
+    expect(parameterPath('prod', 'access/admin-emails')).toBe(
+      '/demandpro/prod/access/admin-emails',
+    );
+    expect(secretName('staging', 'google-oauth')).toBe('demandpro/staging/google-oauth');
+    expect(stackName('prod', 'Data')).toBe('DemandPro-prod-Data');
+  });
+});

@@ -1,0 +1,113 @@
+import type { Template } from 'aws-cdk-lib/assertions';
+import { describe, expect, it } from 'vitest';
+import { ENVIRONMENT_NAMES, type EnvironmentName } from '../lib/config';
+import { environmentTemplates, iamStatements, synthesise, templateFor } from './test_app';
+
+const { stacks } = synthesise();
+
+/** Statements of the api and migrate execution roles only (not CDK's custom resource helpers). */
+function lambdaStatements(template: Template): Array<Record<string, unknown>> {
+  return Object.entries(template.findResources('AWS::IAM::Policy'))
+    .filter(([id]) => id.startsWith('ApiRole') || id.startsWith('MigrateRole'))
+    .flatMap(([, policy]) => {
+      const raw = (
+        policy.Properties.PolicyDocument as { Statement: Array<Record<string, unknown>> }
+      ).Statement;
+      return raw;
+    });
+}
+
+function environmentStatements(env: EnvironmentName): Array<Record<string, unknown>> {
+  return environmentTemplates(stacks, env).flatMap((template) => iamStatements(template));
+}
+
+describe.each(ENVIRONMENT_NAMES)('%s IAM policies', (env) => {
+  const others = ENVIRONMENT_NAMES.filter((other) => other !== env);
+
+  it('never match another environment demandpro-<env>-* resources, paths or databases', () => {
+    const serialised = JSON.stringify(environmentStatements(env));
+    for (const other of others) {
+      expect(serialised).not.toContain(`demandpro-${other}-`);
+      expect(serialised).not.toContain(`/demandpro/${other}/`);
+      expect(serialised).not.toContain(`demandpro/${other}/`);
+    }
+  });
+
+  it('references only its own environment ARNs through cross-stack imports', () => {
+    const serialised = JSON.stringify(environmentStatements(env));
+    for (const other of others) {
+      expect(serialised).not.toContain(`DemandPro-${other}-`);
+    }
+  });
+
+  it('grants no wildcard actions and no unscoped resources to the application Lambdas', () => {
+    const app = templateFor(stacks, env, 'app');
+    for (const statement of lambdaStatements(app)) {
+      const actions = ([] as string[]).concat(statement['Action'] as string | string[]);
+      for (const action of actions) {
+        expect(action).not.toBe('*');
+        expect(action).not.toMatch(/^[a-z0-9-]+:\*$/);
+      }
+      expect(statement['Resource']).not.toBe('*');
+    }
+  });
+});
+
+describe('least privilege for the api Lambda (tech spec §15.8)', () => {
+  it.each(ENVIRONMENT_NAMES)(
+    '%s api role can only reach the documented S3 prefixes and app_user',
+    (env) => {
+      const app = templateFor(stacks, env, 'app');
+      const statements = lambdaStatements(app);
+      const bySid = (sid: string) => statements.filter((s) => s['Sid'] === sid);
+
+      // rds-db:connect as app_user and migrator, each in its own statement.
+      const connects = bySid('DatabaseConnect');
+      expect(connects).toHaveLength(2);
+      const connectResources = connects.map((s) => JSON.stringify(s['Resource']));
+      expect(connectResources.some((r) => r.includes('/app_user"'))).toBe(true);
+      expect(connectResources.some((r) => r.includes('/migrator"'))).toBe(true);
+      for (const statement of connects) {
+        expect(statement['Action']).toBe('rds-db:connect');
+      }
+
+      expect(bySid('ImportObjects')).toHaveLength(1);
+      expect(bySid('ImportObjects')[0]?.['Action']).toEqual([
+        's3:GetObject',
+        's3:PutObject',
+        's3:AbortMultipartUpload',
+      ]);
+      expect(JSON.stringify(bySid('ImportObjects')[0]?.['Resource'])).toContain('/imports/*');
+
+      expect(bySid('ReadSnapshots')[0]?.['Action']).toBe('s3:GetObject');
+      expect(JSON.stringify(bySid('ReadSnapshots')[0]?.['Resource'])).toContain('/snapshots/*');
+
+      expect(bySid('RequestSnapshots')[0]?.['Action']).toBe('s3:PutObject');
+      expect(JSON.stringify(bySid('RequestSnapshots')[0]?.['Resource'])).toContain(
+        '/snapshot-requests/*',
+      );
+    },
+  );
+
+  it.each(ENVIRONMENT_NAMES)(
+    '%s grants no Lambda access to Secrets Manager or the SSM access lists',
+    (env) => {
+      const serialised = JSON.stringify(lambdaStatements(templateFor(stacks, env, 'app')));
+      expect(serialised).not.toContain('secretsmanager:');
+      expect(serialised).not.toContain('ssm:');
+    },
+  );
+
+  it.each(ENVIRONMENT_NAMES)('%s migrate role cannot touch S3', (env) => {
+    const app = templateFor(stacks, env, 'app');
+    const roles = app.findResources('AWS::IAM::Role', {
+      Properties: { RoleName: `demandpro-${env}-migrate-role` },
+    });
+    expect(Object.keys(roles)).toHaveLength(1);
+    const policies = Object.values(app.findResources('AWS::IAM::Policy')).filter((policy) =>
+      JSON.stringify(policy.Properties.Roles).includes('Migrate'),
+    );
+    expect(policies.length).toBeGreaterThan(0);
+    expect(JSON.stringify(policies)).not.toContain('s3:');
+  });
+});
