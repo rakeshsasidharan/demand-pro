@@ -45,6 +45,8 @@ describe('buildDimensionIndex', () => {
   });
 
   it('records depth and ancestors, including for ragged leaves', () => {
+    expect(product.maxDepth).toBe(2);
+    expect(buildDimensionIndex(compactTree([])).maxDepth).toBe(-1);
     expect(product.depth[idx('all')]).toBe(0);
     expect(product.depth[idx('a')]).toBe(2);
     expect(product.depth[idx('acc')]).toBe(1);

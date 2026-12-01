@@ -8,3 +8,37 @@ export type {
   IntersectionIndex,
   IntersectionIndexInput,
 } from './intersection_index';
+
+export {
+  TIME_AXIS_ID,
+  collapseAll,
+  createExpansion,
+  deserializeExpansion,
+  expandAll,
+  isExpanded,
+  pathKey,
+  reveal,
+  serializeExpansion,
+  setGlobalDepth,
+  toggle,
+} from './expansion';
+export type {
+  AxisExpansion,
+  NodePath,
+  OverrideState,
+  PathNode,
+  SerializedExpansion,
+} from './expansion';
+
+export { createRowProjector, projectRows } from './row_projection';
+export type {
+  MeasureRow,
+  MemberFilter,
+  MemberRow,
+  MemberSort,
+  ProjectedRow,
+  ProjectionMeasure,
+  RowProjectionInput,
+} from './row_projection';
+export { searchMembers } from './search';
+export type { SearchInput, SearchResult } from './search';

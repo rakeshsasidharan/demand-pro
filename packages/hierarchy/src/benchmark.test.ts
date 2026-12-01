@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildDimensionIndex, buildIntersectionIndex } from './index';
+import {
+  buildDimensionIndex,
+  buildIntersectionIndex,
+  createExpansion,
+  expandAll,
+  projectRows,
+} from './index';
 import { compactTree, type TreeSpec } from './fixtures';
 
 /**
@@ -54,6 +60,48 @@ bench('benchmark: index build at scale', () => {
     const index = buildIntersectionIndex(input);
     expect(performance.now() - start).toBeLessThan(100);
     expect(index.count).toBe(50_000);
+  });
+});
+
+bench('benchmark: row projection at scale', () => {
+  // Target is 75 ms (tech spec §9.3) but the current implementation misses it;
+  // see issue #52 (incremental splicing). Until then this is a regression guard.
+  it('projects a fully expanded 50k-intersection, two-dimension layout within the regression guard', () => {
+    const products = buildDimensionIndex(compactTree(bigTree(10_000)));
+    const locations = buildDimensionIndex(compactTree(bigTree(100)));
+    const dimensions = new Map([
+      ['p', products],
+      ['l', locations],
+    ]);
+    // 5 locations per product: 10k × 5 = 50k intersections.
+    const positions = new Int32Array(100_000);
+    for (let i = 0; i < 50_000; i++) {
+      positions[i * 2] = Math.floor(i / 5);
+      positions[i * 2 + 1] = (Math.floor(i / 5) * 3 + (i % 5) * 17) % 100;
+    }
+    const intersections = buildIntersectionIndex({
+      cubes: [{ cubeId: 'c', dimensionIds: ['p', 'l'], positions }],
+      dimensions,
+      rowDimensionIds: ['p', 'l'],
+    });
+    const measures = Array.from({ length: 5 }, (_, i) => ({
+      id: `m${i}`,
+      displayOrder: i,
+      dimensionIds: ['p', 'l'],
+    }));
+    const input = {
+      dimensions,
+      rowDimensionIds: ['p', 'l'],
+      intersections,
+      expansion: expandAll(createExpansion(), dimensions),
+      measures,
+    };
+    projectRows(input); // warm up
+    const start = performance.now();
+    const rows = projectRows(input);
+    const elapsed = performance.now() - start;
+    expect(rows.length).toBeGreaterThan(300_000);
+    expect(elapsed).toBeLessThanOrEqual(250);
   });
 });
 

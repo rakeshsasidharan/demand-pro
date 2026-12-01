@@ -1,4 +1,4 @@
-import type { CompactMembers } from '@demandpro/domain';
+import type { AttributeValue, CompactMembers } from '@demandpro/domain';
 
 /**
  * Read-only index over one dimension's member tree (tech spec §9.1, §6.3).
@@ -17,12 +17,16 @@ export interface DimensionIndex {
   readonly ids: readonly string[];
   readonly codes: readonly string[];
   readonly names: readonly string[];
+  /** Attribute columns from the payload, each as long as `ids`. */
+  readonly attributes: Readonly<Record<string, readonly AttributeValue[]>>;
   /** Member index → id. */
   readonly idToIndex: ReadonlyMap<string, number>;
   /** Parent member index, or -1 for roots. */
   readonly parent: Int32Array;
   /** Distance from a root; roots are 0. */
   readonly depth: Int32Array;
+  /** Depth of the deepest member, or -1 for an empty dimension. */
+  readonly maxDepth: number;
   /** Level index from the payload. */
   readonly levelIndex: Int32Array;
   /** Root member indices, in sibling order. */
@@ -184,6 +188,9 @@ export function buildDimensionIndex(payload: CompactMembers): DimensionIndex {
     );
   }
 
+  let maxDepth = -1;
+  for (let i = 0; i < n; i++) if ((depth[i] as number) > maxDepth) maxDepth = depth[i] as number;
+
   const ancestorsOf = (index: number): number[] => {
     const out: number[] = [];
     for (let p = parent[index] as number; p !== -1; p = parent[p] as number) out.push(p);
@@ -195,9 +202,11 @@ export function buildDimensionIndex(payload: CompactMembers): DimensionIndex {
     ids: payload.ids,
     codes: payload.codes,
     names: payload.names,
+    attributes: payload.attributes ?? {},
     idToIndex,
     parent,
     depth,
+    maxDepth,
     levelIndex: Int32Array.from(payload.levelIndex),
     roots,
     children,
