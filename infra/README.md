@@ -113,6 +113,34 @@ CDK creates these empty or with a placeholder, retains them, and never overwrite
 | `/demandpro/<env>/access/allowed-emails`       | Comma-separated planner emails. Holds `UNSET` until edited (fails closed). |
 | `/demandpro/<env>/access/admin-emails`         | Comma-separated admin emails. Holds `UNSET` until edited.                  |
 
+## DNS and TLS
+
+All environments use the **existing** public `rpillai.dev` zone, in the same account (§15.14).
+No hosted zones are created and no NS delegation is needed.
+
+| Environment | Hostname                        |
+| ----------- | ------------------------------- |
+| prod        | `demandpro.rpillai.dev`         |
+| staging     | `staging.demandpro.rpillai.dev` |
+| dev         | `dev.demandpro.rpillai.dev`     |
+
+- The zone is referenced by ID (`hostedZoneId`) and never owned. Each environment's stacks create
+  and delete only their own records: the A and AAAA aliases to CloudFront (`AppStack`) and the
+  certificate's validation records (`CertStack`, validated in us-east-1).
+- `appDomain` must be a subdomain of `hostedZoneName`; synth fails otherwise, so a typo cannot
+  create records outside `demandpro.rpillai.dev`.
+- The deploy role may change records only in that zone and only for names under
+  `demandpro.rpillai.dev`, through the `route53:ChangeResourceRecordSetsNormalizedRecordNames`
+  condition.
+- Direct access is blocked: the web bucket is private behind CloudFront OAC, and the `api` Lambda
+  rejects requests without the `X-Origin-Verify` header CloudFront adds.
+
+After a deploy, check an environment from outside with
+`infra/scripts/smoke_check.sh <hostname> [api-endpoint] [web-bucket-url]`. It verifies HTTPS with a
+valid certificate, `GET /api/health` through CloudFront (retrying up to a minute while Aurora
+resumes), and, when the raw API Gateway endpoint and bucket URL are given, that both answer 403.
+The #38 pipeline runs it as its smoke test.
+
 ## Lambdas
 
 `lib/constructs/demandpro_function.ts` (`DemandProFunction`) is the single way to add a Lambda. It
