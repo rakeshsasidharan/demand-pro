@@ -6,16 +6,22 @@ import {
   Credentials,
   DatabaseCluster,
   DatabaseClusterEngine,
+  type IDatabaseCluster,
   SubnetGroup,
 } from 'aws-cdk-lib/aws-rds';
 import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
-import { namePrefix, type EnvironmentConfig } from '../config';
+import { namePrefix, type EnvironmentConfig, type RestoredCluster } from '../config';
 
 export interface DataStackProps extends StackProps {
   readonly environment: EnvironmentConfig;
   readonly vpc: IVpc;
   readonly databaseSecurityGroup: ISecurityGroup;
+  /**
+   * Disaster recovery: use this hand-restored cluster instead of creating one (tech spec
+   * §15.11). The cluster must already live in this environment's VPC and security group.
+   */
+  readonly restoredCluster?: RestoredCluster;
 }
 
 /** Name of the Aurora master user. Application code never connects as this user. */
@@ -27,7 +33,7 @@ export const DATABASE_NAME = 'demandpro';
  * RDS-managed master secret) and the three S3 buckets (tech spec §15.8).
  */
 export class DataStack extends Stack {
-  public readonly cluster: DatabaseCluster;
+  public readonly cluster: IDatabaseCluster;
   public readonly webBucket: Bucket;
   public readonly importsBucket: Bucket;
   public readonly snapshotsBucket: Bucket;
@@ -38,41 +44,50 @@ export class DataStack extends Stack {
     const prefix = namePrefix(environment.name);
     const retainData = environment.protected;
 
-    this.cluster = new DatabaseCluster(this, 'Aurora', {
-      clusterIdentifier: `${prefix}aurora`,
-      engine: DatabaseClusterEngine.auroraPostgres({
-        version: AuroraPostgresEngineVersion.VER_16_13,
-      }),
-      credentials: Credentials.fromUsername(MASTER_USERNAME),
-      // RDS creates and rotates the master secret itself, so no password is ever in a template.
-      manageMasterUserPassword: true,
-      defaultDatabaseName: DATABASE_NAME,
-      writer: ClusterInstance.serverlessV2('Writer', { publiclyAccessible: false }),
-      serverlessV2MinCapacity: 0,
-      serverlessV2MaxCapacity: environment.aurora.maxAcu,
-      serverlessV2AutoPauseDuration: environment.aurora.autoPause,
-      vpc: props.vpc,
-      vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
-      subnetGroup: new SubnetGroup(this, 'SubnetGroup', {
-        subnetGroupName: `${prefix}aurora`,
-        description: `DemandPro ${environment.name} Aurora subnets`,
-        vpc: props.vpc,
-        vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
-        removalPolicy: RemovalPolicy.DESTROY,
-      }),
-      securityGroups: [props.databaseSecurityGroup],
-      iamAuthentication: true,
-      storageEncrypted: true,
-      backup: { retention: environment.aurora.backupRetention },
-      deletionProtection: environment.protected,
-      removalPolicy: retainData
-        ? RemovalPolicy.RETAIN
-        : environment.name === 'staging'
-          ? RemovalPolicy.SNAPSHOT
-          : RemovalPolicy.DESTROY,
-      cloudwatchLogsExports: ['postgresql'],
-      cloudwatchLogsRetention: environment.logRetention,
-    });
+    this.cluster =
+      props.restoredCluster !== undefined
+        ? DatabaseCluster.fromDatabaseClusterAttributes(this, 'RestoredAurora', {
+            clusterIdentifier: props.restoredCluster.identifier,
+            clusterEndpointAddress: props.restoredCluster.endpoint,
+            clusterResourceIdentifier: props.restoredCluster.resourceId,
+            port: props.restoredCluster.port,
+            securityGroups: [props.databaseSecurityGroup],
+          })
+        : new DatabaseCluster(this, 'Aurora', {
+            clusterIdentifier: `${prefix}aurora`,
+            engine: DatabaseClusterEngine.auroraPostgres({
+              version: AuroraPostgresEngineVersion.VER_16_13,
+            }),
+            credentials: Credentials.fromUsername(MASTER_USERNAME),
+            // RDS creates and rotates the master secret itself, so no password is ever in a template.
+            manageMasterUserPassword: true,
+            defaultDatabaseName: DATABASE_NAME,
+            writer: ClusterInstance.serverlessV2('Writer', { publiclyAccessible: false }),
+            serverlessV2MinCapacity: 0,
+            serverlessV2MaxCapacity: environment.aurora.maxAcu,
+            serverlessV2AutoPauseDuration: environment.aurora.autoPause,
+            vpc: props.vpc,
+            vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
+            subnetGroup: new SubnetGroup(this, 'SubnetGroup', {
+              subnetGroupName: `${prefix}aurora`,
+              description: `DemandPro ${environment.name} Aurora subnets`,
+              vpc: props.vpc,
+              vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
+              removalPolicy: RemovalPolicy.DESTROY,
+            }),
+            securityGroups: [props.databaseSecurityGroup],
+            iamAuthentication: true,
+            storageEncrypted: true,
+            backup: { retention: environment.aurora.backupRetention },
+            deletionProtection: environment.protected,
+            removalPolicy: retainData
+              ? RemovalPolicy.RETAIN
+              : environment.name === 'staging'
+                ? RemovalPolicy.SNAPSHOT
+                : RemovalPolicy.DESTROY,
+            cloudwatchLogsExports: ['postgresql'],
+            cloudwatchLogsRetention: environment.logRetention,
+          });
 
     const bucketDefaults = {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
