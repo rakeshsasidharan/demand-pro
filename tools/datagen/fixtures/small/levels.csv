@@ -1,0 +1,8 @@
+dimension_code,depth,name
+PRODUCT,0,Category
+PRODUCT,1,Family
+PRODUCT,2,Type
+PRODUCT,3,Product
+LOCATION,0,Region
+LOCATION,1,Country
+LOCATION,2,Site
