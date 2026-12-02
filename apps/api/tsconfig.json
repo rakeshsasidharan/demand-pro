@@ -4,5 +4,13 @@
     "outDir": ".tsbuild",
     "types": ["node"]
   },
-  "include": ["src"]
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../../packages/domain"
+    },
+    {
+      "path": "../../packages/calendar"
+    }
+  ]
 }
