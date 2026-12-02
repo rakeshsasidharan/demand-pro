@@ -36,6 +36,24 @@ jobs:
     name: Typecheck, lint, format and test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The database integration tests (schema, migrations, seed) run against this server. Each
+    # test file creates a database of its own on it. Credentials are for CI only.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: demandpro
+          POSTGRES_USER: demandpro
+          POSTGRES_PASSWORD: demandpro_local
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U demandpro -d demandpro"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DEMANDPRO_TEST_DATABASE_URL: postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
