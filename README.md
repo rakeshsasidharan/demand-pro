@@ -56,6 +56,9 @@ it with `DEMANDPRO_DB_PORT`, for example `DEMANDPRO_DB_PORT=5440 pnpm db:up`.
 | `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                     |
 | `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume          |
 
+Synthetic test and benchmark data (deterministic, seeded; 1k, 10k and 50k intersections) comes from
+`tools/datagen`, see [tools/datagen/README.md](tools/datagen/README.md).
+
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, format check and tests on every pull
 request and on pushes to `main`. It also builds the Lambda bundles and runs `cdk synth`.
 
