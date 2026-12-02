@@ -1,0 +1,145 @@
+# DemandPro infrastructure
+
+AWS CDK v2 app (TypeScript) that deploys **dev, staging and prod into one AWS account**, with
+no compute charges while idle. Design: tech spec §15
+([`design/demand-planning-worksheet-tech-spec.md`](../design/demand-planning-worksheet-tech-spec.md)).
+
+## Stacks
+
+Per environment (`<env>` is `dev`, `staging` or `prod`):
+
+| Stack                           | Region    | Contents                                                                                                                            |
+| ------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `DemandPro-<env>-Cert`          | us-east-1 | ACM certificate for the hostname, DNS-validated in the existing `rpillai.dev` zone. Holds the WAF web ACL when `enableWaf=true`.    |
+| `DemandPro-<env>-Network`       | us-west-2 | VPC over two AZs, private isolated subnets only, S3 gateway endpoint, security groups. No NAT gateway, no interface endpoints.      |
+| `DemandPro-<env>-Data`          | us-west-2 | Aurora Serverless v2 PostgreSQL 16 (min 0 ACU, auto-pause, IAM auth, RDS-managed secret); `web`, `imports` and `snapshots` buckets. |
+| `DemandPro-<env>-App`           | us-west-2 | `api` and `migrate` Lambdas, HTTP API, CloudFront (OAC, origin-verify header), alias records, access parameters and secrets.        |
+| `DemandPro-<env>-Observability` | us-west-2 | Alert topic. #41 adds the dashboard, alarms and budgets.                                                                            |
+
+Shared: `DemandPro-DeployAccess` (us-west-2) creates the `demandpro-github-deploy` and
+`demandpro-github-diff` roles that GitHub Actions assumes. It **imports** the account's existing
+GitHub OIDC provider and never creates, changes or deletes it.
+
+## Environment isolation
+
+- Physical names start with `demandpro-<env>-`; SSM parameters live under `/demandpro/<env>/` and
+  secrets under `demandpro/<env>/`.
+- Every resource carries the tag `demandpro:environment=<env>` (`shared` for DeployAccess).
+- IAM grants name the environment's own ARNs only. Nothing holding data is shared.
+- Prod stacks have termination protection, prod Aurora has deletion protection, and prod
+  buckets, parameters and secrets are retained on stack deletion.
+
+## Configuration
+
+Account and hosted zone are never hard-coded. Pass them as CDK context (`-c key=value`) or as
+environment variables:
+
+| Context key             | Environment variable          | Required | Default                                 |
+| ----------------------- | ----------------------------- | -------- | --------------------------------------- |
+| `account`               | `DEMANDPRO_ACCOUNT_ID`        | yes      |                                         |
+| `hostedZoneId`          | `DEMANDPRO_HOSTED_ZONE_ID`    | yes      |                                         |
+| `hostedZoneName`        | `DEMANDPRO_HOSTED_ZONE_NAME`  | no       | `rpillai.dev`                           |
+| `appDomain`             | `DEMANDPRO_APP_DOMAIN`        | no       | `demandpro.rpillai.dev` (prod hostname) |
+| `enableWaf`             | -                             | no       | `false`                                 |
+| `lambdaBundleDir`       | `DEMANDPRO_LAMBDA_BUNDLE_DIR` | no       | `apps/api/dist/lambda`                  |
+| `githubRepository`      | `DEMANDPRO_GITHUB_REPOSITORY` | no       | `rakeshsasidharan/demand-pro`           |
+| `githubOidcProviderArn` | `DEMANDPRO_GITHUB_OIDC_ARN`   | no       | derived from the account                |
+| `cdkQualifier`          | `DEMANDPRO_CDK_QUALIFIER`     | no       | `hnb659fds` (the existing bootstrap)    |
+| `alertEmail`            | `DEMANDPRO_ALERT_EMAIL`       | no       | no subscription                         |
+
+Sizes per environment (§15.5) are in `lib/config.ts`. The region is us-west-2; the certificate
+is in us-east-1. The existing `CDKToolkit` bootstrap is reused in both regions. **Do not
+re-bootstrap.**
+
+## Build, test and synth
+
+```sh
+pnpm install
+pnpm --filter @demandpro/api build:lambda   # esbuild ARM64 bundles into apps/api/dist/lambda
+pnpm --filter infra test         # CDK assertion tests
+export DEMANDPRO_ACCOUNT_ID=<12-digit account>
+export DEMANDPRO_HOSTED_ZONE_ID=<rpillai.dev zone ID>
+pnpm --filter infra synth        # no AWS credentials needed
+```
+
+`cdk synth` and the tests also run in CI on every pull request.
+
+## Deploying
+
+Deploys go through the GitHub Actions pipeline (#38). The only manual deploy is the first one.
+
+### First deploy: `DemandPro-DeployAccess` (repo owner, once)
+
+The pipeline signs in with a role this stack creates, so the owner deploys it by hand from a
+machine with the `dev` AWS profile:
+
+```sh
+pnpm --filter @demandpro/api build:lambda
+pnpm --filter infra cdk deploy DemandPro-DeployAccess --profile dev --region us-west-2
+```
+
+### One-time database users (repo owner, after the first deploy of each environment)
+
+The Lambdas connect to Aurora with IAM authentication, and in-VPC functions cannot call Secrets
+Manager. The database users therefore have to exist once. Connect as `demandpro_admin` (its
+password is in the RDS-managed secret named in the cluster's `MasterUserSecret`) from a session
+inside the VPC or with the RDS Query Editor, and run:
+
+```sql
+CREATE ROLE migrator LOGIN;
+GRANT rds_iam TO migrator;
+GRANT CREATE, USAGE ON SCHEMA public TO migrator;
+GRANT CREATE ON DATABASE demandpro TO migrator;
+
+CREATE ROLE app_user LOGIN;
+GRANT rds_iam TO app_user;
+GRANT USAGE ON SCHEMA public TO app_user;
+ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
+ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO app_user;
+```
+
+`migrator` is used by the `migrate` Lambda; `app_user` by the `api` Lambda (§15.8).
+
+### Values the owner supplies
+
+CDK creates these empty or with a placeholder, retains them, and never overwrites them:
+
+| Item                                           | What to set                                                                |
+| ---------------------------------------------- | -------------------------------------------------------------------------- |
+| `demandpro/<env>/google-oauth` (secret)        | Google OAuth client ID and secret (#39, §15.13)                            |
+| `demandpro/<env>/session-signing-key` (secret) | ES256 private key (#39)                                                    |
+| `/demandpro/<env>/access/allowed-emails`       | Comma-separated planner emails. Holds `UNSET` until edited (fails closed). |
+| `/demandpro/<env>/access/admin-emails`         | Comma-separated admin emails. Holds `UNSET` until edited.                  |
+
+## Lambdas
+
+`lib/constructs/demandpro_function.ts` (`DemandProFunction`) is the single way to add a Lambda. It
+sets Node.js 22 on ARM64, the `demandpro-<env>-<name>` name, a dedicated execution role, a log
+group with the environment's retention, reserved concurrency and a `live` alias. Pass only
+statements for this environment's own resources in `policyStatements`.
+
+This issue defines `api` and `migrate`. Later issues add their own, in `AppStack`:
+
+- **#39** `auth` and the CloudFront `/auth/*` behaviour (outside the VPC).
+- **#40** `import` and its S3 notification on `imports/`.
+- **#43** `snapshot` and its S3 notification on `snapshot-requests/`.
+
+Buckets live in `DataStack`. To subscribe a Lambda in `AppStack` to bucket events without
+creating a cyclic dependency, import the bucket by name first
+(`Bucket.fromBucketName`) and call `addEventNotification` on that reference.
+
+The `live` alias points at the version published for the current code. The pipeline (#38) decides
+when traffic moves; if it needs the alias to stay put during `cdk deploy`, change
+`DemandProFunction` rather than adding a second alias.
+
+## Operational notes
+
+- Origin verification: CloudFront adds `X-Origin-Verify` with the value of
+  `demandpro/<env>/origin-verify`. The `api` Lambda rejects requests without it. In-VPC functions
+  cannot call Secrets Manager, so the value is resolved by CloudFormation at deploy time and
+  passed as an environment variable.
+- The web bucket's policy is owned by `AppStack` (it refers to the distribution). Empty the
+  dev and staging web buckets before destroying their stacks.
+- Aurora's master user is `demandpro_admin`; applications never connect as it.

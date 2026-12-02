@@ -63,3 +63,14 @@ jobs:
 
       - name: Unit tests
         run: pnpm test
+
+      - name: Build Lambda bundles
+        run: pnpm --filter @demandpro/api build:lambda
+
+      # Synth needs no AWS credentials. The placeholders only make the templates valid; the
+      # real account and hosted zone come from repository variables when they are set.
+      - name: CDK synth
+        env:
+          DEMANDPRO_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '000000000000' }}
+          DEMANDPRO_HOSTED_ZONE_ID: ${{ vars.HOSTED_ZONE_ID || 'Z0000000000000000000' }}
+        run: pnpm --filter infra synth

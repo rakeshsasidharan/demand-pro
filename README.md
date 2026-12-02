@@ -57,7 +57,7 @@ it with `DEMANDPRO_DB_PORT`, for example `DEMANDPRO_DB_PORT=5440 pnpm db:up`.
 | `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume          |
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, format check and tests on every pull
-request and on pushes to `main`.
+request and on pushes to `main`. It also builds the Lambda bundles and runs `cdk synth`.
 
 ## Repository layout
 
@@ -71,6 +71,7 @@ packages/
   hierarchy/    Pure projection and expansion state
   aggregation/  Aggregator registry
   calendar/     Time dimension generation and validation
+infra/          AWS CDK app: serverless stacks per environment (see infra/README.md)
 test/           Repo-level tests (lint rule fixtures)
 ```
 
@@ -79,7 +80,6 @@ Later issues add these workspaces, which the pnpm workspace already includes:
 | Path      | Contents                 | Issue        |
 | --------- | ------------------------ | ------------ |
 | `tools/*` | datagen, importer, bench | #9, #13, #36 |
-| `infra`   | AWS CDK app              | #37          |
 | `e2e`     | Playwright suite         | #35          |
 
 ## Conventions

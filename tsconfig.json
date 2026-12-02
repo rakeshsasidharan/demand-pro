@@ -8,6 +8,7 @@
     { "path": "./apps/api" },
     { "path": "./apps/auth" },
     { "path": "./apps/web" },
+    { "path": "./infra" },
     { "path": "./tsconfig.tooling.json" }
   ]
 }
