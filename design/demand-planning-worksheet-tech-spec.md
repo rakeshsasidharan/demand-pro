@@ -1296,8 +1296,9 @@ exists, so no stub handlers are ever deployed:
 - **RTO:** 2 hours. Restore the cluster to a point in time, then point
   `DataStack` at it with a context parameter.
 - **Second region:** AWS Backup copies a daily prod cluster snapshot to
-  `us-east-2` (Ohio). This is charged for storage only and stays within
-  the US.
+  `us-east-1`. This is charged for storage only and stays within the US.
+  us-east-1 is already used for the CloudFront certificates, so the app
+  only ever deploys to us-west-2 and us-east-1.
 - Cube snapshots in S3 hold no unique data and are never backed up.
 
 ### 15.12 Local development

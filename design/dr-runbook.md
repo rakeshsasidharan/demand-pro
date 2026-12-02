@@ -6,7 +6,7 @@ Targets (tech spec §15.11): **RPO 5 minutes**, **RTO 2 hours**.
 | ----------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------- |
 | Aurora point-in-time recovery (PITR) | Continuous, 14 days in prod, 7 in staging, 1 in dev. Restores to any second, RPO about 5 min. | Bad data, bad import, accidental delete         |
 | AWS Backup, same region             | Daily at 05:00 UTC into `demandpro-prod-vault`, kept 14 days                               | Cluster loss                                    |
-| AWS Backup, second region           | Each daily backup copied to `demandpro-prod-vault-dr` in **us-east-2**, kept 14 days       | Loss of us-west-2                               |
+| AWS Backup, second region           | Each daily backup copied to `demandpro-prod-vault-dr` in **us-east-1**, kept 14 days       | Loss of us-west-2                               |
 | Cube snapshots in S3                | Not backed up. They hold no unique data and are rebuilt from Postgres.                    |                                                 |
 
 Everything is in one AWS account. Run commands with an administrator profile
@@ -18,7 +18,7 @@ Everything is in one AWS account. Run commands with an administrator profile
 2. Pick the scenario:
    - **A.** Data is wrong but the cluster is healthy: restore to a point in time (section 1).
    - **B.** The cluster is gone or unusable in us-west-2: restore the latest daily backup (section 2).
-   - **C.** us-west-2 is unavailable: restore from the us-east-2 copy (section 3). Treat this as a
+   - **C.** us-west-2 is unavailable: restore from the us-east-1 copy (section 3). Treat this as a
      rebuild; only the database is in scope here, the rest is redeployed with CDK.
 3. Tell the planners the app is read-only or down, and note the incident time. You need it to
    choose the restore time.
@@ -87,11 +87,11 @@ dev 2). Then go to section 4.
 
 A daily backup loses up to 24 hours of changes. If the cluster still exists, prefer section 1.
 
-## 3. Restore in us-east-2 (scenario C)
+## 3. Restore in us-east-1 (scenario C)
 
-1. List the copy: `aws backup list-recovery-points-by-backup-vault --region us-east-2
+1. List the copy: `aws backup list-recovery-points-by-backup-vault --region us-east-1
    --backup-vault-name demandpro-prod-vault-dr`.
-2. Start a restore job in `us-east-2` as in section 2 (use `--region us-east-2`).
+2. Start a restore job in `us-east-1` as in section 2 (use `--region us-east-1`).
 3. Rebuilding the application in another region is a new deployment and is out of scope for the RTO
    above. The restored cluster and the vault keep the data safe until the region returns.
 
@@ -114,9 +114,15 @@ pnpm --filter infra cdk deploy "DemandPro-$ENV-*" \
 
 What happens:
 
-- `DataStack` drops the original cluster from its template. In **prod** the cluster has a
-  `Retain` deletion policy and deletion protection, so it stays in AWS for forensics. In staging
-  it is snapshotted and deleted.
+- `DataStack` drops the original cluster from its template, and CloudFormation applies that
+  cluster's deletion policy:
+  - **prod:** `Retain` plus deletion protection, so the cluster stays in AWS for forensics.
+  - **staging:** a final snapshot is taken, then the cluster is **deleted**.
+  - **dev:** the cluster is **deleted with no snapshot**.
+
+  So in staging and dev, only point the environment at a restored cluster once you are sure you
+  no longer need the original. If you might, take a manual snapshot of it first
+  (`aws rds create-db-cluster-snapshot`).
 - The `api` and `migrate` Lambdas get the new endpoint and `rds-db:connect` on the new cluster's
   resource ID, and the alarms and backup selection follow the new identifier.
 - The identifier must start with `demandpro-<env>-`, so an environment cannot be pointed at another

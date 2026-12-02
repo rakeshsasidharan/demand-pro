@@ -99,7 +99,9 @@ export class ObservabilityStack extends Stack {
 
     const warmRequestDuration = (statistic: string): Metric =>
       custom(CUSTOM_METRICS.requestDuration, statistic, { Resuming: 'false' });
-    const acu = auroraMetric('ServerlessDatabaseCapacity', 'Maximum');
+    // Minimum, not Maximum: the alarm means Aurora stayed at max for the whole 15 minutes,
+    // so a brief spike to max inside each 5-minute window must not page anyone.
+    const acuFloor = auroraMetric('ServerlessDatabaseCapacity', 'Minimum');
 
     this.dashboard = this.buildDashboard(props, {
       custom,
@@ -115,7 +117,7 @@ export class ObservabilityStack extends Stack {
         lambdaMetric,
         apiGatewayMetric,
         warmRequestDuration,
-        acu,
+        acuFloor,
       });
     }
     this.addBudget(props);
@@ -251,7 +253,7 @@ export class ObservabilityStack extends Stack {
       lambdaMetric: (name: string, statistic: string) => Metric;
       apiGatewayMetric: (name: string, statistic: string) => Metric;
       warmRequestDuration: (statistic: string) => Metric;
-      acu: Metric;
+      acuFloor: Metric;
     },
   ): void {
     const prefix = namePrefix(props.environment.name);
@@ -342,7 +344,7 @@ export class ObservabilityStack extends Stack {
       new Alarm(this, 'AuroraMaxAcuAlarm', {
         alarmName: `${prefix}aurora-max-acu`,
         alarmDescription: 'Aurora has been at its maximum ACU for 15 minutes',
-        metric: m.acu,
+        metric: m.acuFloor,
         threshold: props.environment.aurora.maxAcu,
         evaluationPeriods: 3,
         datapointsToAlarm: 3,

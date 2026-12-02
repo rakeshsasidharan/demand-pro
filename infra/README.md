@@ -183,8 +183,10 @@ when traffic moves; if it needs the alias to stay put during `cdk deploy`, chang
   `demandpro:environment`. Until then the per-environment budgets report zero. Activation can take up to 24 hours.
   Confirm the email subscription to the SNS topic in your inbox after the first deploy.
 - **Backups.** `DemandPro-prod-Backup` runs a daily AWS Backup of the prod Aurora cluster (05:00 UTC, 14 days)
-  and copies each backup to `demandpro-prod-vault-dr` in us-east-2 (`DemandPro-prod-BackupVault`, deploy it
-  first; the dependency is set in CDK). Disaster recovery steps are in `design/dr-runbook.md`.
+  and copies each backup to `demandpro-prod-vault-dr` in us-east-1 (`DemandPro-prod-BackupVault`, deploy it
+  first; the dependency is set in CDK). us-east-1 is already bootstrapped for the certificates and covered by the
+  deploy role, so DR needs no extra region setup. The app only ever deploys to us-west-2 and us-east-1; a test
+  fails if a stack is added in any other region. Disaster recovery steps are in `design/dr-runbook.md`.
 - **Disaster recovery context.** `-c restoredClusters='{"prod":{...}}'` points an environment at a hand-restored
   cluster (see the runbook). It is empty in normal operation.
 

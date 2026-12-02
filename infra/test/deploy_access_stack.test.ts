@@ -1,7 +1,15 @@
+import type { Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
+import { ENVIRONMENT_NAMES } from '../lib/config';
 import { DEPLOY_ROLE_NAME, DIFF_ROLE_NAME } from '../lib/stacks/deploy_access_stack';
-import { allTemplates, synthesise, TEST_ACCOUNT, TEST_HOSTED_ZONE_ID } from './test_app';
+import {
+  allTemplates,
+  STACK_KINDS,
+  synthesise,
+  TEST_ACCOUNT,
+  TEST_HOSTED_ZONE_ID,
+} from './test_app';
 
 const { stacks } = synthesise();
 const template = Template.fromStack(stacks.deployAccess);
@@ -109,6 +117,27 @@ describe('demandpro-github-deploy permissions', () => {
     expect(found, value).toBeDefined();
     return found as Record<string, unknown>;
   };
+
+  it('covers the region of every stack in the app, so no stack is undeployable', () => {
+    const appStacks: Stack[] = [
+      stacks.deployAccess,
+      stacks.accountBudget,
+      ...ENVIRONMENT_NAMES.flatMap((env) => {
+        const each = stacks.environments[env];
+        return [
+          ...STACK_KINDS.map((kind) => each[kind]),
+          ...[each.backup, each.backupVault].filter((stack) => stack !== undefined),
+        ];
+      }),
+    ];
+    const regions = new Set(appStacks.map((stack) => stack.region));
+    // A new region would also need `cdk bootstrap`; it must be a deliberate, reviewed change.
+    expect([...regions].sort()).toEqual(['us-east-1', 'us-west-2']);
+    const resources = JSON.stringify(sid('AssumeCdkBootstrapRoles')['Resource']);
+    for (const region of regions) {
+      expect(resources).toContain(`role/cdk-hnb659fds-deploy-role-${TEST_ACCOUNT}-${region}`);
+    }
+  });
 
   it('deploys through the CDK bootstrap roles of both regions, with the default qualifier', () => {
     const resources = sid('AssumeCdkBootstrapRoles')['Resource'] as string[];

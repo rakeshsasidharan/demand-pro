@@ -9,8 +9,13 @@ export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
 export const APP_REGION = 'us-west-2';
 /** CloudFront only accepts ACM certificates from this region. */
 export const CERT_REGION = 'us-east-1';
-/** AWS Backup copies the daily prod Aurora backup here (tech spec §15.11). */
-export const DR_REGION = 'us-east-2';
+/**
+ * AWS Backup copies the daily prod Aurora backup here (tech spec §15.11). It reuses the
+ * certificate region, which is already CDK-bootstrapped, so no other region is ever needed.
+ */
+export const DR_REGION = 'us-east-1';
+/** Every region the app deploys stacks to. The GitHub deploy role covers exactly these. */
+export const DEPLOY_REGIONS: readonly string[] = [...new Set([APP_REGION, CERT_REGION, DR_REGION])];
 /** Account-wide budget alert (tech spec §15.6). */
 export const ACCOUNT_BUDGET_USD = 50;
 

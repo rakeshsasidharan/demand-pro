@@ -120,7 +120,7 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
 
     const tagged: Stack[] = [cert, network, data, appStack, observability];
 
-    // Daily Aurora backup with a copy to us-east-2, prod only (§15.11).
+    // Daily Aurora backup with a copy to the DR region (us-east-1), prod only (§15.11).
     let backup: BackupStack | undefined;
     let backupVault: BackupVaultStack | undefined;
     if (environment.protected) {
@@ -138,7 +138,7 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
         clusterArn: data.cluster.clusterArn,
         description: `DemandPro ${name}: daily Aurora backup copied to ${DR_REGION}`,
       });
-      backup.addDependency(backupVault);
+      backup.addStackDependency(backupVault);
       tagged.push(backupVault, backup);
     }
 

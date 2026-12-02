@@ -112,6 +112,9 @@ describe('prod alarms (tech spec §15.10)', () => {
       AlarmName: 'demandpro-prod-aurora-max-acu',
       Namespace: 'AWS/RDS',
       MetricName: 'ServerlessDatabaseCapacity',
+      // Minimum: every 5-minute window must sit at max, so brief spikes never alarm.
+      Statistic: 'Minimum',
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
       Dimensions: [{ Name: 'DBClusterIdentifier', Value: 'demandpro-prod-aurora' }],
       Threshold: 8,
       Period: 300,
@@ -260,8 +263,8 @@ describe('backup and disaster recovery (tech spec §15.11)', () => {
     }
   });
 
-  it('keeps the DR vault in us-east-2 and the plan in us-west-2', () => {
-    expect(prodStacks.backupVault?.region).toBe('us-east-2');
+  it('keeps the DR vault in us-east-1 and the plan in us-west-2', () => {
+    expect(prodStacks.backupVault?.region).toBe('us-east-1');
     expect(prodStacks.backup?.region).toBe('us-west-2');
     expect(prodStacks.backup?.stackName).toBe('DemandPro-prod-Backup');
     expect(prodStacks.backupVault?.stackName).toBe('DemandPro-prod-BackupVault');
@@ -283,7 +286,7 @@ describe('backup and disaster recovery (tech spec §15.11)', () => {
     });
   });
 
-  it('backs up daily and copies each backup to the us-east-2 vault', () => {
+  it('backs up daily and copies each backup to the us-east-1 vault', () => {
     backup?.hasResourceProperties('AWS::Backup::BackupPlan', {
       BackupPlan: {
         BackupPlanName: 'demandpro-prod-daily',
@@ -304,10 +307,10 @@ describe('backup and disaster recovery (tech spec §15.11)', () => {
     });
   });
 
-  it('copies to the vault in us-east-2 within the same account', () => {
+  it('copies to the vault in us-east-1 within the same account', () => {
     const plan = Object.values(backup?.findResources('AWS::Backup::BackupPlan') ?? {})[0];
     expect(JSON.stringify(plan?.Properties)).toContain(
-      ':backup:us-east-2:123456789012:backup-vault:demandpro-prod-vault-dr',
+      ':backup:us-east-1:123456789012:backup-vault:demandpro-prod-vault-dr',
     );
   });
 

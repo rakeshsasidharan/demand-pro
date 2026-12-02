@@ -14,8 +14,9 @@ export interface BackupVaultStackProps extends StackProps {
 }
 
 /**
- * Destination vault in us-east-2 (Ohio) for the daily prod Aurora backup copy (§15.11). The
- * region stays within the US. Storage is the only charge.
+ * Destination vault in us-east-1 for the daily prod Aurora backup copy (§15.11). us-east-1 is
+ * already CDK-bootstrapped for the certificates, so DR adds no new region. Storage is the only
+ * charge.
  */
 export class BackupVaultStack extends Stack {
   public readonly vault: BackupVault;
@@ -39,7 +40,7 @@ export interface BackupStackProps extends StackProps {
 
 /**
  * AWS Backup plan for the prod Aurora cluster: a daily backup in us-west-2, copied to the
- * vault in us-east-2 (tech spec §15.11). RPO of 5 minutes comes from Aurora point-in-time
+ * vault in us-east-1 (tech spec §15.11). RPO of 5 minutes comes from Aurora point-in-time
  * recovery; this plan covers the loss of the region. Cube snapshots are never backed up.
  */
 export class BackupStack extends Stack {

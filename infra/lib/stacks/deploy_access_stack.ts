@@ -8,7 +8,7 @@ import {
   type IOpenIdConnectProvider,
 } from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
-import { APP_REGION, CERT_REGION, type InfraSettings } from '../config';
+import { APP_REGION, DEPLOY_REGIONS, type InfraSettings } from '../config';
 
 export const GITHUB_OIDC_HOST = 'token.actions.githubusercontent.com';
 export const DEPLOY_ROLE_NAME = 'demandpro-github-deploy';
@@ -43,7 +43,7 @@ export class DeployAccessStack extends Stack {
     );
 
     const bootstrapRoleArns = (kinds: readonly string[]): string[] =>
-      [APP_REGION, CERT_REGION].flatMap((region) =>
+      DEPLOY_REGIONS.flatMap((region) =>
         kinds.map(
           (kind) =>
             `arn:${this.partition}:iam::${this.account}:role/cdk-${settings.cdkQualifier}-${kind}-role-${this.account}-${region}`,
