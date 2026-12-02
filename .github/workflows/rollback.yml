@@ -1,0 +1,96 @@
+name: Rollback
+
+# Shifts the live aliases of one environment back to an earlier release and restores its web
+# build. Run it from main: the deploy role only trusts main and the staging and prod
+# GitHub Environments, so a run from any other branch cannot sign in (tech spec §15.9).
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to roll back
+        type: choice
+        required: true
+        options: [dev, staging, prod]
+      sha:
+        description: Full SHA of the release to restore. Leave empty for the previous release.
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  rollback-dev:
+    name: Roll back dev
+    if: inputs.environment == 'dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Roll back
+        uses: ./.github/actions/rollback-environment
+        with:
+          environment: dev
+          sha: ${{ inputs.sha }}
+          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          account-id: ${{ vars.AWS_ACCOUNT_ID }}
+
+  rollback-staging:
+    name: Roll back staging
+    if: inputs.environment == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Roll back
+        uses: ./.github/actions/rollback-environment
+        with:
+          environment: staging
+          sha: ${{ inputs.sha }}
+          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          account-id: ${{ vars.AWS_ACCOUNT_ID }}
+
+  rollback-prod:
+    name: Roll back prod
+    if: inputs.environment == 'prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Roll back
+        uses: ./.github/actions/rollback-environment
+        with:
+          environment: prod
+          sha: ${{ inputs.sha }}
+          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          account-id: ${{ vars.AWS_ACCOUNT_ID }}

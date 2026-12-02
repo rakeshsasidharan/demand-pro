@@ -32,6 +32,7 @@ export function testSettings(overrides: Partial<InfraSettings> = {}): InfraSetti
     githubOidcProviderArn: undefined,
     cdkQualifier: 'hnb659fds',
     alertEmail: undefined,
+    liveVersions: {},
     restoredClusters: {},
     ...overrides,
   };

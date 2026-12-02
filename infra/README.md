@@ -66,7 +66,8 @@ pnpm --filter infra synth        # no AWS credentials needed
 
 ## Deploying
 
-Deploys go through the GitHub Actions pipeline (#38). The only manual deploy is the first one.
+Deploys go through the GitHub Actions pipeline (#38, below). The only manual deploys are the
+first `DemandPro-DeployAccess` and the one-time database users.
 
 ### First deploy: `DemandPro-DeployAccess` (repo owner, once)
 
@@ -77,6 +78,90 @@ machine with the `dev` AWS profile:
 pnpm --filter @demandpro/api build:lambda
 pnpm --filter infra cdk deploy DemandPro-DeployAccess --profile dev --region us-west-2
 ```
+
+### One-time GitHub setup (repo owner)
+
+With an authenticated `gh` that can administer the repository (the token that pushes the
+pipeline's workflow files also needs the `workflow` scope):
+
+```sh
+infra/scripts/setup_github.sh <aws account id> <hosted zone id> <your github login>
+```
+
+It sets the repository variables `AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN`, `AWS_DIFF_ROLE_ARN`,
+`AWS_REGION` (us-west-2) and `HOSTED_ZONE_ID`, and creates the GitHub Environments `staging` and
+`prod`, each requiring you as reviewer and limited to the `main` branch. The role ARNs are derived
+from the account ID; nothing account-specific is in the repository. `ALERT_EMAIL` is set by hand
+and is never touched by the script. The workflows pass it as `DEMANDPRO_ALERT_EMAIL` to every
+`cdk deploy` and `cdk diff`, and `deploy_environment.sh` refuses to run without it, so the alarm
+topic always has its subscriber and the budgets are always created. CI fails if `cdk synth` shows
+`budget-skipped` while `ALERT_EMAIL` is set.
+
+## Deployment pipeline
+
+| Workflow                          | Trigger             | What it does                                                                                       |
+| --------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------- |
+| `cdk-diff.yml`                    | pull request        | `cdk diff` of `DemandPro-dev-*` and `DemandPro-DeployAccess` with the read-only diff role          |
+| `ci.yml` job `actionlint`         | pull request / main | Lints every workflow                                                                               |
+| `deploy.yml` job `build`          | push to `main`      | Builds the Lambda bundles (esbuild, ARM64) and the web app (Vite) once, stored as artefacts by SHA |
+| `deploy.yml` job `deploy-dev`     | after `build`       | Deploys dev. No GitHub Environment, so the OIDC subject is `ref:refs/heads/main`                   |
+| `deploy.yml` job `deploy-staging` | after `deploy-dev`  | Waits for the `staging` reviewer, then deploys **the same artefacts**                              |
+| `deploy.yml` job `deploy-prod`    | after staging       | Waits for the `prod` reviewer, then deploys **the same artefacts**                                 |
+| `rollback.yml`                    | manual              | Restores the previous (or a named) release of one environment                                      |
+
+Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
+
+1. `live_versions.sh` reads the version each `live` alias points at.
+2. `cdk deploy 'DemandPro-<env>-*' -c liveVersions=...` updates the code but **pins every alias to
+   its current version** (`DemandProFunction.pinnedLiveVersion`), so traffic does not move yet.
+   A function with no alias yet (first deploy, or a Lambda added by a later issue) gets the version
+   CDK publishes.
+3. `invoke_migrate.sh` runs the `migrate` Lambda on the new code, retrying up to 3 times for an
+   Aurora cluster that is still resuming. **A failed migration stops the pipeline here**, before any
+   alias moves. Migrations must be backward compatible (expand/contract), because old code can run
+   against the new schema.
+4. `release_lambdas.sh` publishes a version of every function and shifts `live` to it. The alias
+   update is atomic; old instances drain on their own.
+5. `upload_web.sh` stores the build under `releases/<sha>/` in the web bucket, makes it live and
+   records it in `releases/current.json` (`sha` and `previousSha`). Hashed files under `assets/` are
+   `public,max-age=31536000,immutable`, `index.html` is `no-cache`, anything else caches for an
+   hour. Old hashed files are never deleted, so a browser holding the previous `index.html` keeps
+   working during the switch. `invalidate_cache.sh` then invalidates `/index.html`.
+6. `smoke_check.sh` requests `GET /api/health` through CloudFront.
+
+`releases/<sha>/manifest.json` holds the Lambda version numbers of that release. The whole
+`releases/` prefix is reachable through CloudFront like any other web file; it contains only SHAs
+and version numbers.
+
+Every function with a `live` alias must be listed in `DEMANDPRO_FUNCTIONS` in
+`scripts/pipeline_common.sh` (currently `api` and `migrate`). A test fails when the list and the CDK
+app disagree, so **#39, #40 and #43 add their function to that list** when they add the Lambda.
+
+### Rolling back
+
+Run the **Rollback** workflow from `main`, choosing the environment and, optionally, a full SHA
+(empty restores the previous release). It shifts the aliases back to the versions recorded for that
+release, copies that release's web build back to the bucket root and invalidates `/index.html`; this
+takes seconds. Database migrations are **never** rolled back. To roll forward again, run it with
+the later release's SHA. The `prod` rollback, like a prod deploy, waits for the `prod` reviewer.
+
+### Access control
+
+- The deploy role trusts only `repo:<repo>:ref:refs/heads/main` and the `staging` and `prod`
+  GitHub Environments, so a run from any other branch, or from an environment that does not exist
+  in the trust policy, cannot assume it. `DeployAccessStack` tests cover both roles' trust
+  conditions.
+- The diff role trusts only `repo:<repo>:pull_request` and can read, not change, `DemandPro-*`
+  stacks. `cdk diff` runs with `--method=template`, which uses only the lookup role. Pull requests
+  from forks get no OIDC token and skip the job.
+- Staging and prod jobs wait for the required reviewer of their GitHub Environment before any
+  step, including the OIDC sign-in, runs.
+- In `cdk diff` output the Lambda version and alias resources always differ: deployed stacks pin
+  the alias to the version the pipeline last released, while a pull request synthesises the
+  unpinned form.
+- Deploys per environment are serialised (`concurrency`) and never cancelled mid-run. Approving an
+  older run's prod deploy after a newer one went out would deploy the older build, so check the
+  SHA before approving.
 
 ### One-time database users (repo owner, after the first deploy of each environment)
 
