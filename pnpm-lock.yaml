@@ -53,12 +53,18 @@ importers:
       '@aws-sdk/rds-signer':
         specifier: ^3.1182.0
         version: 3.1182.0
+      '@demandpro/aggregation':
+        specifier: workspace:*
+        version: link:../../packages/aggregation
       '@demandpro/calendar':
         specifier: workspace:*
         version: link:../../packages/calendar
       '@demandpro/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@demandpro/hierarchy':
+        specifier: workspace:*
+        version: link:../../packages/hierarchy
       '@fastify/aws-lambda':
         specifier: ^6.4.2
         version: 6.4.2
