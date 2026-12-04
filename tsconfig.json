@@ -17,6 +17,9 @@
       "path": "./tools/datagen"
     },
     {
+      "path": "./tools/importer"
+    },
+    {
       "path": "./apps/api"
     },
     {
