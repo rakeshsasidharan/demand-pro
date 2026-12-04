@@ -1,0 +1,3 @@
+code,name,is_default
+BASELINE,Baseline,true
+WORKING,Working Forecast,false
