@@ -5,7 +5,9 @@
   "description": "DemandPro planning API (Fastify): cube, spread engine, model and import services.",
   "type": "module",
   "exports": {
-    ".": "./src/app.ts"
+    ".": "./src/app.ts",
+    "./import": "./src/import/index.ts",
+    "./db": "./src/db/local_database.ts"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -21,13 +23,15 @@
     "@fastify/aws-lambda": "^6.4.2",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "pg-copy-streams": "^7.0.0"
   },
   "devDependencies": {
     "@testcontainers/postgresql": "^12.2.2",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
+    "@types/pg-copy-streams": "^1.2.5",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15"

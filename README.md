@@ -40,6 +40,24 @@ postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro
 The host port defaults to `5433` so it doesn't clash with other local Postgres instances. Override
 it with `DEMANDPRO_DB_PORT`, for example `DEMANDPRO_DB_PORT=5440 pnpm db:up`.
 
+## Importing data
+
+The import service (`apps/api/src/import`) loads CSV files with `COPY` into staging tables, validates them (orphan
+parents, cycles, level/depth consistency, non-leaf intersection members, unknown codes, bad numbers) and merges them in
+one transaction. Any problem aborts the import, saves nothing and is reported with file row numbers. The CSV formats are
+the ones `tools/datagen` writes. The `tools/importer` CLI wraps the service:
+
+```sh
+pnpm --filter @demandpro/importer import fixture tools/datagen/fixtures/small      # a whole fixture
+pnpm --filter @demandpro/importer import members --levels levels.csv --members members.csv
+pnpm --filter @demandpro/importer import intersections --cube DEMAND intersections_demand.csv
+pnpm --filter @demandpro/importer import values --cube DEMAND values_demand.csv --user ann
+```
+
+Dimensions, scenarios, cubes and measures must exist first (model administration). Value imports may write closed
+weeks (D13), stamp a new scenario version, and write an `edit_operation` with `source = 'import'`. Empty cells mean no
+data and leave stored values alone.
+
 ## Scripts
 
 | Script              | What it does                                                       |
@@ -77,6 +95,9 @@ raise `check_violation` (SQLSTATE 23514).
   (`postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro` after `pnpm db:up`; CI sets
   it), or start a throwaway `postgres:16-alpine` with Testcontainers when Docker is available,
   and otherwise skip. Each test file creates a database of its own.
+
+Synthetic test and benchmark data (deterministic, seeded; 1k, 10k and 50k intersections) comes from
+`tools/datagen`, see [tools/datagen/README.md](tools/datagen/README.md).
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, format check and tests on every pull
 request and on pushes to `main`. It also builds the Lambda bundles and runs `cdk synth`.
