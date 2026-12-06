@@ -111,13 +111,16 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       return serve(request, reply, `cube-${id}`, () => service.getIntersections(id));
     });
 
-    scoped.get('/worksheets', (request, reply) =>
-      serve(request, reply, 'worksheets', () => service.listWorksheets()),
-    );
+    // The bodies are the plain definitions; the model version travels in the ETag.
+    scoped.get('/worksheets', async (request, reply) => {
+      const result = await serve(request, reply, 'worksheets', () => service.listWorksheets());
+      return 'worksheets' in result ? result.worksheets : result;
+    });
 
-    scoped.get('/worksheets/:id', (request, reply) => {
+    scoped.get('/worksheets/:id', async (request, reply) => {
       const { id } = IdParams.parse(request.params);
-      return serve(request, reply, `worksheet-${id}`, () => service.getWorksheet(id));
+      const result = await serve(request, reply, `worksheet-${id}`, () => service.getWorksheet(id));
+      return 'worksheet' in result ? result.worksheet : result;
     });
 
     // Staleness checks must see the latest versions, so this response is never cached.

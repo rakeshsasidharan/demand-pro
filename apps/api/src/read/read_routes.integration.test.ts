@@ -201,7 +201,7 @@ describe.skipIf(database === undefined)('read routes', () => {
       const response = await get('/api/worksheets');
       expect(response.statusCode).toBe(200);
       const body = WorksheetsResponseSchema.parse(response.json());
-      expect(body.worksheets.map((w) => w.id)).toContain(worksheetId);
+      expect(body.map((w) => w.id)).toContain(worksheetId);
       expect(
         (await get('/api/worksheets', { 'if-none-match': response.headers['etag'] as string }))
           .statusCode,
@@ -211,8 +211,8 @@ describe.skipIf(database === undefined)('read routes', () => {
     it('returns one worksheet, or 404', async () => {
       const response = await get(`/api/worksheets/${worksheetId}`);
       const body = WorksheetResponseSchema.parse(response.json());
-      expect(body.worksheet.name).toBe('RD sheet');
-      expect(body.worksheet.measureIds).toEqual([fixture.unitsId]);
+      expect(body.name).toBe('RD sheet');
+      expect(body.measureIds).toEqual([fixture.unitsId]);
       expect((await get('/api/worksheets/999999')).statusCode).toBe(404);
     });
   });
