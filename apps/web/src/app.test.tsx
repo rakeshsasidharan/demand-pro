@@ -103,9 +103,10 @@ describe('loading states', () => {
     renderApp({
       routes: { 'GET /api/me': () => pending, 'GET /api/worksheets': json([]) },
     });
-    const skeleton = screen.getByRole('status');
-    expect(skeleton).toHaveAttribute('aria-busy', 'true');
-    expect(skeleton).toHaveTextContent('Loading your session');
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Loading your session'),
+    );
+    expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
     release(json(PLANNER));
     await screen.findByText(/No worksheets/);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -174,7 +175,7 @@ describe('errors and Retry', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
-  it('says the server cannot be reached when offline', async () => {
+  it('shows the waking-up screen while the server cannot be reached', async () => {
     const { fetchImpl } = { fetchImpl: () => Promise.reject(new TypeError('offline')) };
     vi.stubGlobal('fetch', fetchImpl);
     try {
@@ -187,7 +188,10 @@ describe('errors and Retry', () => {
           <App queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />
         </MemoryRouter>,
       );
-      expect(await screen.findByRole('alert')).toHaveTextContent('The server could not be reached');
+      // A dropped connection is what a cold start looks like, so the app waits and retries.
+      expect(
+        await screen.findByRole('heading', { name: 'Waking up DemandPro…' }),
+      ).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

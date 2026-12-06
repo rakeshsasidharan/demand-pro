@@ -5,6 +5,7 @@ import { ApiProvider } from './api/api_context';
 import { createQueryClient } from './api/query_client';
 import { AppRoutes } from './app_routes';
 import { ErrorBoundary } from './components/error_boundary';
+import { HealthGate } from './health/health_gate';
 import { SessionProvider } from './session/session';
 
 export interface AppProps {
@@ -21,9 +22,11 @@ export function App({ client, queryClient }: AppProps) {
     <ErrorBoundary onError={(error) => console.error('Unhandled UI error', error)}>
       <QueryClientProvider client={queries}>
         <ApiProvider client={apiClient}>
-          <SessionProvider>
-            <AppRoutes />
-          </SessionProvider>
+          <HealthGate>
+            <SessionProvider>
+              <AppRoutes />
+            </SessionProvider>
+          </HealthGate>
         </ApiProvider>
       </QueryClientProvider>
     </ErrorBoundary>
