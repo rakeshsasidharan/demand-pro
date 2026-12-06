@@ -1,0 +1,130 @@
+import {
+  DbIdSchema,
+  VersionsQuerySchema,
+  createErrorEnvelope,
+  validationErrorEnvelope,
+} from '@demandpro/domain';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { ModelError } from '../model/errors';
+import { RESUMING_HEADER } from '../telemetry/emf_metrics';
+import type { HealthProbe } from './health';
+import type { ReadService } from './read_service';
+
+export interface ReadRoutesOptions {
+  service: ReadService;
+  health: HealthProbe;
+  /** Runs before every read route except /health; the authentication of #39 plugs in here. */
+  preHandler?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+}
+
+const IdParams = z.strictObject({ id: DbIdSchema });
+
+/** The strong ETag of a resource at a model version. */
+export function etagFor(resource: string, modelVersion: number): string {
+  return `"m${modelVersion}-${resource}"`;
+}
+
+/** True when an `If-None-Match` header lists `etag` (or `*`). Weak validators compare equal. */
+export function matchesEtag(header: string | undefined, etag: string): boolean {
+  if (header === undefined) {
+    return false;
+  }
+  return header
+    .split(',')
+    .map((candidate) => candidate.trim().replace(/^W\//, ''))
+    .some((candidate) => candidate === '*' || candidate === etag);
+}
+
+/**
+ * The read endpoints of tech spec §8.1 under the registered prefix (`/api`). Metadata responses
+ * carry an ETag keyed by `model_version`; a matching `If-None-Match` is answered with 304
+ * without reading the model. Responses are compressed by the app's compression plugin.
+ */
+export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
+  app: FastifyInstance,
+  options: ReadRoutesOptions,
+) => {
+  const { service, health } = options;
+
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof z.ZodError) {
+      return reply.code(400).send(validationErrorEnvelope(error));
+    }
+    if (error instanceof ModelError) {
+      return reply
+        .code(error.statusCode)
+        .send(createErrorEnvelope(error.code, error.message, error.details));
+    }
+    const status = (error as { statusCode?: number }).statusCode;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      return reply.code(status).send(createErrorEnvelope('bad_request', (error as Error).message));
+    }
+    request.log.error({ err: error }, 'read request failed');
+    return reply.code(500).send(createErrorEnvelope('internal_error', 'Internal server error'));
+  });
+
+  app.get('/health', async (_request, reply) => {
+    const status = await health.check();
+    if (status === 'ok') {
+      return { status };
+    }
+    // Wake-ups are recorded separately from warm requests so they never trip the p95 alarm.
+    return reply.code(503).header(RESUMING_HEADER, '1').header('retry-after', '2').send({ status });
+  });
+
+  app.register(async (scoped) => {
+    if (options.preHandler !== undefined) {
+      scoped.addHook('preHandler', options.preHandler);
+    }
+
+    /** Answers 304 from the version alone, else reads the resource and sends it with its ETag. */
+    async function serve<T extends { modelVersion: number }>(
+      request: FastifyRequest,
+      reply: FastifyReply,
+      resource: string,
+      read: () => Promise<T>,
+    ): Promise<T | FastifyReply> {
+      // Revalidate on every use; the ETag makes that cheap.
+      reply.header('cache-control', 'private, no-cache');
+      const current = etagFor(resource, await service.currentModelVersion());
+      if (matchesEtag(request.headers['if-none-match'], current)) {
+        return reply.code(304).header('etag', current).send();
+      }
+      const body = await read();
+      // The body's own version names the ETag: it is what the response actually contains.
+      reply.header('etag', etagFor(resource, body.modelVersion));
+      return body;
+    }
+
+    scoped.get('/model', (request, reply) =>
+      serve(request, reply, 'model', () => service.getModel()),
+    );
+
+    scoped.get('/dimensions/:id/members', (request, reply) => {
+      const { id } = IdParams.parse(request.params);
+      return serve(request, reply, `dimension-${id}`, () => service.getMembers(id));
+    });
+
+    scoped.get('/cubes/:id/intersections', (request, reply) => {
+      const { id } = IdParams.parse(request.params);
+      return serve(request, reply, `cube-${id}`, () => service.getIntersections(id));
+    });
+
+    scoped.get('/worksheets', (request, reply) =>
+      serve(request, reply, 'worksheets', () => service.listWorksheets()),
+    );
+
+    scoped.get('/worksheets/:id', (request, reply) => {
+      const { id } = IdParams.parse(request.params);
+      return serve(request, reply, `worksheet-${id}`, () => service.getWorksheet(id));
+    });
+
+    // Staleness checks must see the latest versions, so this response is never cached.
+    scoped.get('/versions', async (request, reply) => {
+      const { scenarioId } = VersionsQuerySchema.parse(request.query);
+      reply.header('cache-control', 'no-store');
+      return service.getVersions(scenarioId);
+    });
+  });
+};

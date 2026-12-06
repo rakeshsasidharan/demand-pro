@@ -1,7 +1,9 @@
 import awsLambdaFastify from '@fastify/aws-lambda';
 import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import type pg from 'pg';
 import { buildApp } from './app';
+import { createIamPool, readIamDatabaseConfig } from './db/iam_pool';
 import { RESUMING_HEADER, recordRequestDuration, reportColdStart } from './telemetry/emf_metrics';
 
 export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
@@ -15,6 +17,17 @@ function secretsMatch(provided: string | undefined, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** The IAM-authenticated pool when the function is configured with a database; otherwise none. */
+function createPoolFromEnvironment(env: NodeJS.ProcessEnv = process.env): pg.Pool | undefined {
+  if (env['DB_HOST'] === undefined || env['DB_HOST'] === '') {
+    return undefined;
+  }
+  return createIamPool(
+    readIamDatabaseConfig(env),
+    new URL('./rds_global_bundle.pem', import.meta.url),
+  );
+}
+
 /**
  * Builds the Fastify app served by Lambda. When `originVerifySecret` is set, every request
  * must carry the matching `X-Origin-Verify` header that CloudFront injects, so traffic that
@@ -23,8 +36,12 @@ function secretsMatch(provided: string | undefined, expected: string): boolean {
 export function buildLambdaApp(
   originVerifySecret: string | undefined,
   writeMetric?: (line: string) => void,
+  pool?: pg.Pool,
 ): FastifyInstance {
-  const app = buildApp({ logger: { level: process.env['LOG_LEVEL'] ?? 'info' } });
+  const app = buildApp(
+    { logger: { level: process.env['LOG_LEVEL'] ?? 'info' } },
+    pool === undefined ? {} : { pool },
+  );
   // Request durations feed the warm p95 alarm. Responses that wait for the database to
   // resume carry RESUMING_HEADER and are recorded separately, so wake-ups never page anyone.
   app.addHook('onResponse', async (_request, reply) => {
@@ -57,4 +74,6 @@ export function createHandler(app: FastifyInstance) {
 }
 
 /** Entry point of the `api` Lambda behind API Gateway HTTP API (payload format 2.0). */
-export const handler = createHandler(buildLambdaApp(process.env['ORIGIN_VERIFY_SECRET']));
+export const handler = createHandler(
+  buildLambdaApp(process.env['ORIGIN_VERIFY_SECRET'], undefined, createPoolFromEnvironment()),
+);
