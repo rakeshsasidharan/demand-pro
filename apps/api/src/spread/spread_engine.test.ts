@@ -7,6 +7,7 @@ import { ScenarioCube, buildCubeStructure, type CubeMeasure } from '../cube';
 import { prng, randomCube, randomTuple, sumRule } from '../cube/test_support';
 import { largestRemainderRound, roundToPrecision } from './rounding';
 import {
+  describeEditability,
   spreadEdit,
   type SpreadApplied,
   type SpreadMeasure,
@@ -528,4 +529,58 @@ describe('properties', () => {
       );
     });
   }
+});
+
+describe('describeEditability', () => {
+  it('reports a read-only measure', () => {
+    const measure = { ...DEFAULT_MEASURE, editable: false };
+    expect(describeEditability(build(), { measure, tuple: LAPTOPS_X })).toEqual({
+      editable: false,
+      reason: 'read_only_measure',
+    });
+  });
+
+  it('checks the levels of the cube dimensions but not the period level', () => {
+    const cube = build();
+    expect(
+      describeEditability(cube, {
+        measure: DEFAULT_MEASURE,
+        tuple: LAPTOPS_X,
+        allowedLevels: { product: new Set([2]) },
+      }),
+    ).toEqual({ editable: false, reason: 'level_not_editable' });
+    // A time restriction depends on the period, which this check does not know.
+    expect(
+      describeEditability(cube, {
+        measure: DEFAULT_MEASURE,
+        tuple: LAPTOPS_X,
+        allowedLevels: { time: new Set([2]) },
+      }),
+    ).toEqual({ editable: true });
+  });
+
+  it('allows a non-spreadable measure on a single intersection only', () => {
+    const registry = createAggregatorRegistry().register(
+      'opaque',
+      defineAggregator({ ...sum, id: 'opaque', homogeneous: false }),
+    );
+    const aggregation: Aggregation = { default: 'custom', customAggregator: 'opaque' };
+    const cube = build({ aggregation, registry });
+    const measure = { ...DEFAULT_MEASURE, aggregation };
+    expect(describeEditability(cube, { measure, tuple: LAPTOPS_X }, { registry })).toEqual({
+      editable: false,
+      reason: 'not_spreadable',
+    });
+    expect(describeEditability(cube, { measure, tuple: [AX, 2] }, { registry })).toEqual({
+      editable: true,
+    });
+  });
+
+  it('agrees with spreadEdit on eligibility', () => {
+    const cube = build();
+    expect(describeEditability(cube, { measure: DEFAULT_MEASURE, tuple: LAPTOPS_X })).toEqual({
+      editable: true,
+    });
+    expect(edit(cube, 1).ok).toBe(true);
+  });
 });
