@@ -59,16 +59,12 @@ export const IntersectionsResponseSchema = z.strictObject({
 });
 export type IntersectionsResponse = z.infer<typeof IntersectionsResponseSchema>;
 
-export const WorksheetsResponseSchema = z.strictObject({
-  modelVersion: VersionSchema,
-  worksheets: z.array(WorksheetSchema),
-});
+/** `GET /worksheets`: the worksheet definitions. The `model_version` is carried by the ETag. */
+export const WorksheetsResponseSchema = z.array(WorksheetSchema);
 export type WorksheetsResponse = z.infer<typeof WorksheetsResponseSchema>;
 
-export const WorksheetResponseSchema = z.strictObject({
-  modelVersion: VersionSchema,
-  worksheet: WorksheetSchema,
-});
+/** `GET /worksheets/:id`: one worksheet definition. */
+export const WorksheetResponseSchema = WorksheetSchema;
 export type WorksheetResponse = z.infer<typeof WorksheetResponseSchema>;
 
 export const VersionsQuerySchema = z.strictObject({

@@ -147,7 +147,7 @@ export class ReadService {
     });
   }
 
-  listWorksheets(): Promise<WorksheetsResponse> {
+  listWorksheets(): Promise<{ modelVersion: number; worksheets: WorksheetsResponse }> {
     return this.snapshot(async (tx, modelVersion) => {
       const ids = await tx.query<{ id: string }>('SELECT id::text FROM worksheet ORDER BY id');
       const worksheets: Worksheet[] = [];
