@@ -32,8 +32,12 @@ export interface PathNode {
  */
 export type NodePath = readonly PathNode[];
 
+const SPECIAL_CHARS = /[%/:#]/;
+
 const escapeSegment = (value: string): string =>
-  value.replace(/%/g, '%25').replace(/\//g, '%2F').replace(/:/g, '%3A').replace(/#/g, '%23');
+  !SPECIAL_CHARS.test(value)
+    ? value
+    : value.replace(/%/g, '%25').replace(/\//g, '%2F').replace(/:/g, '%3A').replace(/#/g, '%23');
 
 const unescapeSegment = (value: string): string =>
   value.replace(/%23/g, '#').replace(/%3A/g, ':').replace(/%2F/g, '/').replace(/%25/g, '%');
