@@ -38,6 +38,12 @@ export interface EnvironmentConfig {
     readonly memoryMb: number;
     readonly timeout: Duration;
   };
+  /** The auth Lambda (§15.5): small and short, outside the VPC. */
+  readonly auth: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+    readonly reservedConcurrency: number;
+  };
   readonly throttle: { readonly rateLimit: number; readonly burstLimit: number };
   readonly aurora: {
     readonly maxAcu: number;
@@ -55,6 +61,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
   prod: {
     api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 10 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 5 },
     throttle: { rateLimit: 50, burstLimit: 100 },
     aurora: { maxAcu: 8, autoPause: Duration.minutes(10), backupRetention: Duration.days(14) },
     logRetention: RetentionDays.ONE_MONTH,
@@ -64,6 +71,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
   staging: {
     api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 5 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 2 },
     throttle: { rateLimit: 20, burstLimit: 40 },
     aurora: { maxAcu: 4, autoPause: Duration.minutes(10), backupRetention: Duration.days(7) },
     logRetention: RetentionDays.TWO_WEEKS,
@@ -73,6 +81,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
   dev: {
     api: { memoryMb: 2048, timeout: Duration.seconds(29), reservedConcurrency: 3 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 2 },
     throttle: { rateLimit: 20, burstLimit: 40 },
     aurora: { maxAcu: 2, autoPause: Duration.minutes(10), backupRetention: Duration.days(1) },
     logRetention: RetentionDays.ONE_WEEK,

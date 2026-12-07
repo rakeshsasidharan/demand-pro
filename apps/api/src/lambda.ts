@@ -2,6 +2,11 @@ import awsLambdaFastify from '@fastify/aws-lambda';
 import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app';
+import {
+  loadSessionAuthOptions,
+  registerSessionAuth,
+  type SessionAuthOptions,
+} from './auth/session_auth';
 import { RESUMING_HEADER, recordRequestDuration, reportColdStart } from './telemetry/emf_metrics';
 
 export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
@@ -23,6 +28,7 @@ function secretsMatch(provided: string | undefined, expected: string): boolean {
 export function buildLambdaApp(
   originVerifySecret: string | undefined,
   writeMetric?: (line: string) => void,
+  sessionAuth?: SessionAuthOptions,
 ): FastifyInstance {
   const app = buildApp({ logger: { level: process.env['LOG_LEVEL'] ?? 'info' } });
   // Request durations feed the warm p95 alarm. Responses that wait for the database to
@@ -43,6 +49,8 @@ export function buildLambdaApp(
       return undefined;
     });
   }
+  // Registered after the origin check so unverified traffic never reaches session parsing.
+  if (sessionAuth !== undefined) registerSessionAuth(app, sessionAuth);
   return app;
 }
 
@@ -57,4 +65,10 @@ export function createHandler(app: FastifyInstance) {
 }
 
 /** Entry point of the `api` Lambda behind API Gateway HTTP API (payload format 2.0). */
-export const handler = createHandler(buildLambdaApp(process.env['ORIGIN_VERIFY_SECRET']));
+export const handler = createHandler(
+  buildLambdaApp(
+    process.env['ORIGIN_VERIFY_SECRET'],
+    undefined,
+    loadSessionAuthOptions(process.env),
+  ),
+);

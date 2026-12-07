@@ -10,6 +10,7 @@ const outRoot = join(root, 'dist', 'lambda');
 
 const functions = [
   { name: 'api', entry: 'src/lambda.ts', extraFiles: [] },
+  { name: 'auth', entry: '../auth/src/lambda_entry.ts', extraFiles: [] },
   {
     name: 'migrate',
     entry: 'src/migrate.ts',
