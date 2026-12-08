@@ -22,7 +22,8 @@ import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk
 import type { IDatabaseCluster } from 'aws-cdk-lib/aws-rds';
 import { AaaaRecord, ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
 import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
-import { Bucket, BucketPolicy, type IBucket } from 'aws-cdk-lib/aws-s3';
+import { Bucket, BucketPolicy, EventType, type IBucket } from 'aws-cdk-lib/aws-s3';
+import { LambdaDestination } from 'aws-cdk-lib/aws-s3-notifications';
 import { CfnSecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { StringListParameter } from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
@@ -34,6 +35,9 @@ import { DATABASE_NAME } from './data_stack';
 /** Database users the Lambdas connect as through IAM authentication (tech spec §15.8). */
 export const API_DB_USER = 'app_user';
 export const MIGRATE_DB_USER = 'migrator';
+
+/** Uploads under this prefix start the import Lambda. */
+export const IMPORTS_PREFIX = 'imports/';
 
 /** Placeholder stored in the access allowlists until the owner edits them (fails closed). */
 export const ALLOWLIST_PLACEHOLDER = 'UNSET';
@@ -73,6 +77,7 @@ export class AppStack extends Stack {
   public readonly httpApi: HttpApi;
   public readonly apiFunction: DemandProFunction;
   public readonly migrateFunction: DemandProFunction;
+  public readonly importFunction: DemandProFunction;
   public readonly originVerifySecret: Secret;
 
   public constructor(scope: Construct, id: string, props: AppStackProps) {
@@ -192,6 +197,51 @@ export class AppStack extends Stack {
       ],
     });
 
+    // Runs the #13 import service when a file lands in imports/ (§15.2). One import at a
+    // time: imports take the model lock and must not multiply Aurora connections.
+    this.importFunction = new DemandProFunction(this, 'Import', {
+      environmentName: envName,
+      functionName: 'import',
+      codeDirectory: join(settings.lambdaBundleDir, 'import'),
+      memoryMb: environment.import.memoryMb,
+      timeout: environment.import.timeout,
+      reservedConcurrency: 1,
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      vpc: vpcPlacement,
+      environment: {
+        ...databaseEnvironment,
+        DB_USER: API_DB_USER,
+        IMPORTS_BUCKET: props.importsBucket.bucketName,
+      },
+      policyStatements: [
+        new PolicyStatement({
+          sid: 'ImportDatabaseConnect',
+          actions: ['rds-db:connect'],
+          resources: [dbConnectArn(API_DB_USER)],
+        }),
+        // The import Lambda only reads the uploaded files; the API creates them through
+        // presigned URLs.
+        new PolicyStatement({
+          sid: 'ReadImportFiles',
+          actions: ['s3:GetObject'],
+          resources: [props.importsBucket.arnForObjects(`${IMPORTS_PREFIX}*`)],
+        }),
+      ],
+    });
+    // The bucket is re-imported here so the notification, its permission and the custom
+    // resource that registers it live in this stack, not in DataStack (which would make the
+    // stacks depend on each other).
+    const importsBucket = Bucket.fromBucketAttributes(this, 'ImportsBucketRef', {
+      bucketArn: props.importsBucket.bucketArn,
+      bucketName: props.importsBucket.bucketName,
+    });
+    importsBucket.addEventNotification(
+      EventType.OBJECT_CREATED,
+      new LambdaDestination(this.importFunction.alias),
+      { prefix: IMPORTS_PREFIX },
+    );
+
     // --- HTTP API -------------------------------------------------------------------------
     this.httpApi = new HttpApi(this, 'HttpApi', {
       apiName: `demandpro-${envName}-api`,
@@ -303,6 +353,9 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'DistributionId', { value: this.distribution.distributionId });
     new CfnOutput(this, 'WebBucketName', { value: props.webBucket.bucketName });
     new CfnOutput(this, 'ApiFunctionName', { value: this.apiFunction.function.functionName });
+    new CfnOutput(this, 'ImportFunctionName', {
+      value: this.importFunction.function.functionName,
+    });
     new CfnOutput(this, 'MigrateFunctionName', {
       value: this.migrateFunction.function.functionName,
     });

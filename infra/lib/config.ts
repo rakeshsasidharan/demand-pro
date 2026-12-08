@@ -38,6 +38,11 @@ export interface EnvironmentConfig {
     readonly memoryMb: number;
     readonly timeout: Duration;
   };
+  /** The import Lambda started by S3 uploads (§15.2). It may run for the full 15 minutes. */
+  readonly import: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+  };
   readonly throttle: { readonly rateLimit: number; readonly burstLimit: number };
   readonly aurora: {
     readonly maxAcu: number;
@@ -55,6 +60,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
   prod: {
     api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 10 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 50, burstLimit: 100 },
     aurora: { maxAcu: 8, autoPause: Duration.minutes(10), backupRetention: Duration.days(14) },
     logRetention: RetentionDays.ONE_MONTH,
@@ -64,6 +70,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
   staging: {
     api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 5 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },
     aurora: { maxAcu: 4, autoPause: Duration.minutes(10), backupRetention: Duration.days(7) },
     logRetention: RetentionDays.TWO_WEEKS,
@@ -73,6 +80,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
   dev: {
     api: { memoryMb: 2048, timeout: Duration.seconds(29), reservedConcurrency: 3 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    import: { memoryMb: 2048, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },
     aurora: { maxAcu: 2, autoPause: Duration.minutes(10), backupRetention: Duration.days(1) },
     logRetention: RetentionDays.ONE_WEEK,

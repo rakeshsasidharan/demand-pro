@@ -1,0 +1,2 @@
+ALTER TABLE "import_job" ADD COLUMN "params" jsonb;--> statement-breakpoint
+ALTER TABLE "import_job" ADD CONSTRAINT "import_job_params_object" CHECK ("import_job"."params" IS NULL OR jsonb_typeof("import_job"."params") = 'object');

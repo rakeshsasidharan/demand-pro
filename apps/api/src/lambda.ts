@@ -1,10 +1,48 @@
 import awsLambdaFastify from '@fastify/aws-lambda';
 import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from './app';
+import type pg from 'pg';
+import { buildApp, type AppDependencies } from './app';
+import { createIamPool, readIamDatabaseConfig } from './db/iam_pool';
+import { ImportJobRepository } from './import_jobs/import_job_repository';
+import type { Authorize } from './import_jobs/import_routes';
+import { S3ImportObjectStore } from './import_jobs/s3_object_store';
 import { RESUMING_HEADER, recordRequestDuration, reportColdStart } from './telemetry/emf_metrics';
 
 export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
+
+/**
+ * Admin endpoints stay closed until the authorization plugin (#19) checks the signed-in
+ * user's role, so deploying them earlier cannot expose them.
+ */
+export const denyUntilAuthorizationExists: Authorize = async (_request, reply) => {
+  await reply.code(403).send({
+    error: 'forbidden',
+    message: 'admin endpoints are not available until admin authorization is configured',
+  });
+};
+
+/** The import endpoints need the imports bucket and database settings; without them they are not registered. */
+function defaultDependencies(env: NodeJS.ProcessEnv = process.env): AppDependencies {
+  const bucket = env['IMPORTS_BUCKET'];
+  if (bucket === undefined || bucket === '') {
+    return {};
+  }
+  let pool: pg.Pool | undefined;
+  return {
+    imports: {
+      jobs: new ImportJobRepository(() => {
+        pool ??= createIamPool(
+          readIamDatabaseConfig(env),
+          new URL('./rds_global_bundle.pem', import.meta.url),
+        );
+        return pool;
+      }),
+      store: new S3ImportObjectStore(bucket),
+      authorize: denyUntilAuthorizationExists,
+    },
+  };
+}
 
 function secretsMatch(provided: string | undefined, expected: string): boolean {
   if (provided === undefined) {
@@ -23,8 +61,9 @@ function secretsMatch(provided: string | undefined, expected: string): boolean {
 export function buildLambdaApp(
   originVerifySecret: string | undefined,
   writeMetric?: (line: string) => void,
+  dependencies: AppDependencies = defaultDependencies(),
 ): FastifyInstance {
-  const app = buildApp({ logger: { level: process.env['LOG_LEVEL'] ?? 'info' } });
+  const app = buildApp({ logger: { level: process.env['LOG_LEVEL'] ?? 'info' } }, dependencies);
   // Request durations feed the warm p95 alarm. Responses that wait for the database to
   // resume carry RESUMING_HEADER and are recorded separately, so wake-ups never page anyone.
   app.addHook('onResponse', async (_request, reply) => {

@@ -126,6 +126,8 @@ export const importJob = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     type: text('type').notNull(),
     s3Key: text('s3_key'),
+    /** What the import needs besides the file, for example `{ "cubeCode": "DEMAND" }`. */
+    params: jsonb('params'),
     status: text('status').notNull().default('pending'),
     report: jsonb('report'),
     createdBy: text('created_by'),
@@ -138,6 +140,10 @@ export const importJob = pgTable(
     check(
       'import_job_status_check',
       sql`${table.status} IN ('pending', 'running', 'succeeded', 'failed')`,
+    ),
+    check(
+      'import_job_params_object',
+      sql`${table.params} IS NULL OR jsonb_typeof(${table.params}) = 'object'`,
     ),
     check(
       'import_job_report_object',

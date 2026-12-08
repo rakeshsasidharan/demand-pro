@@ -56,6 +56,7 @@ describe('schema definition', () => {
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       '0000_schema',
       '0001_integrity_triggers',
+      '0002_import_job_params',
     ]);
     for (const entry of journal.entries) {
       expect(() => readFileSync(join(MIGRATIONS_FOLDER, `${entry.tag}.sql`), 'utf8')).not.toThrow();

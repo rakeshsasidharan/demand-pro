@@ -9,7 +9,16 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outRoot = join(root, 'dist', 'lambda');
 
 const functions = [
-  { name: 'api', entry: 'src/lambda.ts', extraFiles: [] },
+  {
+    name: 'api',
+    entry: 'src/lambda.ts',
+    extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
+  },
+  {
+    name: 'import',
+    entry: 'src/import_lambda.ts',
+    extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
+  },
   {
     name: 'migrate',
     entry: 'src/migrate.ts',

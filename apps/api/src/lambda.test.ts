@@ -164,3 +164,42 @@ describe('request metrics (tech spec §15.10)', () => {
     expect(written.filter((line) => line.includes('"ColdStart"'))).toHaveLength(1);
   });
 });
+
+describe('admin import endpoints in the api Lambda', () => {
+  const body = JSON.stringify({ type: 'members', fileName: 'm.csv', sizeBytes: 1 });
+
+  it('are not registered without an imports bucket', async () => {
+    const app = buildLambdaApp(undefined, () => undefined, {});
+    const response = await app.inject({ method: 'POST', url: '/api/admin/imports', payload: body });
+    expect(response.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('stay closed until admin authorization exists', async () => {
+    const previous = process.env['IMPORTS_BUCKET'];
+    process.env['IMPORTS_BUCKET'] = 'imports-bucket';
+    try {
+      const app = buildLambdaApp(undefined, () => undefined);
+      for (const [method, url] of [
+        ['POST', '/api/admin/imports'],
+        ['GET', '/api/admin/imports/3f2b8c1e-9d4a-4b6e-8a1f-0c7d5e2a9b13'],
+      ] as const) {
+        const response = await app.inject({
+          method,
+          url,
+          headers: { 'content-type': 'application/json' },
+          ...(method === 'POST' ? { payload: body } : {}),
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.json<{ error: string }>().error).toBe('forbidden');
+      }
+      await app.close();
+    } finally {
+      if (previous === undefined) {
+        delete process.env['IMPORTS_BUCKET'];
+      } else {
+        process.env['IMPORTS_BUCKET'] = previous;
+      }
+    }
+  });
+});

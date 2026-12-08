@@ -148,11 +148,13 @@ sets Node.js 22 on ARM64, the `demandpro-<env>-<name>` name, a dedicated executi
 group with the environment's retention, reserved concurrency and a `live` alias. Pass only
 statements for this environment's own resources in `policyStatements`.
 
-This issue defines `api` and `migrate`. Later issues add their own, in `AppStack`:
+`AppStack` defines `api`, `import` and `migrate`. Later issues add their own:
 
 - **#39** `auth` and the CloudFront `/auth/*` behaviour (outside the VPC).
-- **#40** `import` and its S3 notification on `imports/`.
 - **#43** `snapshot` and its S3 notification on `snapshot-requests/`.
+
+The `import` Lambda (#40) runs in the VPC as `app_user`, one at a time, for up to 15 minutes. It
+may only read `imports/*`. S3 starts it for ObjectCreated under the `imports/` prefix.
 
 Buckets live in `DataStack`. To subscribe a Lambda in `AppStack` to bucket events without
 creating a cyclic dependency, import the bucket by name first
