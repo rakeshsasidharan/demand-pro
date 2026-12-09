@@ -34,18 +34,19 @@ GitHub OIDC provider and never creates, changes or deletes it.
 Account and hosted zone are never hard-coded. Pass them as CDK context (`-c key=value`) or as
 environment variables:
 
-| Context key             | Environment variable          | Required | Default                                 |
-| ----------------------- | ----------------------------- | -------- | --------------------------------------- |
-| `account`               | `DEMANDPRO_ACCOUNT_ID`        | yes      |                                         |
-| `hostedZoneId`          | `DEMANDPRO_HOSTED_ZONE_ID`    | yes      |                                         |
-| `hostedZoneName`        | `DEMANDPRO_HOSTED_ZONE_NAME`  | no       | `rpillai.dev`                           |
-| `appDomain`             | `DEMANDPRO_APP_DOMAIN`        | no       | `demandpro.rpillai.dev` (prod hostname) |
-| `enableWaf`             | -                             | no       | `false`                                 |
-| `lambdaBundleDir`       | `DEMANDPRO_LAMBDA_BUNDLE_DIR` | no       | `apps/api/dist/lambda`                  |
-| `githubRepository`      | `DEMANDPRO_GITHUB_REPOSITORY` | no       | `rakeshsasidharan/demand-pro`           |
-| `githubOidcProviderArn` | `DEMANDPRO_GITHUB_OIDC_ARN`   | no       | derived from the account                |
-| `cdkQualifier`          | `DEMANDPRO_CDK_QUALIFIER`     | no       | `hnb659fds` (the existing bootstrap)    |
-| `alertEmail`            | `DEMANDPRO_ALERT_EMAIL`       | no       | no subscription                         |
+| Context key             | Environment variable              | Required | Default                                                                         |
+| ----------------------- | --------------------------------- | -------- | ------------------------------------------------------------------------------- |
+| `account`               | `DEMANDPRO_ACCOUNT_ID`            | yes      |                                                                                 |
+| `hostedZoneId`          | `DEMANDPRO_HOSTED_ZONE_ID`        | yes      |                                                                                 |
+| `hostedZoneName`        | `DEMANDPRO_HOSTED_ZONE_NAME`      | no       | `rpillai.dev`                                                                   |
+| `appDomain`             | `DEMANDPRO_APP_DOMAIN`            | no       | `demandpro.rpillai.dev` (prod hostname)                                         |
+| `enableWaf`             | -                                 | no       | `false`                                                                         |
+| `lambdaBundleDir`       | `DEMANDPRO_LAMBDA_BUNDLE_DIR`     | no       | `apps/api/dist/lambda`                                                          |
+| `githubRepository`      | `DEMANDPRO_GITHUB_REPOSITORY`     | no       | `rakeshsasidharan/demand-pro`                                                   |
+| `githubSubjectPrefix`   | `DEMANDPRO_GITHUB_SUBJECT_PREFIX` | no       | immutable subject of this repository; `repo:<githubRepository>` for another one |
+| `githubOidcProviderArn` | `DEMANDPRO_GITHUB_OIDC_ARN`       | no       | derived from the account                                                        |
+| `cdkQualifier`          | `DEMANDPRO_CDK_QUALIFIER`         | no       | `hnb659fds` (the existing bootstrap)                                            |
+| `alertEmail`            | `DEMANDPRO_ALERT_EMAIL`           | no       | no subscription                                                                 |
 
 Sizes per environment (§15.5) are in `lib/config.ts`. The region is us-west-2; the certificate
 is in us-east-1. The existing `CDKToolkit` bootstrap is reused in both regions. **Do not

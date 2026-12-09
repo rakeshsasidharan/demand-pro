@@ -89,9 +89,9 @@ describe('demandpro-github-deploy trust policy', () => {
       StringLike: Record<string, string[]>;
     };
     expect(condition.StringLike[SUB]).toEqual([
-      'repo:rakeshsasidharan/demand-pro:ref:refs/heads/main',
-      'repo:rakeshsasidharan/demand-pro:environment:staging',
-      'repo:rakeshsasidharan/demand-pro:environment:prod',
+      'repo:rakeshsasidharan@16108001/demand-pro@1474105195:ref:refs/heads/main',
+      'repo:rakeshsasidharan@16108001/demand-pro@1474105195:environment:staging',
+      'repo:rakeshsasidharan@16108001/demand-pro@1474105195:environment:prod',
     ]);
   });
 
@@ -103,10 +103,33 @@ describe('demandpro-github-deploy trust policy', () => {
   });
 
   it('follows the configured repository', () => {
-    const other = synthesise({ githubRepository: 'example-org/other-repo' });
+    const other = synthesise({
+      githubRepository: 'example-org/other-repo',
+      githubSubjectPrefix: 'repo:example-org/other-repo',
+    });
     const json = JSON.stringify(Template.fromStack(other.stacks.deployAccess).toJSON());
     expect(json).toContain('repo:example-org/other-repo:ref:refs/heads/main');
     expect(json).not.toContain('rakeshsasidharan');
+  });
+
+  it('trusts only the immutable subject of this repository, never the name-based one', () => {
+    const json = JSON.stringify(Template.fromStack(stacks.deployAccess).toJSON());
+    expect(json).not.toContain('repo:rakeshsasidharan/demand-pro');
+    expect(json).toContain('repo:rakeshsasidharan@16108001/demand-pro@1474105195:');
+  });
+
+  it('builds every trusted subject from an explicit prefix override', () => {
+    const custom = synthesise({ githubSubjectPrefix: 'repo:acme@1/widgets@2' });
+    const json = JSON.stringify(Template.fromStack(custom.stacks.deployAccess).toJSON());
+    for (const claim of [
+      'ref:refs/heads/main',
+      'environment:staging',
+      'environment:prod',
+      'pull_request',
+    ]) {
+      expect(json).toContain(`repo:acme@1/widgets@2:${claim}`);
+    }
+    expect(json).not.toContain('16108001');
   });
 });
 
@@ -190,7 +213,7 @@ describe('demandpro-github-diff', () => {
     expect(trust['Condition']).toEqual({
       StringEquals: {
         [AUD]: 'sts.amazonaws.com',
-        [SUB]: 'repo:rakeshsasidharan/demand-pro:pull_request',
+        [SUB]: 'repo:rakeshsasidharan@16108001/demand-pro@1474105195:pull_request',
       },
     });
   });

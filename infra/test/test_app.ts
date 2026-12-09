@@ -29,6 +29,7 @@ export function testSettings(overrides: Partial<InfraSettings> = {}): InfraSetti
     enableWaf: false,
     lambdaBundleDir: createBundleDirectory(),
     githubRepository: 'rakeshsasidharan/demand-pro',
+    githubSubjectPrefix: 'repo:rakeshsasidharan@16108001/demand-pro@1474105195',
     githubOidcProviderArn: undefined,
     cdkQualifier: 'hnb659fds',
     alertEmail: undefined,

@@ -2,6 +2,7 @@ import { App } from 'aws-cdk-lib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertDomainInZone,
+  assertSubjectPrefix,
   loadSettings,
   namePrefix,
   parameterPath,
@@ -30,6 +31,7 @@ describe('loadSettings', () => {
       enableWaf: false,
       lambdaBundleDir: BUNDLE_DIR,
       githubRepository: 'rakeshsasidharan/demand-pro',
+      githubSubjectPrefix: 'repo:rakeshsasidharan@16108001/demand-pro@1474105195',
       cdkQualifier: 'hnb659fds',
     });
   });
@@ -72,6 +74,49 @@ describe('loadSettings', () => {
     expect(
       settingsFor({ account: '123456789012', hostedZoneId: 'Z1', enableWaf: 'false' }).enableWaf,
     ).toBe(false);
+  });
+});
+
+describe('githubSubjectPrefix', () => {
+  const base = { account: '123456789012', hostedZoneId: 'Z1' };
+
+  it('defaults to the immutable subject of this repository', () => {
+    expect(settingsFor(base).githubSubjectPrefix).toBe(
+      'repo:rakeshsasidharan@16108001/demand-pro@1474105195',
+    );
+  });
+
+  it('falls back to the name-based subject for another repository', () => {
+    expect(
+      settingsFor({ ...base, githubRepository: 'example-org/other-repo' }).githubSubjectPrefix,
+    ).toBe('repo:example-org/other-repo');
+  });
+
+  it('prefers an explicit prefix from context, then the environment', () => {
+    vi.stubEnv('DEMANDPRO_GITHUB_SUBJECT_PREFIX', 'repo:env@1/app@2');
+    expect(settingsFor(base).githubSubjectPrefix).toBe('repo:env@1/app@2');
+    expect(
+      settingsFor({ ...base, githubSubjectPrefix: 'repo:ctx@3/app@4' }).githubSubjectPrefix,
+    ).toBe('repo:ctx@3/app@4');
+  });
+
+  it.each([
+    'rakeshsasidharan/demand-pro',
+    'repo:*',
+    'repo:owner/*',
+    'repo:a/b:ref:refs/heads/main',
+    'repo:a b/c',
+    'repo:',
+  ])('rejects the invalid prefix %s', (prefix) => {
+    expect(() => assertSubjectPrefix(prefix)).toThrow(/githubSubjectPrefix/);
+    expect(() => settingsFor({ ...base, githubSubjectPrefix: prefix })).toThrow(
+      /githubSubjectPrefix/,
+    );
+  });
+
+  it('accepts immutable and name-based prefixes', () => {
+    expect(() => assertSubjectPrefix('repo:owner@1/repo@2')).not.toThrow();
+    expect(() => assertSubjectPrefix('repo:owner/repo')).not.toThrow();
   });
 });
 

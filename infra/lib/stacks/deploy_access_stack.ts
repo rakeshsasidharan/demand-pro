@@ -31,7 +31,7 @@ export class DeployAccessStack extends Stack {
   public constructor(scope: Construct, id: string, props: DeployAccessStackProps) {
     super(scope, id, props);
     const { settings } = props;
-    const repo = settings.githubRepository;
+    const subjectPrefix = settings.githubSubjectPrefix;
 
     const providerArn =
       settings.githubOidcProviderArn ??
@@ -60,9 +60,9 @@ export class DeployAccessStack extends Stack {
         StringEquals: { [`${GITHUB_OIDC_HOST}:aud`]: 'sts.amazonaws.com' },
         StringLike: {
           [`${GITHUB_OIDC_HOST}:sub`]: [
-            `repo:${repo}:ref:refs/heads/main`,
-            `repo:${repo}:environment:staging`,
-            `repo:${repo}:environment:prod`,
+            `${subjectPrefix}:ref:refs/heads/main`,
+            `${subjectPrefix}:environment:staging`,
+            `${subjectPrefix}:environment:prod`,
           ],
         },
       }),
@@ -147,7 +147,7 @@ export class DeployAccessStack extends Stack {
       assumedBy: new OpenIdConnectPrincipal(this.oidcProvider, {
         StringEquals: {
           [`${GITHUB_OIDC_HOST}:aud`]: 'sts.amazonaws.com',
-          [`${GITHUB_OIDC_HOST}:sub`]: `repo:${repo}:pull_request`,
+          [`${GITHUB_OIDC_HOST}:sub`]: `${subjectPrefix}:pull_request`,
         },
       }),
     });

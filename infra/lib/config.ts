@@ -20,6 +20,11 @@ export const DEPLOY_REGIONS: readonly string[] = [...new Set([APP_REGION, CERT_R
 export const ACCOUNT_BUDGET_USD = 50;
 
 export const DEFAULT_GITHUB_REPOSITORY = 'rakeshsasidharan/demand-pro';
+/**
+ * This repository uses GitHub's immutable OIDC subject format (`use_immutable_subject`), so
+ * tokens carry the numeric owner and repository IDs instead of their names.
+ */
+export const DEFAULT_GITHUB_SUBJECT_PREFIX = 'repo:rakeshsasidharan@16108001/demand-pro@1474105195';
 export const DEFAULT_HOSTED_ZONE_NAME = 'rpillai.dev';
 export const DEFAULT_CDK_QUALIFIER = 'hnb659fds';
 export const DEFAULT_APP_DOMAIN = 'demandpro.rpillai.dev';
@@ -104,6 +109,12 @@ export interface InfraSettings {
   /** Directory holding the esbuild output of `pnpm --filter @demandpro/api build:lambda`. */
   readonly lambdaBundleDir: string;
   readonly githubRepository: string;
+  /**
+   * Start of every OIDC subject the GitHub roles trust, e.g. `repo:<owner>@<id>/<repo>@<id>`
+   * for immutable subjects or `repo:<owner>/<repo>` for classic ones. The roles append
+   * `:ref:refs/heads/main`, `:environment:<name>` or `:pull_request`.
+   */
+  readonly githubSubjectPrefix: string;
   /** Overrides the ARN of the account-wide GitHub OIDC provider (derived from the account by default). */
   readonly githubOidcProviderArn: string | undefined;
   readonly cdkQualifier: string;
@@ -260,6 +271,18 @@ export function assertDomainInZone(appDomain: string, hostedZoneName: string): v
   }
 }
 
+/**
+ * Rejects a subject prefix that could widen the roles' trust: it must be a `repo:` subject
+ * and must not contain wildcards, whitespace or an already-appended claim.
+ */
+export function assertSubjectPrefix(prefix: string): void {
+  if (!/^repo:[^\s*?:]+$/.test(prefix)) {
+    throw new Error(
+      `"githubSubjectPrefix" (${prefix}) must start with "repo:", name one repository and contain no wildcards, spaces or further ":" claims.`,
+    );
+  }
+}
+
 /** Reads and validates the settings that are not environment-specific. */
 export function loadSettings(node: Node, defaultBundleDir: string): InfraSettings {
   const account = requireString(node, 'account', 'DEMANDPRO_ACCOUNT_ID');
@@ -270,6 +293,17 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
     readString(node, 'hostedZoneName', 'DEMANDPRO_HOSTED_ZONE_NAME') ?? DEFAULT_HOSTED_ZONE_NAME;
   const appDomain = readString(node, 'appDomain', 'DEMANDPRO_APP_DOMAIN') ?? DEFAULT_APP_DOMAIN;
   assertDomainInZone(appDomain, hostedZoneName);
+  const githubRepository =
+    readString(node, 'githubRepository', 'DEMANDPRO_GITHUB_REPOSITORY') ??
+    DEFAULT_GITHUB_REPOSITORY;
+  // Without an explicit prefix, the default repository uses its immutable subject and any
+  // other repository falls back to the classic name-based subject.
+  const githubSubjectPrefix =
+    readString(node, 'githubSubjectPrefix', 'DEMANDPRO_GITHUB_SUBJECT_PREFIX') ??
+    (githubRepository === DEFAULT_GITHUB_REPOSITORY
+      ? DEFAULT_GITHUB_SUBJECT_PREFIX
+      : `repo:${githubRepository}`);
+  assertSubjectPrefix(githubSubjectPrefix);
   return {
     account,
     hostedZoneId: requireString(node, 'hostedZoneId', 'DEMANDPRO_HOSTED_ZONE_ID'),
@@ -278,9 +312,8 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
     enableWaf: readBoolean(node, 'enableWaf'),
     lambdaBundleDir:
       readString(node, 'lambdaBundleDir', 'DEMANDPRO_LAMBDA_BUNDLE_DIR') ?? defaultBundleDir,
-    githubRepository:
-      readString(node, 'githubRepository', 'DEMANDPRO_GITHUB_REPOSITORY') ??
-      DEFAULT_GITHUB_REPOSITORY,
+    githubRepository,
+    githubSubjectPrefix,
     githubOidcProviderArn: readString(node, 'githubOidcProviderArn', 'DEMANDPRO_GITHUB_OIDC_ARN'),
     cdkQualifier:
       readString(node, 'cdkQualifier', 'DEMANDPRO_CDK_QUALIFIER') ?? DEFAULT_CDK_QUALIFIER,
