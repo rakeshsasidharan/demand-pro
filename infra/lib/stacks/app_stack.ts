@@ -22,7 +22,8 @@ import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk
 import type { IDatabaseCluster } from 'aws-cdk-lib/aws-rds';
 import { AaaaRecord, ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
 import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
-import { Bucket, BucketPolicy, type IBucket } from 'aws-cdk-lib/aws-s3';
+import { Bucket, BucketPolicy, EventType, type IBucket } from 'aws-cdk-lib/aws-s3';
+import { LambdaDestination } from 'aws-cdk-lib/aws-s3-notifications';
 import { CfnSecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { StringListParameter } from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
@@ -73,6 +74,7 @@ export class AppStack extends Stack {
   public readonly httpApi: HttpApi;
   public readonly apiFunction: DemandProFunction;
   public readonly migrateFunction: DemandProFunction;
+  public readonly snapshotFunction: DemandProFunction;
   public readonly originVerifySecret: Secret;
 
   public constructor(scope: Construct, id: string, props: AppStackProps) {
@@ -126,6 +128,14 @@ export class AppStack extends Stack {
       DB_NAME: DATABASE_NAME,
     };
     const vpcPlacement = { vpc: props.vpc, securityGroup: props.lambdaSecurityGroup };
+    // Without s3:ListBucket, S3 answers 403 instead of 404 for a missing key, so a cold start
+    // could not tell "no snapshot yet" from "access denied". Limited to the snapshots prefix.
+    const listSnapshots = new PolicyStatement({
+      sid: 'ListSnapshots',
+      actions: ['s3:ListBucket'],
+      resources: [props.snapshotsBucket.bucketArn],
+      conditions: { StringLike: { 's3:prefix': ['snapshots/*'] } },
+    });
 
     this.apiFunction = new DemandProFunction(this, 'Api', {
       environmentName: envName,
@@ -164,6 +174,7 @@ export class AppStack extends Stack {
           actions: ['s3:GetObject'],
           resources: [props.snapshotsBucket.arnForObjects('snapshots/*')],
         }),
+        listSnapshots,
         new PolicyStatement({
           sid: 'RequestSnapshots',
           actions: ['s3:PutObject'],
@@ -171,6 +182,52 @@ export class AppStack extends Stack {
         }),
       ],
     });
+
+    // Started by S3 events on `snapshot-requests/` (below). Reads the cube from Postgres as
+    // app_user and writes snapshots (tech spec §15.2, §15.8). Two at a time at most, which also
+    // bounds the Aurora connections it adds.
+    this.snapshotFunction = new DemandProFunction(this, 'Snapshot', {
+      environmentName: envName,
+      functionName: 'snapshot',
+      codeDirectory: join(settings.lambdaBundleDir, 'snapshot'),
+      memoryMb: environment.snapshot.memoryMb,
+      timeout: environment.snapshot.timeout,
+      reservedConcurrency: environment.snapshot.reservedConcurrency,
+      pinnedLiveVersion: settings.liveVersions['snapshot'],
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      vpc: vpcPlacement,
+      environment: {
+        ...databaseEnvironment,
+        DB_USER: API_DB_USER,
+        SNAPSHOTS_BUCKET: props.snapshotsBucket.bucketName,
+      },
+      policyStatements: [
+        new PolicyStatement({
+          sid: 'DatabaseConnect',
+          actions: ['rds-db:connect'],
+          resources: [dbConnectArn(API_DB_USER)],
+        }),
+        listSnapshots,
+        new PolicyStatement({
+          sid: 'ReadWriteSnapshots',
+          actions: ['s3:GetObject', 's3:PutObject'],
+          resources: [props.snapshotsBucket.arnForObjects('snapshots/*')],
+        }),
+      ],
+    });
+    // The notification is attached to a re-imported bucket, so its configuration lives in
+    // this stack and DataStack never depends on AppStack. The `live` alias is the target, so
+    // the pipeline's alias shift also controls which snapshot code runs.
+    const snapshotsBucket = Bucket.fromBucketAttributes(this, 'SnapshotsBucketRef', {
+      bucketArn: props.snapshotsBucket.bucketArn,
+      bucketName: props.snapshotsBucket.bucketName,
+    });
+    snapshotsBucket.addEventNotification(
+      EventType.OBJECT_CREATED,
+      new LambdaDestination(this.snapshotFunction.alias),
+      { prefix: 'snapshot-requests/' },
+    );
 
     this.migrateFunction = new DemandProFunction(this, 'Migrate', {
       environmentName: envName,
@@ -305,6 +362,9 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'DistributionId', { value: this.distribution.distributionId });
     new CfnOutput(this, 'WebBucketName', { value: props.webBucket.bucketName });
     new CfnOutput(this, 'ApiFunctionName', { value: this.apiFunction.function.functionName });
+    new CfnOutput(this, 'SnapshotFunctionName', {
+      value: this.snapshotFunction.function.functionName,
+    });
     new CfnOutput(this, 'MigrateFunctionName', {
       value: this.migrateFunction.function.functionName,
     });

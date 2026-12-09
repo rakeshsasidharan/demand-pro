@@ -4,6 +4,7 @@ import { ENVIRONMENT_NAMES, environmentConfig } from '../lib/config';
 import { synthesise, TEST_HOSTED_ZONE_ID, templateFor } from './test_app';
 
 const { stacks } = synthesise();
+const SNAPSHOT_MEMORY = { prod: 4096, staging: 4096, dev: 2048 } as const;
 const SIZES = {
   prod: { memory: 4096, concurrency: 10, rate: 50, burst: 100, retention: 30 },
   staging: { memory: 4096, concurrency: 5, rate: 20, burst: 40, retention: 14 },
@@ -14,15 +15,17 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines only the api and migrate Lambdas, with no stub handlers or auth, import or snapshot', () => {
+  it('defines only the api, migrate and snapshot Lambdas, with no stub handlers or auth or import', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
       .sort();
-    expect(names).toEqual([`demandpro-${env}-api`, `demandpro-${env}-migrate`]);
-    expect(JSON.stringify(app.toJSON())).not.toMatch(/-(auth|import|snapshot)"/);
-    expect(app.findResources('AWS::S3::BucketNotification')).toEqual({});
-    expect(app.findResources('Custom::S3BucketNotifications')).toEqual({});
+    expect(names).toEqual([
+      `demandpro-${env}-api`,
+      `demandpro-${env}-migrate`,
+      `demandpro-${env}-snapshot`,
+    ]);
+    expect(JSON.stringify(app.toJSON())).not.toMatch(/-(auth|import)"/);
   });
 
   it('sizes the api Lambda from tech spec §15.5 and gives it a live alias', () => {
@@ -38,7 +41,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(2);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(3);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
@@ -62,6 +65,53 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
         }),
       },
     });
+  });
+
+  it('sizes the snapshot Lambda from tech spec §15.5, in the VPC, two at a time', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `demandpro-${env}-snapshot`,
+      MemorySize: SNAPSHOT_MEMORY[env],
+      Timeout: 300,
+      ReservedConcurrentExecutions: 2,
+      Handler: 'index.handler',
+      Environment: {
+        Variables: Match.objectLike({
+          DB_USER: 'app_user',
+          DB_NAME: 'demandpro',
+          SNAPSHOTS_BUCKET: Match.anyValue(),
+        }),
+      },
+      VpcConfig: Match.objectLike({ SubnetIds: Match.anyValue() }),
+    });
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `demandpro-${env}-api`,
+      Environment: { Variables: Match.objectLike({ SNAPSHOTS_BUCKET: Match.anyValue() }) },
+    });
+  });
+
+  it('starts the snapshot Lambda from objects created under snapshot-requests/ only', () => {
+    app.hasResourceProperties('Custom::S3BucketNotifications', {
+      NotificationConfiguration: {
+        LambdaFunctionConfigurations: [
+          Match.objectLike({
+            Events: ['s3:ObjectCreated:*'],
+            Filter: {
+              Key: { FilterRules: [{ Name: 'prefix', Value: 'snapshot-requests/' }] },
+            },
+            // The live alias, so the pipeline's alias shift controls which code runs.
+            LambdaFunctionArn: Match.objectLike({
+              Ref: Match.stringLikeRegexp('SnapshotLiveAlias'),
+            }),
+          }),
+        ],
+      },
+    });
+    app.hasResourceProperties('AWS::Lambda::Permission', {
+      Action: 'lambda:InvokeFunction',
+      Principal: 's3.amazonaws.com',
+    });
+    // The bucket itself stays in DataStack: no second stack ever depends on this one.
+    expect(Object.keys(app.findResources('AWS::S3::Bucket'))).toHaveLength(0);
   });
 
   it('retains log groups with the environment retention', () => {

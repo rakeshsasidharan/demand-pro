@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/app.ts",
-    "./cube": "./src/cube/index.ts"
+    "./cube": "./src/cube/index.ts",
+    "./snapshot": "./src/snapshot/index.ts"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -16,6 +17,7 @@
     "db:seed": "tsx src/db/seed/seed_cli.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1187.0",
     "@aws-sdk/rds-signer": "^3.1182.0",
     "@demandpro/aggregation": "workspace:*",
     "@demandpro/calendar": "workspace:*",

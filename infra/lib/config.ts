@@ -38,6 +38,12 @@ export interface EnvironmentConfig {
     readonly memoryMb: number;
     readonly timeout: Duration;
   };
+  /** Writes cube snapshots when an S3 marker asks for one (tech spec §15.2, §15.5). */
+  readonly snapshot: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+    readonly reservedConcurrency: number;
+  };
   readonly throttle: { readonly rateLimit: number; readonly burstLimit: number };
   readonly aurora: {
     readonly maxAcu: number;
@@ -53,6 +59,7 @@ export interface EnvironmentConfig {
 
 const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' | 'hostname'>> = {
   prod: {
+    snapshot: { memoryMb: 4096, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 10 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 50, burstLimit: 100 },
@@ -62,6 +69,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     protected: true,
   },
   staging: {
+    snapshot: { memoryMb: 4096, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 5 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },
@@ -71,6 +79,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     protected: false,
   },
   dev: {
+    snapshot: { memoryMb: 2048, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 2048, timeout: Duration.seconds(29), reservedConcurrency: 3 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },

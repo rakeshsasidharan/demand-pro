@@ -5,10 +5,13 @@ import { environmentTemplates, iamStatements, synthesise, templateFor } from './
 
 const { stacks } = synthesise();
 
-/** Statements of the api and migrate execution roles only (not CDK's custom resource helpers). */
+/** Statements of the api, snapshot and migrate execution roles (not CDK's custom resource helpers). */
 function lambdaStatements(template: Template): Array<Record<string, unknown>> {
   return Object.entries(template.findResources('AWS::IAM::Policy'))
-    .filter(([id]) => id.startsWith('ApiRole') || id.startsWith('MigrateRole'))
+    .filter(
+      ([id]) =>
+        id.startsWith('ApiRole') || id.startsWith('SnapshotRole') || id.startsWith('MigrateRole'),
+    )
     .flatMap(([, policy]) => {
       const raw = (
         policy.Properties.PolicyDocument as { Statement: Array<Record<string, unknown>> }
@@ -63,7 +66,7 @@ describe('least privilege for the api Lambda (tech spec §15.8)', () => {
 
       // rds-db:connect as app_user and migrator, each in its own statement.
       const connects = bySid('DatabaseConnect');
-      expect(connects).toHaveLength(2);
+      expect(connects).toHaveLength(3);
       const connectResources = connects.map((s) => JSON.stringify(s['Resource']));
       expect(connectResources.some((r) => r.includes('/app_user"'))).toBe(true);
       expect(connectResources.some((r) => r.includes('/migrator"'))).toBe(true);
@@ -82,6 +85,19 @@ describe('least privilege for the api Lambda (tech spec §15.8)', () => {
       expect(bySid('ReadSnapshots')[0]?.['Action']).toBe('s3:GetObject');
       expect(JSON.stringify(bySid('ReadSnapshots')[0]?.['Resource'])).toContain('/snapshots/*');
 
+      // Both the api and the snapshot Lambda may list the snapshots prefix only, so a missing
+      // key answers 404 instead of 403.
+      const lists = bySid('ListSnapshots');
+      expect(lists).toHaveLength(2);
+      for (const list of lists) {
+        expect(list['Action']).toBe('s3:ListBucket');
+        expect(list['Condition']).toEqual({ StringLike: { 's3:prefix': ['snapshots/*'] } });
+      }
+      // Only the snapshot Lambda can write snapshots/*.
+      const writers = bySid('ReadWriteSnapshots');
+      expect(writers).toHaveLength(1);
+      expect(writers[0]?.['Action']).toEqual(['s3:GetObject', 's3:PutObject']);
+      expect(JSON.stringify(writers[0]?.['Resource'])).toContain('/snapshots/*');
       expect(bySid('RequestSnapshots')[0]?.['Action']).toBe('s3:PutObject');
       expect(JSON.stringify(bySid('RequestSnapshots')[0]?.['Resource'])).toContain(
         '/snapshot-requests/*',

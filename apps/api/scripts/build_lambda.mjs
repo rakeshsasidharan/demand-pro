@@ -11,6 +11,11 @@ const outRoot = join(root, 'dist', 'lambda');
 const functions = [
   { name: 'api', entry: 'src/lambda.ts', extraFiles: [] },
   {
+    name: 'snapshot',
+    entry: 'src/snapshot_lambda.ts',
+    extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
+  },
+  {
     name: 'migrate',
     entry: 'src/migrate.ts',
     extraFiles: [
