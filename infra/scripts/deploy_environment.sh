@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Deploys one environment from a prebuilt artefact set (tech spec §15.9). Used by the
+# pipeline for dev, staging and prod, so every environment goes through the same steps:
+#
+#   1. cdk deploy DemandPro-<env>-*   (live aliases stay where they are)
+#   2. run the migrate Lambda         (a failure stops here, before any alias moves)
+#   3. publish versions, shift the live aliases
+#   4. upload web assets, invalidate /index.html
+#   5. smoke test GET /api/health through CloudFront
+#
+# Usage: deploy_environment.sh <dev|staging|prod> <git sha>
+# Environment: AWS_ACCOUNT_ID, HOSTED_ZONE_ID (CDK settings), DEMANDPRO_ALERT_EMAIL (so the
+#   alarm topic is subscribed and the budgets are created, #41), and the credentials of the
+#   OIDC role. The Lambda bundles must be in apps/api/dist/lambda and the web build in
+#   apps/web/dist, both unpacked from the artefact built for <git sha>. DEMANDPRO_REPO_ROOT
+#   overrides the repository root (the tests use it).
+set -euo pipefail
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=pipeline_common.sh
+source "$scripts/pipeline_common.sh"
+
+require_environment "${1:-}"
+require_sha "${2:-}"
+env_name="$1"
+sha="$2"
+repo_root="${DEMANDPRO_REPO_ROOT:-$(cd "$scripts/../.." && pwd)}"
+[ -n "${DEMANDPRO_ALERT_EMAIL:-}" ] || fail "DEMANDPRO_ALERT_EMAIL is not set; the alarm topic would have no subscriber and the budgets would be skipped"
+[ -n "${AWS_ACCOUNT_ID:-}" ] || fail "AWS_ACCOUNT_ID is not set"
+[ -n "${HOSTED_ZONE_ID:-}" ] || fail "HOSTED_ZONE_ID is not set"
+[ -f "$repo_root/apps/api/dist/lambda/api/index.mjs" ] || fail "Lambda bundles are missing: unpack the build artefact first"
+[ -f "$repo_root/apps/web/dist/index.html" ] || fail "web build is missing: unpack the build artefact first"
+
+export DEMANDPRO_ACCOUNT_ID="$AWS_ACCOUNT_ID"
+export DEMANDPRO_HOSTED_ZONE_ID="$HOSTED_ZONE_ID"
+
+echo "::group::Read current alias versions"
+live_versions="$("$scripts/live_versions.sh" "$env_name")"
+echo "$live_versions"
+echo "::endgroup::"
+
+echo "::group::cdk deploy DemandPro-${env_name}-*"
+(
+  cd "$repo_root"
+  pnpm --filter infra exec cdk deploy "DemandPro-${env_name}-*" \
+    --require-approval never --concurrency 2 --progress events \
+    -c "liveVersions=${live_versions}"
+)
+echo "::endgroup::"
+
+echo "::group::Migrate database"
+"$scripts/invoke_migrate.sh" "$env_name"
+echo "::endgroup::"
+
+echo "::group::Shift live aliases"
+manifest_file="$(mktemp)"
+trap 'rm -f "$manifest_file"' EXIT
+"$scripts/release_lambdas.sh" "$env_name" "$sha" >"$manifest_file"
+cat "$manifest_file"
+echo "::endgroup::"
+
+echo "::group::Upload web assets"
+"$scripts/upload_web.sh" "$env_name" "$sha" "$repo_root/apps/web/dist" "$manifest_file"
+"$scripts/invalidate_cache.sh" "$env_name"
+echo "::endgroup::"
+
+echo "::group::Smoke test"
+hostname="$(stack_output "$env_name" App Hostname)"
+"$scripts/smoke_check.sh" "$hostname"
+echo "::endgroup::"
+echo "Deployed ${sha} to ${env_name} (${hostname})"

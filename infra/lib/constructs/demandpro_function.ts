@@ -8,6 +8,7 @@ import {
   Code,
   Function as LambdaFunction,
   Runtime,
+  Version,
   Tracing,
 } from 'aws-cdk-lib/aws-lambda';
 import { LogGroup, type RetentionDays } from 'aws-cdk-lib/aws-logs';
@@ -32,6 +33,13 @@ export interface DemandProFunctionProps {
   readonly vpc?: { readonly vpc: IVpc; readonly securityGroup: ISecurityGroup };
   /** Statements for this environment's own resources. Keep them least-privilege. */
   readonly policyStatements?: readonly PolicyStatement[];
+  /**
+   * Version the `live` alias keeps pointing at. The deploy pipeline (#38) passes the alias's
+   * current version, so `cdk deploy` updates the code but never moves traffic; the pipeline
+   * shifts the alias after the database migration succeeded. Omit it to point the alias at the
+   * version CDK publishes for the current code (a first deploy).
+   */
+  readonly pinnedLiveVersion?: string | undefined;
   /** Whether stack deletion keeps the log group. */
   readonly retainLogs?: boolean;
 }
@@ -102,11 +110,21 @@ export class DemandProFunction extends Construct {
           }),
     });
 
-    // The alias points at the version published for the current code. No provisioned
-    // concurrency is configured: it would bill while idle (§15.5).
+    // Without a pin the alias points at the version published for the current code. With one
+    // (every deploy after the first) it stays where the pipeline last put it, so a failed
+    // migration leaves traffic on the old code (§15.9). No provisioned concurrency is
+    // configured: it would bill while idle (§15.5).
     this.alias = new Alias(this, 'LiveAlias', {
       aliasName: LIVE_ALIAS_NAME,
-      version: this.function.currentVersion,
+      version:
+        props.pinnedLiveVersion === undefined
+          ? this.function.currentVersion
+          : // Same FunctionName reference as the unpinned alias, so switching between the two
+            // updates the alias in place instead of replacing it (a replacement would drop it).
+            Version.fromVersionAttributes(this, 'PinnedLiveVersion', {
+              lambda: this.function,
+              version: props.pinnedLiveVersion,
+            }),
     });
   }
 }
