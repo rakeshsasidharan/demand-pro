@@ -8,13 +8,21 @@
     ".": "./src/app.ts"
   },
   "scripts": {
-    "dev": "tsx watch src/server.ts"
+    "dev": "tsx watch src/server.ts",
+    "build:lambda": "node scripts/build_lambda.mjs"
   },
   "dependencies": {
-    "fastify": "^5.12.8"
+    "@aws-sdk/rds-signer": "^3.1182.0",
+    "@fastify/aws-lambda": "^6.4.2",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/aws-lambda": "^8.10.164",
     "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15"
   }
 }

@@ -42,3 +42,18 @@ export type {
 } from './row_projection';
 export { searchMembers } from './search';
 export type { SearchInput, SearchResult } from './search';
+
+export {
+  bandCountOf,
+  buildHeaderBands,
+  createColumnProjector,
+  projectColumns,
+} from './column_projection';
+export type {
+  ColumnProjectionOptions,
+  HeaderBand,
+  HeaderCell,
+  ProjectedTimeAxis,
+  TimeColumn,
+  TimeHorizon,
+} from './column_projection';

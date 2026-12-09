@@ -1,0 +1,276 @@
+import { Duration } from 'aws-cdk-lib';
+import { RetentionDays } from 'aws-cdk-lib/aws-logs';
+import type { Node } from 'constructs';
+
+/** Tech spec §15.5, §15.8 and §15.14. */
+export const ENVIRONMENT_NAMES = ['dev', 'staging', 'prod'] as const;
+export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
+
+export const APP_REGION = 'us-west-2';
+/** CloudFront only accepts ACM certificates from this region. */
+export const CERT_REGION = 'us-east-1';
+/**
+ * AWS Backup copies the daily prod Aurora backup here (tech spec §15.11). It reuses the
+ * certificate region, which is already CDK-bootstrapped, so no other region is ever needed.
+ */
+export const DR_REGION = 'us-east-1';
+/** Every region the app deploys stacks to. The GitHub deploy role covers exactly these. */
+export const DEPLOY_REGIONS: readonly string[] = [...new Set([APP_REGION, CERT_REGION, DR_REGION])];
+/** Account-wide budget alert (tech spec §15.6). */
+export const ACCOUNT_BUDGET_USD = 50;
+
+export const DEFAULT_GITHUB_REPOSITORY = 'rakeshsasidharan/demand-pro';
+export const DEFAULT_HOSTED_ZONE_NAME = 'rpillai.dev';
+export const DEFAULT_CDK_QUALIFIER = 'hnb659fds';
+export const DEFAULT_APP_DOMAIN = 'demandpro.rpillai.dev';
+
+/** Per-environment sizing from tech spec §15.5. */
+export interface EnvironmentConfig {
+  readonly name: EnvironmentName;
+  /** Public hostname, e.g. `dev.demandpro.rpillai.dev`. */
+  readonly hostname: string;
+  readonly api: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+    readonly reservedConcurrency: number;
+  };
+  readonly migrate: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+  };
+  readonly throttle: { readonly rateLimit: number; readonly burstLimit: number };
+  readonly aurora: {
+    readonly maxAcu: number;
+    readonly autoPause: Duration;
+    readonly backupRetention: Duration;
+  };
+  readonly logRetention: RetentionDays;
+  /** Monthly cost budget filtered by the `demandpro:environment` cost allocation tag (§15.6). */
+  readonly budgetUsd: number;
+  /** Prod: termination protection, Aurora deletion protection and retained data. */
+  readonly protected: boolean;
+}
+
+const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' | 'hostname'>> = {
+  prod: {
+    api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 10 },
+    migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    throttle: { rateLimit: 50, burstLimit: 100 },
+    aurora: { maxAcu: 8, autoPause: Duration.minutes(10), backupRetention: Duration.days(14) },
+    logRetention: RetentionDays.ONE_MONTH,
+    budgetUsd: 30,
+    protected: true,
+  },
+  staging: {
+    api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 5 },
+    migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    throttle: { rateLimit: 20, burstLimit: 40 },
+    aurora: { maxAcu: 4, autoPause: Duration.minutes(10), backupRetention: Duration.days(7) },
+    logRetention: RetentionDays.TWO_WEEKS,
+    budgetUsd: 10,
+    protected: false,
+  },
+  dev: {
+    api: { memoryMb: 2048, timeout: Duration.seconds(29), reservedConcurrency: 3 },
+    migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    throttle: { rateLimit: 20, burstLimit: 40 },
+    aurora: { maxAcu: 2, autoPause: Duration.minutes(10), backupRetention: Duration.days(1) },
+    logRetention: RetentionDays.ONE_WEEK,
+    budgetUsd: 10,
+    protected: false,
+  },
+};
+
+/**
+ * An Aurora cluster restored by hand (tech spec §15.11) that an environment's stacks should
+ * use instead of the cluster `DataStack` normally creates.
+ */
+export interface RestoredCluster {
+  readonly identifier: string;
+  readonly endpoint: string;
+  readonly resourceId: string;
+  readonly port: number;
+}
+
+/** Settings shared by every environment, read from CDK context or the process environment. */
+export interface InfraSettings {
+  /** AWS account to deploy into. Never hard-coded: comes from context or the environment. */
+  readonly account: string;
+  readonly hostedZoneId: string;
+  readonly hostedZoneName: string;
+  /** Hostname of prod. Other environments are prefixed with their name. */
+  readonly appDomain: string;
+  readonly enableWaf: boolean;
+  /** Directory holding the esbuild output of `pnpm --filter @demandpro/api build:lambda`. */
+  readonly lambdaBundleDir: string;
+  readonly githubRepository: string;
+  /** Overrides the ARN of the account-wide GitHub OIDC provider (derived from the account by default). */
+  readonly githubOidcProviderArn: string | undefined;
+  readonly cdkQualifier: string;
+  readonly alertEmail: string | undefined;
+  /** Disaster recovery: clusters restored by hand, by environment. Empty in normal operation. */
+  readonly restoredClusters: Partial<Record<EnvironmentName, RestoredCluster>>;
+}
+
+export function environmentConfig(
+  name: EnvironmentName,
+  appDomain: string = DEFAULT_APP_DOMAIN,
+): EnvironmentConfig {
+  return {
+    name,
+    hostname: name === 'prod' ? appDomain : `${name}.${appDomain}`,
+    ...ENVIRONMENT_SIZES[name],
+  };
+}
+
+function readString(node: Node, key: string, envVar: string): string | undefined {
+  const fromContext: unknown = node.tryGetContext(key);
+  if (typeof fromContext === 'string' && fromContext !== '') {
+    return fromContext;
+  }
+  const fromEnv = process.env[envVar];
+  return fromEnv !== undefined && fromEnv !== '' ? fromEnv : undefined;
+}
+
+function requireString(node: Node, key: string, envVar: string): string {
+  const value = readString(node, key, envVar);
+  if (value === undefined) {
+    throw new Error(
+      `Missing "${key}": pass it with "-c ${key}=<value>" or set the ${envVar} environment variable.`,
+    );
+  }
+  return value;
+}
+
+function readBoolean(node: Node, key: string): boolean {
+  const value: unknown = node.tryGetContext(key);
+  return value === true || value === 'true';
+}
+
+const CLUSTER_IDENTIFIER = /^[a-z][a-z0-9-]{0,62}$/;
+
+/** Parses the `restoredClusters` context value, given as an object or as a JSON string. */
+export function parseRestoredClusters(
+  raw: unknown,
+): Partial<Record<EnvironmentName, RestoredCluster>> {
+  if (raw === undefined || raw === '') {
+    return {};
+  }
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      throw new Error('"restoredClusters" must be valid JSON, e.g. {"prod":{"identifier":"..."}}.');
+    }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('"restoredClusters" must be an object keyed by environment name.');
+  }
+  const result: Partial<Record<EnvironmentName, RestoredCluster>> = {};
+  for (const [env, entry] of Object.entries(value)) {
+    if (!(ENVIRONMENT_NAMES as readonly string[]).includes(env)) {
+      throw new Error(`"restoredClusters" has unknown environment "${env}".`);
+    }
+    const cluster = entry as Record<string, unknown>;
+    const identifier = cluster['identifier'];
+    const endpoint = cluster['endpoint'];
+    const resourceId = cluster['resourceId'];
+    const port = cluster['port'] ?? 5432;
+    if (typeof identifier !== 'string' || !CLUSTER_IDENTIFIER.test(identifier)) {
+      throw new Error(`restoredClusters.${env}.identifier must be a valid cluster identifier.`);
+    }
+    // A restored cluster is only ever used by its own environment, so it must carry that
+    // environment's prefix: this stops one environment from pointing at another one's data.
+    if (!identifier.startsWith(namePrefix(env as EnvironmentName))) {
+      throw new Error(
+        `restoredClusters.${env}.identifier must start with "${namePrefix(env as EnvironmentName)}".`,
+      );
+    }
+    if (typeof endpoint !== 'string' || !endpoint.includes('.rds.amazonaws.com')) {
+      throw new Error(`restoredClusters.${env}.endpoint must be the cluster's RDS endpoint.`);
+    }
+    if (typeof resourceId !== 'string' || !/^cluster-[A-Z0-9]+$/.test(resourceId)) {
+      throw new Error(`restoredClusters.${env}.resourceId must look like cluster-ABC123.`);
+    }
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error(`restoredClusters.${env}.port must be a valid port.`);
+    }
+    result[env as EnvironmentName] = { identifier, endpoint, resourceId, port };
+  }
+  return result;
+}
+
+/**
+ * Every record this app creates is a hostname under `appDomain`, and `appDomain` must sit
+ * inside the existing zone. A typo therefore fails at synth time instead of creating records
+ * (or an IAM condition) for a name the zone cannot serve (tech spec §15.14).
+ */
+export function assertDomainInZone(appDomain: string, hostedZoneName: string): void {
+  const hostname = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+  if (!hostname.test(appDomain) || !hostname.test(hostedZoneName)) {
+    throw new Error(
+      `"appDomain" (${appDomain}) and "hostedZoneName" (${hostedZoneName}) must be lowercase DNS names without a trailing dot.`,
+    );
+  }
+  if (appDomain === hostedZoneName) {
+    throw new Error(
+      `"appDomain" must be a subdomain of "${hostedZoneName}", not the zone apex: the app never owns the zone's own records.`,
+    );
+  }
+  if (!appDomain.endsWith(`.${hostedZoneName}`)) {
+    throw new Error(
+      `"appDomain" (${appDomain}) must be inside the hosted zone "${hostedZoneName}".`,
+    );
+  }
+}
+
+/** Reads and validates the settings that are not environment-specific. */
+export function loadSettings(node: Node, defaultBundleDir: string): InfraSettings {
+  const account = requireString(node, 'account', 'DEMANDPRO_ACCOUNT_ID');
+  if (!/^\d{12}$/.test(account)) {
+    throw new Error(`"account" must be a 12-digit AWS account ID.`);
+  }
+  const hostedZoneName =
+    readString(node, 'hostedZoneName', 'DEMANDPRO_HOSTED_ZONE_NAME') ?? DEFAULT_HOSTED_ZONE_NAME;
+  const appDomain = readString(node, 'appDomain', 'DEMANDPRO_APP_DOMAIN') ?? DEFAULT_APP_DOMAIN;
+  assertDomainInZone(appDomain, hostedZoneName);
+  return {
+    account,
+    hostedZoneId: requireString(node, 'hostedZoneId', 'DEMANDPRO_HOSTED_ZONE_ID'),
+    hostedZoneName,
+    appDomain,
+    enableWaf: readBoolean(node, 'enableWaf'),
+    lambdaBundleDir:
+      readString(node, 'lambdaBundleDir', 'DEMANDPRO_LAMBDA_BUNDLE_DIR') ?? defaultBundleDir,
+    githubRepository:
+      readString(node, 'githubRepository', 'DEMANDPRO_GITHUB_REPOSITORY') ??
+      DEFAULT_GITHUB_REPOSITORY,
+    githubOidcProviderArn: readString(node, 'githubOidcProviderArn', 'DEMANDPRO_GITHUB_OIDC_ARN'),
+    cdkQualifier:
+      readString(node, 'cdkQualifier', 'DEMANDPRO_CDK_QUALIFIER') ?? DEFAULT_CDK_QUALIFIER,
+    alertEmail: readString(node, 'alertEmail', 'DEMANDPRO_ALERT_EMAIL'),
+    restoredClusters: parseRestoredClusters(node.tryGetContext('restoredClusters')),
+  };
+}
+
+/** `demandpro-<env>-` prefix for physical resource names. */
+export function namePrefix(env: EnvironmentName): string {
+  return `demandpro-${env}-`;
+}
+
+/** `/demandpro/<env>/` prefix for SSM parameter paths. */
+export function parameterPath(env: EnvironmentName, name: string): string {
+  return `/demandpro/${env}/${name}`;
+}
+
+/** `demandpro/<env>/` prefix for Secrets Manager names. */
+export function secretName(env: EnvironmentName, name: string): string {
+  return `demandpro/${env}/${name}`;
+}
+
+export function stackName(env: EnvironmentName, stack: string): string {
+  return `DemandPro-${env}-${stack}`;
+}
+
+export const ENVIRONMENT_TAG = 'demandpro:environment';
