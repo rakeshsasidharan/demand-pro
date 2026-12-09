@@ -1,0 +1,137 @@
+name: Deploy
+
+# Merge to main builds once and deploys dev. Staging and prod promote the same artefacts of the
+# same run, each behind the required reviewers of its GitHub Environment (tech spec §15.9).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build artefacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Lambda bundles (esbuild, ARM64)
+        run: pnpm --filter @demandpro/api build:lambda
+
+      - name: Build web app (Vite)
+        run: pnpm --filter @demandpro/web build
+
+      - name: Store Lambda bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: lambda-${{ github.sha }}
+          path: apps/api/dist/lambda
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Store web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-${{ github.sha }}
+          path: apps/web/dist
+          if-no-files-found: error
+          retention-days: 90
+
+  # No `environment:` on purpose: the OIDC subject stays repo:<repo>:ref:refs/heads/main,
+  # which the deploy role's trust policy accepts.
+  deploy-dev:
+    name: Deploy dev
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Deploy
+        uses: ./.github/actions/deploy-environment
+        with:
+          environment: dev
+          sha: ${{ github.sha }}
+          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          hosted-zone-id: ${{ vars.HOSTED_ZONE_ID }}
+          alert-email: ${{ vars.ALERT_EMAIL }}
+
+  # Waits for approval by the reviewers configured on the staging environment.
+  deploy-staging:
+    name: Deploy staging
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Deploy
+        uses: ./.github/actions/deploy-environment
+        with:
+          environment: staging
+          sha: ${{ github.sha }}
+          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          hosted-zone-id: ${{ vars.HOSTED_ZONE_ID }}
+          alert-email: ${{ vars.ALERT_EMAIL }}
+
+  # Waits for approval by the reviewers configured on the prod environment.
+  deploy-prod:
+    name: Deploy prod
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Deploy
+        uses: ./.github/actions/deploy-environment
+        with:
+          environment: prod
+          sha: ${{ github.sha }}
+          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.AWS_REGION }}
+          account-id: ${{ vars.AWS_ACCOUNT_ID }}
+          hosted-zone-id: ${{ vars.HOSTED_ZONE_ID }}
+          alert-email: ${{ vars.ALERT_EMAIL }}

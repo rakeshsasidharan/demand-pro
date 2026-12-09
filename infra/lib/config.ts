@@ -108,6 +108,14 @@ export interface InfraSettings {
   readonly githubOidcProviderArn: string | undefined;
   readonly cdkQualifier: string;
   readonly alertEmail: string | undefined;
+  /**
+   * Version number each function's `live` alias must keep pointing at during `cdk deploy`, by
+   * short function name (e.g. `{"api":"7"}`). The deploy pipeline (#38) reads the current
+   * alias targets before deploying and passes them here, so the stack update never moves
+   * traffic: the pipeline shifts the aliases itself after the migration succeeded. A function
+   * without an entry (a first deploy, or a newly added Lambda) gets the version CDK publishes.
+   */
+  readonly liveVersions: Readonly<Record<string, string>>;
   /** Disaster recovery: clusters restored by hand, by environment. Empty in normal operation. */
   readonly restoredClusters: Partial<Record<EnvironmentName, RestoredCluster>>;
 }
@@ -145,6 +153,33 @@ function requireString(node: Node, key: string, envVar: string): string {
 function readBoolean(node: Node, key: string): boolean {
   const value: unknown = node.tryGetContext(key);
   return value === true || value === 'true';
+}
+
+/** Parses the `liveVersions` context value, given as an object or as a JSON string. */
+export function parseLiveVersions(raw: unknown): Record<string, string> {
+  if (raw === undefined || raw === '') {
+    return {};
+  }
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      throw new Error('"liveVersions" must be valid JSON, e.g. {"api":"7","migrate":"3"}.');
+    }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('"liveVersions" must be an object keyed by function name.');
+  }
+  const result: Record<string, string> = {};
+  for (const [name, version] of Object.entries(value)) {
+    const text = typeof version === 'number' ? String(version) : version;
+    if (typeof text !== 'string' || !/^[1-9]\d{0,9}$/.test(text)) {
+      throw new Error(`liveVersions.${name} must be a published Lambda version number.`);
+    }
+    result[name] = text;
+  }
+  return result;
 }
 
 const CLUSTER_IDENTIFIER = /^[a-z][a-z0-9-]{0,62}$/;
@@ -250,6 +285,7 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
     cdkQualifier:
       readString(node, 'cdkQualifier', 'DEMANDPRO_CDK_QUALIFIER') ?? DEFAULT_CDK_QUALIFIER,
     alertEmail: readString(node, 'alertEmail', 'DEMANDPRO_ALERT_EMAIL'),
+    liveVersions: parseLiveVersions(node.tryGetContext('liveVersions')),
     restoredClusters: parseRestoredClusters(node.tryGetContext('restoredClusters')),
   };
 }

@@ -1,0 +1,51 @@
+name: Roll back environment
+description: >
+  Shifts the live Lambda aliases of one DemandPro environment back to an earlier release and
+  restores that release's web build (tech spec §15.9). Migrations are never rolled back.
+  The calling job must check the repository out first and grant `id-token: write`.
+
+inputs:
+  environment:
+    description: dev, staging or prod
+    required: true
+  sha:
+    description: Release to restore. Empty restores the release before the current one.
+    required: false
+    default: ''
+  role-arn:
+    description: ARN of the demandpro-github-deploy role (repository variable AWS_DEPLOY_ROLE_ARN)
+    required: true
+  region:
+    description: AWS region (repository variable AWS_REGION)
+    required: true
+  account-id:
+    description: AWS account ID (repository variable AWS_ACCOUNT_ID)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Assume the deploy role through OIDC
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ inputs.region }}
+        role-session-name: demandpro-rollback-${{ inputs.environment }}
+
+    - name: Roll back
+      shell: bash
+      env:
+        ENVIRONMENT_NAME: ${{ inputs.environment }}
+        TARGET_SHA: ${{ inputs.sha }}
+        AWS_ACCOUNT_ID: ${{ inputs.account-id }}
+      run: infra/scripts/rollback.sh "$ENVIRONMENT_NAME" "$TARGET_SHA"
+
+    - name: Smoke test
+      shell: bash
+      env:
+        ENVIRONMENT_NAME: ${{ inputs.environment }}
+      run: |
+        hostname="$(aws cloudformation describe-stacks \
+          --stack-name "DemandPro-${ENVIRONMENT_NAME}-App" \
+          --query "Stacks[0].Outputs[?OutputKey=='Hostname'].OutputValue | [0]" --output text)"
+        infra/scripts/smoke_check.sh "$hostname"
