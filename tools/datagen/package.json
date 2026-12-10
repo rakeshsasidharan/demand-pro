@@ -1,0 +1,27 @@
+{
+  "name": "@demandpro/datagen",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Deterministic, seeded synthetic data generator and CSV fixtures for the DemandPro planning model.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "datagen": "./src/cli.ts"
+  },
+  "scripts": {
+    "generate": "tsx src/cli.ts generate",
+    "validate": "tsx src/cli.ts validate",
+    "fixtures:small": "tsx src/cli.ts generate --preset small --out fixtures/small"
+  },
+  "dependencies": {
+    "@demandpro/calendar": "workspace:*",
+    "@demandpro/domain": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15"
+  }
+}

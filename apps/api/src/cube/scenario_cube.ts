@@ -1,0 +1,503 @@
+import {
+  createAggregatorRegistry,
+  planEvaluation,
+  type AggregatorRegistry,
+  type EvaluationPlan,
+} from '@demandpro/aggregation';
+import type { Aggregation } from '@demandpro/domain';
+import {
+  finalizeRange,
+  finalizeWeeks,
+  isFastRule,
+  reduceWeekly,
+  type FastRule,
+  type WeeklyPartials,
+} from './fast_path';
+import { reduceCells, type CellSet, type ReductionRun } from './general_path';
+import { LruCache } from './lru';
+import type { CubeStructure } from './structure';
+
+export interface CubeMeasure {
+  readonly id: string;
+  readonly aggregation: Aggregation;
+}
+
+export interface ScenarioCubeOptions {
+  readonly registry?: AggregatorRegistry;
+  /** Resolved scopes kept (an LRU keyed by member tuple). Default 5000. */
+  readonly scopeCacheSize?: number;
+  /** Cached weekly vectors and general-path cells. Default 5000. */
+  readonly valueCacheSize?: number;
+  /** Evaluates every measure with the general path, even when the fast path applies. For tests and diagnostics. */
+  readonly forceGeneralPath?: boolean;
+}
+
+/** One change to a base cell. A null value clears the cell. */
+export interface CellEdit {
+  readonly measureId: string;
+  readonly row: number;
+  readonly week: number;
+  readonly value: number | null;
+}
+
+interface Scope {
+  readonly rows: Int32Array;
+  /** `[lo, hi)` leaf-position range per cube dimension. */
+  readonly lo: Int32Array;
+  readonly hi: Int32Array;
+}
+
+interface CachedValue {
+  readonly measureId: string;
+  /** The weight measure the value depends on, if any. */
+  readonly weightMeasureId: string | undefined;
+  readonly lo: Int32Array;
+  readonly hi: Int32Array;
+  readonly partials?: WeeklyPartials;
+  readonly weekly?: Float64Array;
+  readonly cell?: number | null;
+}
+
+interface MeasurePlan {
+  readonly measure: CubeMeasure;
+  readonly plan: EvaluationPlan;
+  readonly fastRule: FastRule | undefined;
+  readonly weightMeasureId: string | undefined;
+  readonly runs: readonly ReductionRun[];
+}
+
+/**
+ * The values of one scenario of one cube, with the scope and aggregate caches (tech spec §6.3).
+ * Base values are `rowCount × weekCount` arrays per measure, NaN for null. Aggregates are never
+ * stored: every result is derived from base cells (§6.1 rule 6) and cached by
+ * (measure, scope), then dropped when an edit overlaps it.
+ */
+export class ScenarioCube {
+  public readonly structure: CubeStructure;
+  private readonly plans = new Map<string, MeasurePlan>();
+  private readonly values: Map<string, Float64Array>;
+  private readonly scopes: LruCache<string, Scope>;
+  private readonly cache: LruCache<string, CachedValue>;
+  private readonly forceGeneral: boolean;
+  private readonly dimensionCount: number;
+  private currentVersion = 0;
+
+  public constructor(
+    structure: CubeStructure,
+    measures: readonly CubeMeasure[],
+    values: ReadonlyMap<string, Float64Array>,
+    options: ScenarioCubeOptions = {},
+  ) {
+    this.structure = structure;
+    this.dimensionCount = structure.stride + 1;
+    this.forceGeneral = options.forceGeneralPath === true;
+    this.scopes = new LruCache(options.scopeCacheSize ?? 5000);
+    this.cache = new LruCache(options.valueCacheSize ?? 5000);
+    const registry = options.registry ?? createAggregatorRegistry();
+    const expected = structure.rowCount * structure.weekCount;
+    this.values = new Map();
+    for (const measure of measures) {
+      const column = values.get(measure.id);
+      if (column === undefined) {
+        throw new RangeError(`no values for measure "${measure.id}"`);
+      }
+      if (column.length !== expected) {
+        throw new RangeError(
+          `measure "${measure.id}" has ${column.length} values, expected ${expected} (${structure.rowCount} rows × ${structure.weekCount} weeks)`,
+        );
+      }
+      this.values.set(measure.id, column);
+    }
+    for (const measure of measures) {
+      const plan = planEvaluation(
+        measure.aggregation,
+        { cubeDimensionIds: structure.dimensionIds, timeDimensionId: structure.timeDimensionId },
+        registry,
+      );
+      const weightMeasureId = measure.aggregation.weightMeasureId;
+      if (weightMeasureId !== undefined && usesWeights(plan) && !this.values.has(weightMeasureId)) {
+        throw new RangeError(
+          `measure "${measure.id}" is weighted by "${weightMeasureId}", which is not loaded`,
+        );
+      }
+      const fastRule =
+        !this.forceGeneral && plan.mode === 'single-pass' && isFastRule(plan.rule)
+          ? plan.rule
+          : undefined;
+      this.plans.set(measure.id, {
+        measure,
+        plan,
+        fastRule,
+        weightMeasureId: usesWeights(plan) ? weightMeasureId : undefined,
+        runs: buildRuns(plan, structure),
+      });
+    }
+  }
+
+  /** Counts value changes applied since construction; the caller can pair it with `scenario_version`. */
+  public get version(): number {
+    return this.currentVersion;
+  }
+
+  public set version(value: number) {
+    this.currentVersion = value;
+  }
+
+  public measureIds(): string[] {
+    return [...this.plans.keys()];
+  }
+
+  /** Bytes held by the base value arrays and the positions. */
+  public memoryBytes(): number {
+    let bytes = this.structure.positions.byteLength;
+    for (const column of this.values.values()) {
+      bytes += column.byteLength;
+    }
+    return bytes;
+  }
+
+  /** The stored value of one base cell, or null. */
+  public baseValue(measureId: string, row: number, week: number): number | null {
+    const column = this.column(measureId);
+    const value = column[row * this.structure.weekCount + week] as number;
+    return value === value ? value : null;
+  }
+
+  /**
+   * The leaf scope of a member tuple: one member index per cube dimension, at any level.
+   * Binary-searches the first dimension for a contiguous slice, then filters by the others.
+   */
+  public resolveScope(tuple: readonly number[]): Int32Array {
+    return this.scope(tuple).rows;
+  }
+
+  /** The value of a cell: a member tuple and a period (a member index of the time dimension). */
+  public cell(measureId: string, tuple: readonly number[], period: number): number | null {
+    const { time } = this.structure;
+    const lo = time.leafLo[period];
+    const hi = time.leafHi[period];
+    if (lo === undefined || hi === undefined) {
+      throw new RangeError(`unknown period member ${period}`);
+    }
+    return this.cellOverWeeks(measureId, tuple, lo, hi);
+  }
+
+  /** The value of a cell over the weeks `[weekLo, weekHi)`. */
+  public cellOverWeeks(
+    measureId: string,
+    tuple: readonly number[],
+    weekLo: number,
+    weekHi: number,
+  ): number | null {
+    const plan = this.planFor(measureId);
+    const scope = this.scope(tuple);
+    if (weekLo < 0 || weekHi > this.structure.weekCount || weekLo > weekHi) {
+      throw new RangeError(`weeks [${weekLo}, ${weekHi}) are outside the horizon`);
+    }
+    if (plan.fastRule !== undefined) {
+      return finalizeRange(this.partials(plan, tuple, scope), weekLo, weekHi);
+    }
+    const key = `${measureId}|c|${tupleKey(tuple)}|${weekLo}-${weekHi}`;
+    const cached = this.cache.get(key);
+    if (cached !== undefined && cached.cell !== undefined) {
+      return cached.cell;
+    }
+    const result = reduceCells(
+      this.cellSet(plan, scope, weekLo, weekHi),
+      this.dimensionCount,
+      plan.runs,
+    );
+    this.cache.set(key, {
+      measureId,
+      weightMeasureId: plan.weightMeasureId,
+      lo: scope.lo,
+      hi: scope.hi,
+      cell: result,
+    });
+    return result;
+  }
+
+  /**
+   * The weekly vector of a scope: the value of every week, NaN for no data. All the period
+   * columns of a row come out of one vector (tech spec §6.3 step 3).
+   */
+  public weeklyVector(measureId: string, tuple: readonly number[]): Float64Array {
+    const plan = this.planFor(measureId);
+    const scope = this.scope(tuple);
+    if (plan.fastRule !== undefined) {
+      const key = `${measureId}|v|${tupleKey(tuple)}`;
+      const cached = this.cache.get(key);
+      if (cached?.weekly !== undefined) {
+        return cached.weekly;
+      }
+      const weekly = finalizeWeeks(this.partials(plan, tuple, scope));
+      this.cache.set(key, {
+        measureId,
+        weightMeasureId: plan.weightMeasureId,
+        lo: scope.lo,
+        hi: scope.hi,
+        weekly,
+      });
+      return weekly;
+    }
+    const key = `${measureId}|g|${tupleKey(tuple)}`;
+    const cached = this.cache.get(key);
+    if (cached?.weekly !== undefined) {
+      return cached.weekly;
+    }
+    const weekly = new Float64Array(this.structure.weekCount);
+    for (let week = 0; week < weekly.length; week += 1) {
+      weekly[week] =
+        reduceCells(this.cellSet(plan, scope, week, week + 1), this.dimensionCount, plan.runs) ??
+        Number.NaN;
+    }
+    this.cache.set(key, {
+      measureId,
+      weightMeasureId: plan.weightMeasureId,
+      lo: scope.lo,
+      hi: scope.hi,
+      weekly,
+    });
+    return weekly;
+  }
+
+  /**
+   * Applies base-cell changes and drops every cached aggregate whose scope overlaps them on all
+   * dimensions (an O(dimensions) range check per entry). Aggregates that use a changed measure
+   * as their weight are dropped too, so a `weightedAverage` never serves a stale value. Resolved
+   * scopes depend on intersections only, so they stay.
+   */
+  public applyEdits(edits: readonly CellEdit[]): void {
+    if (edits.length === 0) {
+      return;
+    }
+    const { stride, weekCount } = this.structure;
+    const low = new Int32Array(stride).fill(Number.MAX_SAFE_INTEGER);
+    const high = new Int32Array(stride).fill(-1);
+    const measures = new Set<string>();
+    for (const edit of edits) {
+      if (
+        edit.row < 0 ||
+        edit.row >= this.structure.rowCount ||
+        edit.week < 0 ||
+        edit.week >= weekCount
+      ) {
+        throw new RangeError(
+          `edit of measure "${edit.measureId}" is outside the cube (row ${edit.row}, week ${edit.week})`,
+        );
+      }
+      const column = this.column(edit.measureId);
+      if (edit.value !== null && !Number.isFinite(edit.value)) {
+        throw new RangeError('an edited value must be a finite number or null');
+      }
+      column[edit.row * weekCount + edit.week] = edit.value ?? Number.NaN;
+      measures.add(edit.measureId);
+      for (let d = 0; d < stride; d += 1) {
+        const position = this.structure.positions[edit.row * stride + d] as number;
+        if (position < (low[d] as number)) {
+          low[d] = position;
+        }
+        if (position > (high[d] as number)) {
+          high[d] = position;
+        }
+      }
+    }
+    this.cache.deleteWhere((entry) => {
+      if (
+        !measures.has(entry.measureId) &&
+        !(entry.weightMeasureId !== undefined && measures.has(entry.weightMeasureId))
+      ) {
+        return false;
+      }
+      for (let d = 0; d < stride; d += 1) {
+        if (
+          (entry.hi[d] as number) <= (low[d] as number) ||
+          (entry.lo[d] as number) > (high[d] as number)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  /** Number of cached aggregates, for diagnostics and tests. */
+  public get cachedAggregates(): number {
+    return this.cache.size;
+  }
+
+  private planFor(measureId: string): MeasurePlan {
+    const plan = this.plans.get(measureId);
+    if (plan === undefined) {
+      throw new RangeError(`unknown measure "${measureId}"`);
+    }
+    return plan;
+  }
+
+  private column(measureId: string): Float64Array {
+    const column = this.values.get(measureId);
+    if (column === undefined) {
+      throw new RangeError(`unknown measure "${measureId}"`);
+    }
+    return column;
+  }
+
+  private scope(tuple: readonly number[]): Scope {
+    const { stride, dimensions, positions, rowCount } = this.structure;
+    if (tuple.length !== stride) {
+      throw new RangeError(`a scope needs ${stride} members, got ${tuple.length}`);
+    }
+    const key = tupleKey(tuple);
+    const cached = this.scopes.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const lo = new Int32Array(stride);
+    const hi = new Int32Array(stride);
+    for (let d = 0; d < stride; d += 1) {
+      const member = tuple[d] as number;
+      const dimension = dimensions[d];
+      const from = dimension?.leafLo[member];
+      const to = dimension?.leafHi[member];
+      if (from === undefined || to === undefined) {
+        throw new RangeError(
+          `unknown member ${member} in dimension "${this.structure.dimensionIds[d]}"`,
+        );
+      }
+      lo[d] = from;
+      hi[d] = to;
+    }
+    // Rows are sorted by the first dimension: binary-search the slice [start, end).
+    let start = lowerBound(positions, stride, rowCount, lo[0] as number);
+    const end = lowerBound(positions, stride, rowCount, hi[0] as number);
+    const found = new Int32Array(Math.max(end - start, 0));
+    let count = 0;
+    for (; start < end; start += 1) {
+      let inside = true;
+      for (let d = 1; d < stride && inside; d += 1) {
+        const position = positions[start * stride + d] as number;
+        inside = position >= (lo[d] as number) && position < (hi[d] as number);
+      }
+      if (inside) {
+        found[count] = start;
+        count += 1;
+      }
+    }
+    const scope: Scope = { rows: found.slice(0, count), lo, hi };
+    this.scopes.set(key, scope);
+    return scope;
+  }
+
+  private partials(plan: MeasurePlan, tuple: readonly number[], scope: Scope): WeeklyPartials {
+    const key = `${plan.measure.id}|p|${tupleKey(tuple)}`;
+    const cached = this.cache.get(key);
+    if (cached?.partials !== undefined) {
+      return cached.partials;
+    }
+    const fastRule = plan.fastRule as FastRule;
+    const weights =
+      plan.weightMeasureId === undefined ? undefined : this.column(plan.weightMeasureId);
+    const partials = reduceWeekly(
+      fastRule,
+      scope.rows,
+      this.structure.weekCount,
+      this.column(plan.measure.id),
+      weights,
+    );
+    this.cache.set(key, {
+      measureId: plan.measure.id,
+      weightMeasureId: plan.weightMeasureId,
+      lo: scope.lo,
+      hi: scope.hi,
+      partials,
+    });
+    return partials;
+  }
+
+  /** Every (intersection, week) cell of a scope and week range, with coordinates. */
+  private cellSet(plan: MeasurePlan, scope: Scope, weekLo: number, weekHi: number): CellSet {
+    const { stride, weekCount, positions } = this.structure;
+    const width = stride + 1;
+    const weeks = weekHi - weekLo;
+    const count = scope.rows.length * weeks;
+    const coordinates = new Int32Array(count * width);
+    const values = new Float64Array(count);
+    const weights = new Float64Array(count).fill(Number.NaN);
+    const column = this.column(plan.measure.id);
+    const weightColumn =
+      plan.weightMeasureId === undefined ? undefined : this.column(plan.weightMeasureId);
+    let at = 0;
+    for (const row of scope.rows) {
+      for (let week = weekLo; week < weekHi; week += 1) {
+        for (let d = 0; d < stride; d += 1) {
+          coordinates[at * width + d] = positions[row * stride + d] as number;
+        }
+        coordinates[at * width + stride] = week;
+        values[at] = column[row * weekCount + week] as number;
+        if (weightColumn !== undefined) {
+          weights[at] = weightColumn[row * weekCount + week] as number;
+        }
+        at += 1;
+      }
+    }
+    return { count, coordinates, values, weights };
+  }
+}
+
+function usesWeights(plan: EvaluationPlan): boolean {
+  return plan.mode === 'single-pass'
+    ? plan.rule === 'weightedAverage'
+    : plan.steps.some((step) => step.rule === 'weightedAverage');
+}
+
+function tupleKey(tuple: readonly number[]): string {
+  return tuple.join(',');
+}
+
+/** First row whose first-dimension position is >= `target`. */
+function lowerBound(
+  positions: Int32Array,
+  stride: number,
+  rowCount: number,
+  target: number,
+): number {
+  let low = 0;
+  let high = rowCount;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((positions[middle * stride] as number) < target) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
+
+/**
+ * Turns a plan into reduction runs over dimension numbers (cube dimensions 0..n-1, time n).
+ * Consecutive steps with the same unordered rule are fused into one run.
+ */
+function buildRuns(plan: EvaluationPlan, structure: CubeStructure): ReductionRun[] {
+  const numberOf = (dimensionId: string): number =>
+    dimensionId === structure.timeDimensionId
+      ? structure.stride
+      : structure.dimensionIds.indexOf(dimensionId);
+  if (plan.mode === 'single-pass') {
+    return [{ dims: plan.dimensionIds.map(numberOf), aggregator: plan.aggregator }];
+  }
+  const runs: Array<{ dims: number[]; aggregator: ReductionRun['aggregator']; rule: string }> = [];
+  for (const step of plan.steps) {
+    const previous = runs[runs.length - 1];
+    if (previous !== undefined && previous.rule === step.rule && !step.aggregator.ordered) {
+      previous.dims.push(numberOf(step.dimensionId));
+    } else {
+      runs.push({
+        dims: [numberOf(step.dimensionId)],
+        aggregator: step.aggregator,
+        rule: step.rule,
+      });
+    }
+  }
+  return runs.map(({ dims, aggregator }) => ({ dims, aggregator }));
+}
