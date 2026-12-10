@@ -42,7 +42,7 @@ function tagStack(stack: Stack, value: string): void {
   Tags.of(stack).add(ENVIRONMENT_TAG, value);
 }
 
-/** Builds the shared stack and the per-environment stacks for dev, staging and prod. */
+/** Builds the shared stack and the per-environment stacks for dev and prod. */
 export function buildDemandProApp(app: App, settings: InfraSettings): DemandProStacks {
   const appEnv = { account: settings.account, region: APP_REGION };
   const certEnv = { account: settings.account, region: CERT_REGION };

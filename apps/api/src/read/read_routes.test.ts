@@ -1,0 +1,96 @@
+import Fastify from 'fastify';
+import { describe, expect, it, vi } from 'vitest';
+import type { HealthProbe } from './health';
+import { etagFor, matchesEtag, readRoutes } from './read_routes';
+import type { ReadService } from './read_service';
+
+describe('etagFor / matchesEtag', () => {
+  it('keys the ETag by model version and resource', () => {
+    expect(etagFor('model', 7)).toBe('"m7-model"');
+    expect(etagFor('cube-3', 7)).not.toBe(etagFor('cube-4', 7));
+    expect(etagFor('model', 8)).not.toBe(etagFor('model', 7));
+  });
+
+  it('matches exact, weak, listed and wildcard validators', () => {
+    const etag = etagFor('model', 7);
+    expect(matchesEtag(undefined, etag)).toBe(false);
+    expect(matchesEtag(etag, etag)).toBe(true);
+    expect(matchesEtag(`W/${etag}`, etag)).toBe(true);
+    expect(matchesEtag(`"other", ${etag}`, etag)).toBe(true);
+    expect(matchesEtag('*', etag)).toBe(true);
+    expect(matchesEtag('"m6-model"', etag)).toBe(false);
+  });
+});
+
+function build(service: Partial<ReadService>, health: HealthProbe) {
+  const app = Fastify();
+  void app.register(readRoutes, {
+    prefix: '/api',
+    service: service as ReadService,
+    health,
+  });
+  return app;
+}
+
+describe('read routes without a database', () => {
+  it('answers 503 resuming, flagged for the metrics, while the probe says resuming', async () => {
+    const app = build({}, { check: async () => 'resuming' });
+    const response = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({ status: 'resuming' });
+    expect(response.headers['x-demandpro-resuming']).toBe('1');
+    expect(response.headers['retry-after']).toBeDefined();
+    await app.close();
+  });
+
+  it('answers 200 ok when the probe is healthy', async () => {
+    const app = build({}, { check: async () => 'ok' });
+    const response = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: 'ok' });
+    await app.close();
+  });
+
+  it('does not read the model when If-None-Match matches the current version', async () => {
+    const getModel = vi.fn();
+    const app = build(
+      { currentModelVersion: async () => 4, getModel },
+      { check: async () => 'ok' },
+    );
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/model',
+      headers: { 'if-none-match': etagFor('model', 4) },
+    });
+    expect(response.statusCode).toBe(304);
+    expect(response.headers['etag']).toBe(etagFor('model', 4));
+    expect(response.body).toBe('');
+    expect(getModel).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('rejects malformed ids and a missing scenarioId with 400', async () => {
+    const app = build({ currentModelVersion: async () => 1 }, { check: async () => 'ok' });
+    const bad = await app.inject({ method: 'GET', url: '/api/dimensions/abc/members' });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe('validation_error');
+    const missing = await app.inject({ method: 'GET', url: '/api/versions' });
+    expect(missing.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('runs the preHandler before the read routes but not before /health', async () => {
+    const app = Fastify();
+    void app.register(readRoutes, {
+      prefix: '/api',
+      service: { currentModelVersion: async () => 1 } as unknown as ReadService,
+      health: { check: async () => 'ok' },
+      preHandler: async (_request, reply) => {
+        await reply.code(401).send({ error: { code: 'unauthenticated', message: 'no' } });
+      },
+    });
+    expect((await app.inject({ method: 'GET', url: '/api/model' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/api/health' })).statusCode).toBe(200);
+    await app.close();
+  });
+});

@@ -1,4 +1,10 @@
-import { SessionUserSchema, WorksheetSchema } from '@demandpro/domain';
+import {
+  CellQueryResultSchema,
+  SessionUserSchema,
+  VersionsSchema,
+  WorksheetSchema,
+  type CellQuery,
+} from '@demandpro/domain';
 import { z } from 'zod';
 import type { ApiClient } from './api_client';
 import { ApiError } from './api_error';
@@ -32,6 +38,16 @@ export function createEndpoints(client: ApiClient) {
       client.get('/api/worksheets', WorksheetListSchema, signal),
     worksheet: (id: string, signal?: AbortSignal) =>
       client.get(`/api/worksheets/${encodeURIComponent(id)}`, WorksheetSchema, signal),
+    /** `POST /cells/query` (§8.3). */
+    cellsQuery: (query: CellQuery) =>
+      client.postJson('/api/cells/query', query, CellQueryResultSchema),
+    /** `GET /versions` (§8.1), for staleness checks. */
+    versions: (scenarioId: string, signal?: AbortSignal) =>
+      client.get(
+        `/api/versions?scenarioId=${encodeURIComponent(scenarioId)}`,
+        VersionsSchema,
+        signal,
+      ),
   };
 }
 

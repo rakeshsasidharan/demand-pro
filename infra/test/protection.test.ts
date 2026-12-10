@@ -21,13 +21,11 @@ describe('prod protection (tech spec §15.8)', () => {
       const data = templateFor(stacks, env, 'data');
       data.hasResourceProperties('AWS::RDS::DBCluster', { DeletionProtection: env === 'prod' });
       const cluster = Object.values(data.findResources('AWS::RDS::DBCluster'))[0];
-      expect(cluster?.DeletionPolicy).toBe(
-        { prod: 'Retain', staging: 'Snapshot', dev: 'Delete' }[env],
-      );
+      expect(cluster?.DeletionPolicy).toBe({ prod: 'Retain', dev: 'Delete' }[env]);
     }
   });
 
-  it('retains the prod buckets on stack deletion and deletes dev and staging buckets', () => {
+  it('retains the prod buckets on stack deletion and deletes the dev buckets', () => {
     for (const env of ENVIRONMENT_NAMES) {
       const buckets = Object.values(
         templateFor(stacks, env, 'data').findResources('AWS::S3::Bucket'),
@@ -58,7 +56,7 @@ describe('prod protection (tech spec §15.8)', () => {
   });
 
   it('applies the documented backup retention and sizes per environment (§15.5)', () => {
-    const expected = { prod: [14, 8], staging: [7, 4], dev: [1, 2] } as const;
+    const expected = { prod: [14, 8], dev: [1, 2] } as const;
     for (const env of ENVIRONMENT_NAMES) {
       const [days, maxAcu] = expected[env];
       templateFor(stacks, env, 'data').hasResourceProperties('AWS::RDS::DBCluster', {
