@@ -3,7 +3,13 @@ import { Template } from 'aws-cdk-lib/assertions';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ENVIRONMENT_NAMES, type EnvironmentName, type InfraSettings } from '../lib/config';
+import {
+  DEFAULT_GITHUB_REPOSITORY,
+  ENVIRONMENT_NAMES,
+  resolveGithubSubjectPrefix,
+  type EnvironmentName,
+  type InfraSettings,
+} from '../lib/config';
 import { buildDemandProApp, type DemandProStacks } from '../lib/demandpro_app';
 
 /** AWS documentation placeholders. They are test fixtures, not real identifiers. */
@@ -28,13 +34,18 @@ export function testSettings(overrides: Partial<InfraSettings> = {}): InfraSetti
     appDomain: 'demandpro.rpillai.dev',
     enableWaf: false,
     lambdaBundleDir: createBundleDirectory(),
-    githubRepository: 'rakeshsasidharan/demand-pro',
+    githubRepository: DEFAULT_GITHUB_REPOSITORY,
     githubOidcProviderArn: undefined,
     cdkQualifier: 'hnb659fds',
     alertEmail: undefined,
     liveVersions: {},
     restoredClusters: {},
     ...overrides,
+    // Derived the same way loadSettings does, so overriding the repository alone follows it.
+    githubSubjectPrefix: resolveGithubSubjectPrefix(
+      overrides.githubRepository ?? DEFAULT_GITHUB_REPOSITORY,
+      overrides.githubSubjectPrefix,
+    ),
   };
 }
 

@@ -1,11 +1,20 @@
 import { Match } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
-import { ENVIRONMENT_NAMES, environmentConfig } from '../lib/config';
-import { synthesise, TEST_HOSTED_ZONE_ID, templateFor } from './test_app';
+import { Duration, Stack } from 'aws-cdk-lib';
+import { RetentionDays } from 'aws-cdk-lib/aws-logs';
+import { ENVIRONMENT_NAMES, environmentConfig, LAMBDA_MAX_MEMORY_MB } from '../lib/config';
+import { DemandProFunction } from '../lib/constructs/demandpro_function';
+import {
+  allTemplates,
+  createBundleDirectory,
+  synthesise,
+  TEST_HOSTED_ZONE_ID,
+  templateFor,
+} from './test_app';
 
 const { stacks } = synthesise();
 const SIZES = {
-  prod: { memory: 4096, concurrency: 10, rate: 50, burst: 100, retention: 30 },
+  prod: { memory: 3008, concurrency: 10, rate: 50, burst: 100, retention: 30 },
   dev: { memory: 2048, concurrency: 3, rate: 20, burst: 40, retention: 7 },
 } as const;
 
@@ -210,5 +219,58 @@ describe('ObservabilityStack', () => {
       { Protocol: 'email', Endpoint: 'alerts@example.com' },
     );
     templateFor(stacks, 'prod', 'observability').resourceCountIs('AWS::SNS::Subscription', 0);
+  });
+});
+
+describe('Lambda memory limit (#84)', () => {
+  it('is the account limit of 3008 MB', () => {
+    expect(LAMBDA_MAX_MEMORY_MB).toBe(3008);
+  });
+
+  it('keeps every Lambda in every stack at or below the limit', () => {
+    const sizes: number[] = [];
+    for (const template of allTemplates(stacks)) {
+      for (const fn of Object.values(template.findResources('AWS::Lambda::Function'))) {
+        sizes.push(Number(fn.Properties.MemorySize ?? 128));
+      }
+    }
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const size of sizes) {
+      expect(size).toBeLessThanOrEqual(LAMBDA_MAX_MEMORY_MB);
+    }
+  });
+
+  it('configures every environment within the limit', () => {
+    for (const env of ENVIRONMENT_NAMES) {
+      const config = environmentConfig(env);
+      expect(config.api.memoryMb).toBeLessThanOrEqual(LAMBDA_MAX_MEMORY_MB);
+      expect(config.migrate.memoryMb).toBeLessThanOrEqual(LAMBDA_MAX_MEMORY_MB);
+    }
+  });
+
+  describe('DemandProFunction', () => {
+    const codeDirectory = `${createBundleDirectory()}/api`;
+    const build = (memoryMb: number): DemandProFunction =>
+      new DemandProFunction(new Stack(), 'Fn', {
+        environmentName: 'dev',
+        functionName: 'api',
+        codeDirectory,
+        memoryMb,
+        timeout: Duration.seconds(29),
+        reservedConcurrency: 1,
+        logRetention: RetentionDays.ONE_WEEK,
+      });
+
+    it('accepts the limit itself', () => {
+      expect(() => build(LAMBDA_MAX_MEMORY_MB)).not.toThrow();
+    });
+
+    it.each([3009, 4096, 10240])('rejects %i MB at synth, before any deploy', (memoryMb) => {
+      expect(() => build(memoryMb)).toThrow(/demandpro-dev-api: memoryMb .* 128 to 3008/);
+    });
+
+    it.each([0, 127, 1024.5])('rejects %s MB as an invalid Lambda size', (memoryMb) => {
+      expect(() => build(memoryMb)).toThrow(/must be a whole number/);
+    });
   });
 });

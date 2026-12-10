@@ -16,10 +16,23 @@ export const CERT_REGION = 'us-east-1';
 export const DR_REGION = 'us-east-1';
 /** Every region the app deploys stacks to. The GitHub deploy role covers exactly these. */
 export const DEPLOY_REGIONS: readonly string[] = [...new Set([APP_REGION, CERT_REGION, DR_REGION])];
+/**
+ * Largest Lambda memory size this AWS account accepts (#84). Lambda's documented maximum is
+ * 10,240 MB, but the account is held at 3008 MB, and CloudFormation rejects anything above it
+ * only at deploy time. Raise it only after AWS Support lifts the account limit.
+ */
+export const LAMBDA_MAX_MEMORY_MB = 3008;
 /** Account-wide budget alert (tech spec §15.6). */
 export const ACCOUNT_BUDGET_USD = 50;
 
 export const DEFAULT_GITHUB_REPOSITORY = 'rakeshsasidharan/demand-pro';
+/**
+ * OIDC subject prefix GitHub puts in this repository's tokens. The repository uses the
+ * immutable subject format (`use_immutable_subject`), which carries the numeric owner and
+ * repository IDs: `repo:<owner>@<owner id>/<repo>@<repo id>`. The IDs are public, not secrets.
+ * Check with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`.
+ */
+export const DEFAULT_GITHUB_SUBJECT_PREFIX = 'repo:rakeshsasidharan@16108001/demand-pro@1474105195';
 export const DEFAULT_HOSTED_ZONE_NAME = 'rpillai.dev';
 export const DEFAULT_CDK_QUALIFIER = 'hnb659fds';
 export const DEFAULT_APP_DOMAIN = 'demandpro.rpillai.dev';
@@ -53,7 +66,7 @@ export interface EnvironmentConfig {
 
 const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' | 'hostname'>> = {
   prod: {
-    api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 10 },
+    api: { memoryMb: 3008, timeout: Duration.seconds(29), reservedConcurrency: 10 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 50, burstLimit: 100 },
     aurora: { maxAcu: 8, autoPause: Duration.minutes(10), backupRetention: Duration.days(14) },
@@ -95,6 +108,12 @@ export interface InfraSettings {
   /** Directory holding the esbuild output of `pnpm --filter @demandpro/api build:lambda`. */
   readonly lambdaBundleDir: string;
   readonly githubRepository: string;
+  /**
+   * Start of the OIDC `sub` claim GitHub issues for the repository, e.g.
+   * `repo:owner@123/repo@456` (immutable format) or `repo:owner/repo` (legacy format). The
+   * deploy and diff roles trust `<prefix>:<context>` subjects only.
+   */
+  readonly githubSubjectPrefix: string;
   /** Overrides the ARN of the account-wide GitHub OIDC provider (derived from the account by default). */
   readonly githubOidcProviderArn: string | undefined;
   readonly cdkQualifier: string;
@@ -251,6 +270,28 @@ export function assertDomainInZone(appDomain: string, hostedZoneName: string): v
   }
 }
 
+/**
+ * Picks the OIDC subject prefix: an explicit setting wins; otherwise this repository's
+ * immutable prefix, or the legacy `repo:<owner>/<repo>` form for any other repository.
+ * A prefix is a literal string, so wildcards are refused: a role must never trust a pattern.
+ */
+export function resolveGithubSubjectPrefix(
+  githubRepository: string,
+  explicitPrefix: string | undefined,
+): string {
+  const prefix =
+    explicitPrefix ??
+    (githubRepository === DEFAULT_GITHUB_REPOSITORY
+      ? DEFAULT_GITHUB_SUBJECT_PREFIX
+      : `repo:${githubRepository}`);
+  if (!/^repo:[A-Za-z0-9._-]+(@\d+)?\/[A-Za-z0-9._-]+(@\d+)?$/.test(prefix)) {
+    throw new Error(
+      `"githubSubjectPrefix" (${prefix}) must look like repo:owner/repo or repo:owner@123/repo@456, with no wildcards.`,
+    );
+  }
+  return prefix;
+}
+
 /** Reads and validates the settings that are not environment-specific. */
 export function loadSettings(node: Node, defaultBundleDir: string): InfraSettings {
   const account = requireString(node, 'account', 'DEMANDPRO_ACCOUNT_ID');
@@ -261,6 +302,9 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
     readString(node, 'hostedZoneName', 'DEMANDPRO_HOSTED_ZONE_NAME') ?? DEFAULT_HOSTED_ZONE_NAME;
   const appDomain = readString(node, 'appDomain', 'DEMANDPRO_APP_DOMAIN') ?? DEFAULT_APP_DOMAIN;
   assertDomainInZone(appDomain, hostedZoneName);
+  const githubRepository =
+    readString(node, 'githubRepository', 'DEMANDPRO_GITHUB_REPOSITORY') ??
+    DEFAULT_GITHUB_REPOSITORY;
   return {
     account,
     hostedZoneId: requireString(node, 'hostedZoneId', 'DEMANDPRO_HOSTED_ZONE_ID'),
@@ -269,9 +313,11 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
     enableWaf: readBoolean(node, 'enableWaf'),
     lambdaBundleDir:
       readString(node, 'lambdaBundleDir', 'DEMANDPRO_LAMBDA_BUNDLE_DIR') ?? defaultBundleDir,
-    githubRepository:
-      readString(node, 'githubRepository', 'DEMANDPRO_GITHUB_REPOSITORY') ??
-      DEFAULT_GITHUB_REPOSITORY,
+    githubRepository,
+    githubSubjectPrefix: resolveGithubSubjectPrefix(
+      githubRepository,
+      readString(node, 'githubSubjectPrefix', 'DEMANDPRO_GITHUB_SUBJECT_PREFIX'),
+    ),
     githubOidcProviderArn: readString(node, 'githubOidcProviderArn', 'DEMANDPRO_GITHUB_OIDC_ARN'),
     cdkQualifier:
       readString(node, 'cdkQualifier', 'DEMANDPRO_CDK_QUALIFIER') ?? DEFAULT_CDK_QUALIFIER,

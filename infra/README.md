@@ -34,20 +34,25 @@ GitHub OIDC provider and never creates, changes or deletes it.
 Account and hosted zone are never hard-coded. Pass them as CDK context (`-c key=value`) or as
 environment variables:
 
-| Context key             | Environment variable          | Required | Default                                 |
-| ----------------------- | ----------------------------- | -------- | --------------------------------------- |
-| `account`               | `DEMANDPRO_ACCOUNT_ID`        | yes      |                                         |
-| `hostedZoneId`          | `DEMANDPRO_HOSTED_ZONE_ID`    | yes      |                                         |
-| `hostedZoneName`        | `DEMANDPRO_HOSTED_ZONE_NAME`  | no       | `rpillai.dev`                           |
-| `appDomain`             | `DEMANDPRO_APP_DOMAIN`        | no       | `demandpro.rpillai.dev` (prod hostname) |
-| `enableWaf`             | -                             | no       | `false`                                 |
-| `lambdaBundleDir`       | `DEMANDPRO_LAMBDA_BUNDLE_DIR` | no       | `apps/api/dist/lambda`                  |
-| `githubRepository`      | `DEMANDPRO_GITHUB_REPOSITORY` | no       | `rakeshsasidharan/demand-pro`           |
-| `githubOidcProviderArn` | `DEMANDPRO_GITHUB_OIDC_ARN`   | no       | derived from the account                |
-| `cdkQualifier`          | `DEMANDPRO_CDK_QUALIFIER`     | no       | `hnb659fds` (the existing bootstrap)    |
-| `alertEmail`            | `DEMANDPRO_ALERT_EMAIL`       | no       | no subscription                         |
+| Context key             | Environment variable              | Required | Default                                                                                    |
+| ----------------------- | --------------------------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `account`               | `DEMANDPRO_ACCOUNT_ID`            | yes      |                                                                                            |
+| `hostedZoneId`          | `DEMANDPRO_HOSTED_ZONE_ID`        | yes      |                                                                                            |
+| `hostedZoneName`        | `DEMANDPRO_HOSTED_ZONE_NAME`      | no       | `rpillai.dev`                                                                              |
+| `appDomain`             | `DEMANDPRO_APP_DOMAIN`            | no       | `demandpro.rpillai.dev` (prod hostname)                                                    |
+| `enableWaf`             | -                                 | no       | `false`                                                                                    |
+| `lambdaBundleDir`       | `DEMANDPRO_LAMBDA_BUNDLE_DIR`     | no       | `apps/api/dist/lambda`                                                                     |
+| `githubRepository`      | `DEMANDPRO_GITHUB_REPOSITORY`     | no       | `rakeshsasidharan/demand-pro`                                                              |
+| `githubSubjectPrefix`   | `DEMANDPRO_GITHUB_SUBJECT_PREFIX` | no       | `repo:rakeshsasidharan@16108001/demand-pro@1474105195` (immutable OIDC subject; see below) |
+| `githubOidcProviderArn` | `DEMANDPRO_GITHUB_OIDC_ARN`       | no       | derived from the account                                                                   |
+| `cdkQualifier`          | `DEMANDPRO_CDK_QUALIFIER`         | no       | `hnb659fds` (the existing bootstrap)                                                       |
+| `alertEmail`            | `DEMANDPRO_ALERT_EMAIL`           | no       | no subscription                                                                            |
 
-Sizes per environment (§15.5) are in `lib/config.ts`. The region is us-west-2; the certificate
+Sizes per environment (§15.5) are in `lib/config.ts`. This AWS account accepts Lambda memory up to
+**3008 MB** (`LAMBDA_MAX_MEMORY_MB`, #84), not Lambda's documented 10,240 MB, and CloudFormation
+only rejects a larger size at deploy time. `DemandProFunction` therefore fails synth above 3008 MB,
+and a test checks every function in every stack. Raise the constant only after AWS Support lifts
+the account limit. The region is us-west-2; the certificate
 is in us-east-1. The existing `CDKToolkit` bootstrap is reused in both regions. **Do not
 re-bootstrap.**
 
@@ -146,11 +151,17 @@ the later release's SHA. The `prod` rollback, like a prod deploy, waits for the 
 
 ### Access control
 
-- The deploy role trusts only `repo:<repo>:ref:refs/heads/main` and the `prod` GitHub
-  Environment, so a run from any other branch, or from an environment that does not exist
+- This repository uses GitHub's **immutable OIDC subject** format, so tokens name the repository
+  as `repo:rakeshsasidharan@16108001/demand-pro@1474105195` (`<prefix>` below), not
+  `repo:rakeshsasidharan/demand-pro`. The roles trust only that form; trusting the legacy form
+  makes every sign-in fail with `Not authorized to perform sts:AssumeRoleWithWebIdentity`. Check
+  the format with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`, and set
+  `githubSubjectPrefix` if it ever changes.
+- The deploy role trusts only `<prefix>:ref:refs/heads/main` and the `prod` GitHub Environment,
+  so a run from any other branch, or from an environment that does not exist
   in the trust policy, cannot assume it. `DeployAccessStack` tests cover both roles' trust
   conditions.
-- The diff role trusts only `repo:<repo>:pull_request` and can read, not change, `DemandPro-*`
+- The diff role trusts only `<prefix>:pull_request` and can read, not change, `DemandPro-*`
   stacks. `cdk diff` runs with `--method=template`, which uses only the lookup role. Pull requests
   from forks get no OIDC token and skip the job.
 - Prod jobs wait for the required reviewer of the `prod` GitHub Environment before any step,
@@ -178,6 +189,8 @@ GRANT CREATE ON DATABASE demandpro TO migrator;
 CREATE ROLE app_user LOGIN;
 GRANT rds_iam TO app_user;
 GRANT USAGE ON SCHEMA public TO app_user;
+-- PostgreSQL 16+: the admin must be a member of migrator to set its default privileges.
+GRANT migrator TO demandpro_admin;
 ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
 ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
@@ -185,6 +198,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
 ```
 
 `migrator` is used by the `migrate` Lambda; `app_user` by the `api` Lambda (§15.8).
+
+The Query Editor needs the cluster's Data API. CDK leaves it off, so turn it on for the session
+(`aws rds enable-http-endpoint --resource-arn <cluster ARN>`, AWS CLI 2.15 or later) and off again
+afterwards (`aws rds disable-http-endpoint`). The Data API can take a few minutes to start
+accepting statements after it is turned on.
 
 ### Values the owner supplies
 

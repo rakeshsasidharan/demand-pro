@@ -425,7 +425,7 @@ scope ("All" everywhere) is about 5.3M merges per measure, roughly 10–20 ms.
 Cached scopes cost under 1 µs per cell.
 
 **Memory:** 50k × 106 × 8 B ≈ 42 MB per measure. Five measures come to about
-212 MB per scenario, which fits the 4 GB `api` Lambda (§15.5). Each cube
+212 MB per scenario, which fits the 3 GB `api` Lambda (§15.5). Each cube
 logs its footprint at load, and the Phase 6 benchmark confirms the numbers.
 
 **Invalidation:** an edit marks its leaf scope as dirty. A cached weekly
@@ -1115,10 +1115,10 @@ when `NODE_ENV=production`.
 
 | Resource | prod | dev |
 |---|---|---|
-| `api` Lambda | 4,096 MB (~2.3 vCPU), ARM64, 29 s timeout, reserved concurrency 10 | 2,048 MB, concurrency 3 |
+| `api` Lambda | 3,008 MB (~1.7 vCPU), ARM64, 29 s timeout, reserved concurrency 10 | 2,048 MB, concurrency 3 |
 | `auth` Lambda | 256 MB, 10 s | same |
-| `import` Lambda | 10,240 MB, 15 min, concurrency 1 | 4,096 MB |
-| `snapshot` Lambda | 4,096 MB, 5 min, concurrency 2 | 2,048 MB |
+| `import` Lambda | 3,008 MB, 15 min, concurrency 1 | 3,008 MB |
+| `snapshot` Lambda | 3,008 MB, 5 min, concurrency 2 | 2,048 MB |
 | API Gateway throttling | 50 rps steady, burst 100 | 20 / 40 |
 | Aurora Serverless v2 | min 0 / max 8 ACU, auto-pause 10 min, one writer | min 0 / max 2 ACU |
 | Backups | 14-day PITR, deletion protection | 1-day |
@@ -1131,10 +1131,20 @@ when `NODE_ENV=production`.
   across 3 AZs. If the writer instance fails, Aurora replaces it within
   minutes. A standby reader would double the database cost while active,
   so it is not used in v1.
-- **Lambda memory caps the cube size.** Lambda's 10 GB maximum limits the
-  in-memory cube to roughly 1M intersections × 2 years × 5 measures. That is
-  about 20 times the product spec's scale target, and anything larger
-  needs a different design (§17).
+- **Account limit: 3,008 MB per Lambda (#84).** Lambda's documented
+  maximum is 10,240 MB, but this AWS account accepts at most 3,008 MB, and
+  CloudFormation only rejects a larger size at deploy time. CDK synth fails
+  if any function asks for more. The sizes above were 4,096 MB (`api`,
+  `snapshot`) and 10,240 MB (`import`) before the limit was found; they
+  were chosen mostly for CPU, and the `api` Lambda runs single-threaded
+  Node.js, so CPU beyond one vCPU (about 1,769 MB) helps little. The
+  Phase 6 benchmark confirms the latency budgets at 3,008 MB. Ask AWS
+  Support to raise the limit only if it shows a need.
+- **Lambda memory caps the cube size.** At 3,008 MB the in-memory cube is
+  limited to roughly 250k–300k intersections × 2 years × 5 measures. That
+  is about 5–6 times the product spec's scale target. With the limit
+  raised to 10 GB it would be about 20 times. Anything larger needs a
+  different design (§17).
 
 ### 15.6 Cost estimate (us-west-2)
 
@@ -1496,7 +1506,7 @@ before anything is deployed to prod.
 | About 15–25 s wait for the first request after idle (Aurora resume) | "Waking up" screen with automatic retry. The auto-pause delay can be raised (for example to 1 h during business hours), trading a little cost for fewer waits. |
 | Warm Lambdas hold DB connections and stop Aurora from pausing, so costs rise | `pg` idle timeout of 30 s, plus an alarm on Aurora hours far above active usage |
 | Cube catch-up is slow after a burst of edits on another instance | Catch-up is indexed by `version`. A marker past 100k changed cells triggers a fresh snapshot. |
-| Cube outgrows Lambda memory (10 GB maximum) | About 20 times headroom over the scale target. Beyond that, move the cube to a container service, accepting that it bills while idle. |
+| Cube outgrows Lambda memory (3,008 MB account limit, #84) | About 5–6 times headroom over the scale target. Next step: ask AWS Support to raise the limit to 10,240 MB, about 20 times headroom. Beyond that, move the cube to a container service, accepting that it bills while idle. |
 | Aurora writer instance failure | Aurora replaces the instance within minutes. Storage is replicated across 3 AZs, so no data is lost. |
 | Runaway traffic drives up the bill | Reserved concurrency, API Gateway throttling, Budgets alerts, and WAF available behind a flag |
 | One account for all environments: a dev mistake could reach prod | Environment-scoped IAM on resource ARNs, `demandpro-<env>-` prefixes, no shared data resources, prod termination and deletion protection, and required reviewers before any prod deploy (§15.8, §15.9). Splitting into separate accounts later is possible, because stacks are already parameterized by environment. |
