@@ -8,11 +8,12 @@ import {
   Code,
   Function as LambdaFunction,
   Runtime,
+  Version,
   Tracing,
 } from 'aws-cdk-lib/aws-lambda';
 import { LogGroup, type RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
-import { namePrefix, type EnvironmentName } from '../config';
+import { LAMBDA_MAX_MEMORY_MB, namePrefix, type EnvironmentName } from '../config';
 
 export const LIVE_ALIAS_NAME = 'live';
 
@@ -22,6 +23,7 @@ export interface DemandProFunctionProps {
   readonly functionName: string;
   /** Directory holding the esbuild output, with the entry point at `<directory>/index.mjs`. */
   readonly codeDirectory: string;
+  /** At most `LAMBDA_MAX_MEMORY_MB` (3008), the account limit (#84). */
   readonly memoryMb: number;
   readonly timeout: Duration;
   /** Caps both the worst-case Lambda spend and the number of Aurora connections (§15.5). */
@@ -32,6 +34,13 @@ export interface DemandProFunctionProps {
   readonly vpc?: { readonly vpc: IVpc; readonly securityGroup: ISecurityGroup };
   /** Statements for this environment's own resources. Keep them least-privilege. */
   readonly policyStatements?: readonly PolicyStatement[];
+  /**
+   * Version the `live` alias keeps pointing at. The deploy pipeline (#38) passes the alias's
+   * current version, so `cdk deploy` updates the code but never moves traffic; the pipeline
+   * shifts the alias after the database migration succeeded. Omit it to point the alias at the
+   * version CDK publishes for the current code (a first deploy).
+   */
+  readonly pinnedLiveVersion?: string | undefined;
   /** Whether stack deletion keeps the log group. */
   readonly retainLogs?: boolean;
 }
@@ -50,6 +59,15 @@ export class DemandProFunction extends Construct {
   public constructor(scope: Construct, id: string, props: DemandProFunctionProps) {
     super(scope, id);
     const physicalName = `${namePrefix(props.environmentName)}${props.functionName}`;
+    if (
+      !Number.isInteger(props.memoryMb) ||
+      props.memoryMb < 128 ||
+      props.memoryMb > LAMBDA_MAX_MEMORY_MB
+    ) {
+      throw new Error(
+        `${physicalName}: memoryMb ${props.memoryMb} must be a whole number from 128 to ${LAMBDA_MAX_MEMORY_MB}, the account's Lambda memory limit (#84).`,
+      );
+    }
 
     this.role = new Role(this, 'Role', {
       roleName: `${physicalName}-role`,
@@ -102,11 +120,21 @@ export class DemandProFunction extends Construct {
           }),
     });
 
-    // The alias points at the version published for the current code. No provisioned
-    // concurrency is configured: it would bill while idle (§15.5).
+    // Without a pin the alias points at the version published for the current code. With one
+    // (every deploy after the first) it stays where the pipeline last put it, so a failed
+    // migration leaves traffic on the old code (§15.9). No provisioned concurrency is
+    // configured: it would bill while idle (§15.5).
     this.alias = new Alias(this, 'LiveAlias', {
       aliasName: LIVE_ALIAS_NAME,
-      version: this.function.currentVersion,
+      version:
+        props.pinnedLiveVersion === undefined
+          ? this.function.currentVersion
+          : // Same FunctionName reference as the unpinned alias, so switching between the two
+            // updates the alias in place instead of replacing it (a replacement would drop it).
+            Version.fromVersionAttributes(this, 'PinnedLiveVersion', {
+              lambda: this.function,
+              version: props.pinnedLiveVersion,
+            }),
     });
   }
 }

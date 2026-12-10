@@ -58,8 +58,8 @@ describe('buildEmfLine', () => {
   it('takes the environment from DEMANDPRO_ENVIRONMENT, falling back to local', () => {
     const previous = process.env['DEMANDPRO_ENVIRONMENT'];
     try {
-      process.env['DEMANDPRO_ENVIRONMENT'] = 'staging';
-      expect(buildEmfLine(METRICS.coldStart, 1)['Environment']).toBe('staging');
+      process.env['DEMANDPRO_ENVIRONMENT'] = 'prod';
+      expect(buildEmfLine(METRICS.coldStart, 1)['Environment']).toBe('prod');
       delete process.env['DEMANDPRO_ENVIRONMENT'];
       expect(buildEmfLine(METRICS.coldStart, 1)['Environment']).toBe('local');
     } finally {

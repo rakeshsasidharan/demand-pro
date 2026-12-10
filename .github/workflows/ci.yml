@@ -68,9 +68,31 @@ jobs:
         run: pnpm --filter @demandpro/api build:lambda
 
       # Synth needs no AWS credentials. The placeholders only make the templates valid; the
-      # real account and hosted zone come from repository variables when they are set.
+      # real account, hosted zone and alert address come from repository variables when set.
       - name: CDK synth
         env:
           DEMANDPRO_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '000000000000' }}
           DEMANDPRO_HOSTED_ZONE_ID: ${{ vars.HOSTED_ZONE_ID || 'Z0000000000000000000' }}
+          DEMANDPRO_ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
         run: pnpm --filter infra synth
+
+      # Without an alert address the budgets are skipped (#41), so fail loudly if the
+      # ALERT_EMAIL variable is set but the synthesised template has no budget.
+      - name: Check budgets are synthesised
+        if: ${{ vars.ALERT_EMAIL != '' }}
+        run: grep -q 'AWS::Budgets::Budget' infra/cdk.out/DemandPro-dev-Observability.template.json
+
+  actionlint:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      # Checks workflow syntax, expressions, and the shell in run steps (with shellcheck).
+      - name: actionlint
+        uses: raven-actions/actionlint@v2
+        with:
+          fail-on-error: true
+          shellcheck: true
