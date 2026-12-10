@@ -1,0 +1,6 @@
+cube_code,code,name,display_order,aggregation,editable,spread_fallback,validation,number_format
+DEMAND,UNCONSTRAINED,Unconstrained,1,"{""default"":""sum""}",false,equal,"{""min"":0}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+DEMAND,P50,P50,2,"{""default"":""sum""}",false,equal,"{""min"":0}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+DEMAND,CONSENSUS,Consensus,3,"{""default"":""sum""}",true,equal,"{""min"":0}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+DEMAND,ACTUAL_ORDERS,Actual Orders,4,"{""default"":""sum""}",false,equal,"{""min"":0}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+PRICING,AVG_SELLING_PRICE,Avg Selling Price,1,"{""default"":""average"",""overrides"":[{""dimensionId"":""TIME"",""rule"":""last""}]}",true,equal,"{""min"":0}","{""decimals"":2,""thousandsSeparator"":true,""prefix"":""$"",""negativeStyle"":""minus"",""nullDisplay"":""—""}"

@@ -17,7 +17,9 @@
     "build": "tsc -b && pnpm -r --if-present build",
     "dev": "pnpm -r --parallel --if-present dev",
     "db:up": "docker compose up -d --wait postgres",
-    "db:down": "docker compose down"
+    "db:down": "docker compose down",
+    "db:migrate": "pnpm --filter @demandpro/api db:migrate",
+    "db:seed": "pnpm --filter @demandpro/api db:seed"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
