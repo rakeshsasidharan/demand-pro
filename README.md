@@ -42,19 +42,44 @@ it with `DEMANDPRO_DB_PORT`, for example `DEMANDPRO_DB_PORT=5440 pnpm db:up`.
 
 ## Scripts
 
-| Script              | What it does                                                    |
-| ------------------- | --------------------------------------------------------------- |
-| `pnpm typecheck`    | Type-checks every project through TypeScript project references |
-| `pnpm lint`         | ESLint across the repo; **any warning fails**                   |
-| `pnpm format`       | Formats the repo with Prettier                                  |
-| `pnpm format:check` | Fails if any file is not formatted                              |
-| `pnpm test`         | Runs every Vitest project once                                  |
-| `pnpm test:watch`   | Runs Vitest in watch mode                                       |
-| `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)             |
-| `pnpm build`        | Type-checks, then runs each package's `build` script            |
-| `pnpm dev`          | Runs each package's `dev` script in parallel                    |
-| `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                     |
-| `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume          |
+| Script              | What it does                                                       |
+| ------------------- | ------------------------------------------------------------------ |
+| `pnpm typecheck`    | Type-checks every project through TypeScript project references    |
+| `pnpm lint`         | ESLint across the repo; **any warning fails**                      |
+| `pnpm format`       | Formats the repo with Prettier                                     |
+| `pnpm format:check` | Fails if any file is not formatted                                 |
+| `pnpm test`         | Runs every Vitest project once                                     |
+| `pnpm test:watch`   | Runs Vitest in watch mode                                          |
+| `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)                |
+| `pnpm build`        | Type-checks, then runs each package's `build` script               |
+| `pnpm dev`          | Runs each package's `dev` script in parallel                       |
+| `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                        |
+| `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume             |
+| `pnpm db:migrate`   | Applies the database migrations to `DATABASE_URL` (default: local) |
+| `pnpm db:seed`      | Loads the demo model into the local database                       |
+
+## Database
+
+PostgreSQL 16, accessed with Drizzle. The schema (tech spec §4.3) is in `apps/api/src/db/schema/`
+and the versioned SQL migrations are in `apps/api/drizzle/`: `0000_schema` is generated from the
+schema, `0001_integrity_triggers` is hand-written (hierarchy and level rules, leaf-only
+intersections, the maintained `is_leaf` flag, worksheet references, version rows). Rule violations
+raise `check_violation` (SQLSTATE 23514).
+
+- `pnpm db:up`, then `pnpm db:migrate` applies the migrations (to `DATABASE_URL`, by default the
+  compose database) and `pnpm db:seed` loads the demo model (Product/Location, Baseline scenario).
+  The seed is safe to re-run.
+- After a schema change run `pnpm --filter @demandpro/api db:generate` and check the migration in.
+- The same migrations run in AWS from the `migrate` Lambda, which the deploy pipeline invokes
+  before it shifts traffic. They must stay backward compatible (expand/contract). The demo seed is
+  separate from the migrations and is never part of a deployed database.
+- The database integration tests (`*.integration.test.ts`) use `DEMANDPRO_TEST_DATABASE_URL`
+  (`postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro` after `pnpm db:up`; CI sets
+  it), or start a throwaway `postgres:16-alpine` with Testcontainers when Docker is available,
+  and otherwise skip. Each test file creates a database of its own.
+
+Synthetic test and benchmark data (deterministic, seeded; 1k, 10k and 50k intersections) comes from
+`tools/datagen`, see [tools/datagen/README.md](tools/datagen/README.md).
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, format check and tests on every pull
 request and on pushes to `main`. It also builds the Lambda bundles, runs `cdk synth`, lints the
