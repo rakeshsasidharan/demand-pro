@@ -31,7 +31,9 @@ export class DeployAccessStack extends Stack {
   public constructor(scope: Construct, id: string, props: DeployAccessStackProps) {
     super(scope, id, props);
     const { settings } = props;
-    const repo = settings.githubRepository;
+    // GitHub's subject format for this repository, e.g. the immutable
+    // `repo:owner@123/repo@456`. It never contains a wildcard (validated in config).
+    const subject = settings.githubSubjectPrefix;
 
     const providerArn =
       settings.githubOidcProviderArn ??
@@ -55,14 +57,13 @@ export class DeployAccessStack extends Stack {
     // --- Deploy role ---------------------------------------------------------------------
     this.deployRole = new Role(this, 'DeployRole', {
       roleName: DEPLOY_ROLE_NAME,
-      description: 'Assumed by GitHub Actions on main and the staging and prod environments',
+      description: 'Assumed by GitHub Actions on main and the prod environment',
       assumedBy: new OpenIdConnectPrincipal(this.oidcProvider, {
         StringEquals: { [`${GITHUB_OIDC_HOST}:aud`]: 'sts.amazonaws.com' },
         StringLike: {
           [`${GITHUB_OIDC_HOST}:sub`]: [
-            `repo:${repo}:ref:refs/heads/main`,
-            `repo:${repo}:environment:staging`,
-            `repo:${repo}:environment:prod`,
+            `${subject}:ref:refs/heads/main`,
+            `${subject}:environment:prod`,
           ],
         },
       }),
@@ -147,7 +148,7 @@ export class DeployAccessStack extends Stack {
       assumedBy: new OpenIdConnectPrincipal(this.oidcProvider, {
         StringEquals: {
           [`${GITHUB_OIDC_HOST}:aud`]: 'sts.amazonaws.com',
-          [`${GITHUB_OIDC_HOST}:sub`]: `repo:${repo}:pull_request`,
+          [`${GITHUB_OIDC_HOST}:sub`]: `${subject}:pull_request`,
         },
       }),
     });

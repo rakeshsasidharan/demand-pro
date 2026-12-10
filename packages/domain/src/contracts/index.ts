@@ -4,3 +4,4 @@ export * from './cell_query';
 export * from './compact';
 export * from './error';
 export * from './read';
+export * from './session';
