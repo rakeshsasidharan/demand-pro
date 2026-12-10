@@ -123,10 +123,8 @@ describe('prod alarms (tech spec §15.10)', () => {
     });
   });
 
-  it('creates no alarms in staging or dev', () => {
-    for (const env of ['staging', 'dev'] as const) {
-      templateFor(stacks, env, 'observability').resourceCountIs('AWS::CloudWatch::Alarm', 0);
-    }
+  it('creates no alarms in dev', () => {
+    templateFor(stacks, 'dev', 'observability').resourceCountIs('AWS::CloudWatch::Alarm', 0);
   });
 
   it('subscribes the alert email to the prod topic and allows only SSL publishing', () => {
@@ -188,7 +186,6 @@ describe('dashboard (tech spec §15.10)', () => {
 describe('budgets (tech spec §15.6)', () => {
   it.each([
     ['prod', 30],
-    ['staging', 10],
     ['dev', 10],
   ] as const)(
     '%s has a monthly budget of USD %i filtered by the environment cost tag',
@@ -217,7 +214,7 @@ describe('budgets (tech spec §15.6)', () => {
   );
 
   it('uses each environment budget amount from its configuration', () => {
-    expect(ENVIRONMENT_NAMES.map((env) => environmentConfig(env).budgetUsd)).toEqual([10, 10, 30]);
+    expect(ENVIRONMENT_NAMES.map((env) => environmentConfig(env).budgetUsd)).toEqual([10, 30]);
   });
 
   it('has one account-wide USD 50 budget with no tag filter', () => {
@@ -257,10 +254,8 @@ describe('backup and disaster recovery (tech spec §15.11)', () => {
   it('exists for prod only', () => {
     expect(prodStacks.backup).toBeDefined();
     expect(prodStacks.backupVault).toBeDefined();
-    for (const env of ['staging', 'dev'] as const) {
-      expect(stacks.environments[env].backup).toBeUndefined();
-      expect(stacks.environments[env].backupVault).toBeUndefined();
-    }
+    expect(stacks.environments.dev.backup).toBeUndefined();
+    expect(stacks.environments.dev.backupVault).toBeUndefined();
   });
 
   it('keeps the DR vault in us-east-1 and the plan in us-west-2', () => {
@@ -321,7 +316,6 @@ describe('backup and disaster recovery (tech spec §15.11)', () => {
     );
     expect(selection).toContain('demandpro-prod-aurora');
     expect(selection).not.toContain('demandpro-dev');
-    expect(selection).not.toContain('demandpro-staging');
   });
 
   it('is covered by termination protection like every other prod stack', () => {
