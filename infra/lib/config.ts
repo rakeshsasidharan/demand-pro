@@ -16,6 +16,12 @@ export const CERT_REGION = 'us-east-1';
 export const DR_REGION = 'us-east-1';
 /** Every region the app deploys stacks to. The GitHub deploy role covers exactly these. */
 export const DEPLOY_REGIONS: readonly string[] = [...new Set([APP_REGION, CERT_REGION, DR_REGION])];
+/**
+ * Largest Lambda memory size this AWS account accepts (#84). Lambda's documented maximum is
+ * 10,240 MB, but the account is held at 3008 MB, and CloudFormation rejects anything above it
+ * only at deploy time. Raise it only after AWS Support lifts the account limit.
+ */
+export const LAMBDA_MAX_MEMORY_MB = 3008;
 /** Account-wide budget alert (tech spec §15.6). */
 export const ACCOUNT_BUDGET_USD = 50;
 
@@ -53,7 +59,7 @@ export interface EnvironmentConfig {
 
 const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' | 'hostname'>> = {
   prod: {
-    api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 10 },
+    api: { memoryMb: 3008, timeout: Duration.seconds(29), reservedConcurrency: 10 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 50, burstLimit: 100 },
     aurora: { maxAcu: 8, autoPause: Duration.minutes(10), backupRetention: Duration.days(14) },
@@ -62,7 +68,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     protected: true,
   },
   staging: {
-    api: { memoryMb: 4096, timeout: Duration.seconds(29), reservedConcurrency: 5 },
+    api: { memoryMb: 3008, timeout: Duration.seconds(29), reservedConcurrency: 5 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },
     aurora: { maxAcu: 4, autoPause: Duration.minutes(10), backupRetention: Duration.days(7) },

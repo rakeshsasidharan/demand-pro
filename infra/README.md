@@ -47,7 +47,11 @@ environment variables:
 | `cdkQualifier`          | `DEMANDPRO_CDK_QUALIFIER`     | no       | `hnb659fds` (the existing bootstrap)    |
 | `alertEmail`            | `DEMANDPRO_ALERT_EMAIL`       | no       | no subscription                         |
 
-Sizes per environment (§15.5) are in `lib/config.ts`. The region is us-west-2; the certificate
+Sizes per environment (§15.5) are in `lib/config.ts`. This AWS account accepts Lambda memory up to
+**3008 MB** (`LAMBDA_MAX_MEMORY_MB`, #84), not Lambda's documented 10,240 MB, and CloudFormation
+only rejects a larger size at deploy time. `DemandProFunction` therefore fails synth above 3008 MB,
+and a test checks every function in every stack. Raise the constant only after AWS Support lifts
+the account limit. The region is us-west-2; the certificate
 is in us-east-1. The existing `CDKToolkit` bootstrap is reused in both regions. **Do not
 re-bootstrap.**
 
