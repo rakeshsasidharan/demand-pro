@@ -1,0 +1,509 @@
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { LIVE_ALIAS_NAME } from '../lib/constructs/demandpro_function';
+import { synthesise } from './test_app';
+import { Template } from 'aws-cdk-lib/assertions';
+
+const SCRIPTS = fileURLToPath(new URL('../scripts/', import.meta.url));
+const FAKE_AWS = fileURLToPath(new URL('./fake_aws.mjs', import.meta.url));
+const ACCOUNT = '123456789012';
+const BUCKET = `demandpro-dev-web-${ACCOUNT}`;
+const SHA_A = 'a'.repeat(40);
+const SHA_B = 'b'.repeat(40);
+
+interface FunctionState {
+  code: string;
+  versions: Array<{ code: string; description: string }>;
+  alias?: string;
+}
+interface FakeState {
+  functions: Record<string, FunctionState>;
+  outputs: Record<string, string>;
+  invoke: { count: number };
+}
+
+let stateDir: string;
+let binDir: string;
+
+function writeState(state: FakeState): void {
+  writeFileSync(join(stateDir, 'state.json'), JSON.stringify(state));
+}
+function readState(): FakeState {
+  return JSON.parse(readFileSync(join(stateDir, 'state.json'), 'utf8')) as FakeState;
+}
+function calls(): string[] {
+  return readFileSync(join(stateDir, 'calls.log'), 'utf8').split('\n').filter(Boolean);
+}
+function objectText(key: string): string {
+  return readFileSync(join(stateDir, 's3', BUCKET, key), 'utf8');
+}
+function objectHeaders(key: string): { cacheControl?: string; contentType?: string } {
+  const meta = JSON.parse(readFileSync(join(stateDir, 's3_meta.json'), 'utf8')) as Record<
+    string,
+    { cacheControl?: string; contentType?: string }
+  >;
+  return meta[`${BUCKET}/${key}`] ?? {};
+}
+
+/** A deployed dev environment: both functions have version 1 live. */
+function freshState(): FakeState {
+  const fn = (): FunctionState => ({
+    code: 'v1',
+    versions: [{ code: 'v1', description: 'initial' }],
+    alias: '1',
+  });
+  return {
+    functions: { 'demandpro-dev-api': fn(), 'demandpro-dev-migrate': fn() },
+    outputs: {
+      'DemandPro-dev-App/DistributionId': 'EDISTRIBUTION',
+      'DemandPro-dev-App/Hostname': 'dev.demandpro.example.test',
+    },
+    invoke: { count: 0 },
+  };
+}
+
+function run(
+  script: string,
+  args: string[],
+  extraEnv: Record<string, string> = {},
+): { status: number | null; output: string; stdout: string } {
+  const result = spawnSync('bash', [join(SCRIPTS, script), ...args], {
+    env: {
+      PATH: `${binDir}:${process.env['PATH'] ?? ''}`,
+      AWS: join(binDir, 'aws'),
+      CURL: join(binDir, 'curl'),
+      FAKE_AWS_STATE: stateDir,
+      AWS_ACCOUNT_ID: ACCOUNT,
+      AWS_REGION: 'us-west-2',
+      MIGRATE_RETRY_SECONDS: '0',
+      ...extraEnv,
+    },
+    encoding: 'utf8',
+  });
+  return { status: result.status, output: result.stdout + result.stderr, stdout: result.stdout };
+}
+
+/** Deploys a new build the way CDK would: new code in $LATEST of both functions. */
+function deployCode(code: string): void {
+  const state = readState();
+  for (const fn of Object.values(state.functions)) {
+    fn.code = code;
+  }
+  writeState(state);
+}
+
+function makeBuild(label: string): string {
+  const dist = mkdtempSync(join(tmpdir(), 'demandpro-dist-'));
+  mkdirSync(join(dist, 'assets'));
+  writeFileSync(join(dist, 'index.html'), `<html>${label}</html>`);
+  writeFileSync(join(dist, 'favicon.svg'), '<svg/>');
+  writeFileSync(join(dist, 'assets', `app-${label}.js`), `console.log("${label}")`);
+  return dist;
+}
+
+function releaseBuild(sha: string, code: string, label: string): void {
+  deployCode(code);
+  const released = run('release_lambdas.sh', ['dev', sha]);
+  expect(released.status, released.output).toBe(0);
+  const manifest = join(stateDir, `manifest-${sha}.json`);
+  writeFileSync(manifest, released.stdout.trim());
+  const uploaded = run('upload_web.sh', ['dev', sha, makeBuild(label), manifest]);
+  expect(uploaded.status, uploaded.output).toBe(0);
+}
+
+beforeEach(() => {
+  stateDir = mkdtempSync(join(tmpdir(), 'demandpro-aws-state-'));
+  binDir = mkdtempSync(join(tmpdir(), 'demandpro-aws-bin-'));
+  writeFileSync(join(binDir, 'aws'), `#!/usr/bin/env bash\nexec node "${FAKE_AWS}" "$@"\n`);
+  chmodSync(join(binDir, 'aws'), 0o755);
+  writeFileSync(
+    join(binDir, 'curl'),
+    '#!/usr/bin/env bash\nprintf \'{"status":"ok"}\\n200\'\nexit 0\n',
+  );
+  chmodSync(join(binDir, 'curl'), 0o755);
+  writeFileSync(join(stateDir, 'calls.log'), '');
+  writeState(freshState());
+});
+
+describe('input validation', () => {
+  it.each([
+    ['live_versions.sh', []],
+    ['invoke_migrate.sh', ['qa']],
+    ['release_lambdas.sh', ['dev', 'not-a-sha']],
+    ['upload_web.sh', ['prod', 'short', '/nowhere', '/nowhere']],
+    ['rollback.sh', ['production']],
+    ['invalidate_cache.sh', ['']],
+  ])('%s rejects %j', (script, args) => {
+    const result = run(script, args);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toMatch(/error:/);
+    expect(calls()).toEqual([]);
+  });
+
+  it('refuses a SHA that could escape its prefix', () => {
+    const result = run('release_lambdas.sh', ['dev', '../../etc']);
+    expect(result.status).not.toBe(0);
+    expect(calls()).toEqual([]);
+  });
+});
+
+describe('live_versions.sh', () => {
+  it('reports the version each live alias points at', () => {
+    const state = readState();
+    state.functions['demandpro-dev-api']!.alias = '7';
+    writeState(state);
+    const result = run('live_versions.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ api: '7', migrate: '1' });
+  });
+
+  it('leaves out functions that have no alias yet, as on a first deploy', () => {
+    writeState({ ...freshState(), functions: {} });
+    const result = run('live_versions.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({});
+  });
+
+  it('stops on any error other than a missing alias', () => {
+    const result = run('live_versions.sh', ['dev'], {
+      FAKE_GET_ALIAS_ERROR: 'An error occurred (AccessDeniedException) when calling GetAlias',
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('AccessDeniedException');
+  });
+});
+
+describe('invoke_migrate.sh', () => {
+  it('succeeds when the migrate Lambda reports success', () => {
+    const result = run('invoke_migrate.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('Migration succeeded');
+    expect(calls().filter((call) => call.startsWith('lambda invoke'))).toHaveLength(1);
+    expect(calls()[0]).toContain('--function-name demandpro-dev-migrate');
+  });
+
+  it('retries a failure, for example while Aurora resumes', () => {
+    const result = run('invoke_migrate.sh', ['dev'], { FAKE_MIGRATE: 'flaky:2' });
+    expect(result.status, result.output).toBe(0);
+    expect(calls().filter((call) => call.startsWith('lambda invoke'))).toHaveLength(3);
+  });
+
+  it('fails after the last attempt and says no alias moved', () => {
+    const result = run('invoke_migrate.sh', ['dev'], { FAKE_MIGRATE: 'error' });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('migration failed after 3 attempts');
+    expect(result.output).toContain('connect ETIMEDOUT');
+    expect(calls().some((call) => call.includes('update-alias'))).toBe(false);
+  });
+});
+
+describe('release_lambdas.sh', () => {
+  it('publishes the new code and shifts both live aliases', () => {
+    deployCode('v2');
+    const result = run('release_lambdas.sh', ['dev', SHA_A]);
+    expect(result.status, result.output).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      sha: SHA_A,
+      versions: { api: '2', migrate: '2' },
+    });
+    const state = readState();
+    expect(state.functions['demandpro-dev-api']?.alias).toBe('2');
+    expect(state.functions['demandpro-dev-api']?.versions[1]?.description).toBe(SHA_A);
+  });
+
+  it('is idempotent: unchanged code keeps its version and publishes nothing new', () => {
+    const result = run('release_lambdas.sh', ['dev', SHA_A]);
+    expect(result.status, result.output).toBe(0);
+    expect(readState().functions['demandpro-dev-api']?.versions).toHaveLength(1);
+    expect(calls().some((call) => call.includes('update-alias'))).toBe(false);
+  });
+
+  it('creates the alias when the function has none yet', () => {
+    const state = readState();
+    delete state.functions['demandpro-dev-api']!.alias;
+    writeState(state);
+    const result = run('release_lambdas.sh', ['dev', SHA_A]);
+    expect(result.status, result.output).toBe(0);
+    expect(calls().some((call) => call.startsWith('lambda create-alias'))).toBe(true);
+    expect(readState().functions['demandpro-dev-api']?.alias).toBe('1');
+  });
+
+  it('only touches the live alias', () => {
+    deployCode('v2');
+    run('release_lambdas.sh', ['dev', SHA_A]);
+    for (const call of calls().filter((entry) => entry.includes('-alias'))) {
+      expect(call).toContain(`--name ${LIVE_ALIAS_NAME}`);
+    }
+  });
+});
+
+describe('upload_web.sh', () => {
+  it('stores the build under its SHA, makes it live and records the release', () => {
+    releaseBuild(SHA_A, 'v2', 'one');
+    expect(objectText('index.html')).toBe('<html>one</html>');
+    expect(objectText(`releases/${SHA_A}/index.html`)).toBe('<html>one</html>');
+    expect(objectText('assets/app-one.js')).toContain('one');
+    expect(JSON.parse(objectText('releases/current.json'))).toEqual({
+      sha: SHA_A,
+      previousSha: null,
+    });
+    expect(JSON.parse(objectText(`releases/${SHA_A}/manifest.json`))).toEqual({
+      sha: SHA_A,
+      versions: { api: '2', migrate: '2' },
+    });
+  });
+
+  it('caches hashed assets as immutable and index.html as no-cache', () => {
+    releaseBuild(SHA_A, 'v2', 'one');
+    expect(objectHeaders('assets/app-one.js').cacheControl).toBe(
+      'public,max-age=31536000,immutable',
+    );
+    expect(objectHeaders('index.html').cacheControl).toBe('no-cache');
+    expect(objectHeaders('index.html').contentType).toBe('text/html; charset=utf-8');
+    expect(objectHeaders('favicon.svg').cacheControl).toBe('public,max-age=3600');
+    expect(objectHeaders(`releases/${SHA_A}/index.html`).cacheControl).toBe('no-cache');
+  });
+
+  it('keeps the previous release and its assets when a new one goes live', () => {
+    releaseBuild(SHA_A, 'v2', 'one');
+    releaseBuild(SHA_B, 'v3', 'two');
+    expect(objectText('index.html')).toBe('<html>two</html>');
+    expect(existsSync(join(stateDir, 's3', BUCKET, 'assets', 'app-one.js'))).toBe(true);
+    expect(JSON.parse(objectText('releases/current.json'))).toEqual({
+      sha: SHA_B,
+      previousSha: SHA_A,
+    });
+  });
+
+  it('does not make a release its own rollback target when the same SHA is deployed again', () => {
+    releaseBuild(SHA_A, 'v2', 'one');
+    releaseBuild(SHA_B, 'v3', 'two');
+    releaseBuild(SHA_B, 'v3', 'two');
+    expect(JSON.parse(objectText('releases/current.json'))).toEqual({
+      sha: SHA_B,
+      previousSha: SHA_A,
+    });
+  });
+
+  it('rejects a directory that is not a web build', () => {
+    const manifest = join(stateDir, 'm.json');
+    writeFileSync(manifest, JSON.stringify({ sha: SHA_A, versions: {} }));
+    const empty = mkdtempSync(join(tmpdir(), 'demandpro-empty-'));
+    const result = run('upload_web.sh', ['dev', SHA_A, empty, manifest]);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('index.html is missing');
+  });
+
+  it('rejects a manifest from another release', () => {
+    const manifest = join(stateDir, 'm.json');
+    writeFileSync(manifest, JSON.stringify({ sha: SHA_B, versions: {} }));
+    const result = run('upload_web.sh', ['dev', SHA_A, makeBuild('x'), manifest]);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('does not belong');
+  });
+});
+
+describe('invalidate_cache.sh', () => {
+  it('invalidates only /index.html in the environment distribution', () => {
+    const result = run('invalidate_cache.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    const call = calls().find((entry) => entry.startsWith('cloudfront create-invalidation'));
+    expect(call).toContain('--distribution-id EDISTRIBUTION');
+    expect(call).toContain('--paths /index.html');
+  });
+});
+
+describe('rollback.sh', () => {
+  beforeEach(() => {
+    releaseBuild(SHA_A, 'v2', 'one');
+    releaseBuild(SHA_B, 'v3', 'two');
+  });
+
+  it('restores the previous release: aliases, web build and the current record', () => {
+    const result = run('rollback.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    const state = readState();
+    expect(state.functions['demandpro-dev-api']?.alias).toBe('2');
+    expect(state.functions['demandpro-dev-migrate']?.alias).toBe('2');
+    expect(objectText('index.html')).toBe('<html>one</html>');
+    expect(objectHeaders('index.html').cacheControl).toBe('no-cache');
+    expect(JSON.parse(objectText('releases/current.json'))).toEqual({
+      sha: SHA_A,
+      previousSha: SHA_B,
+    });
+    expect(calls().some((call) => call.includes('--paths /index.html'))).toBe(true);
+  });
+
+  it('can roll forward again by naming the later release', () => {
+    run('rollback.sh', ['dev']);
+    const result = run('rollback.sh', ['dev', SHA_B]);
+    expect(result.status, result.output).toBe(0);
+    expect(readState().functions['demandpro-dev-api']?.alias).toBe('3');
+    expect(objectText('index.html')).toBe('<html>two</html>');
+  });
+
+  it('never rolls the database back or invokes the migrate Lambda', () => {
+    run('rollback.sh', ['dev']);
+    expect(calls().some((call) => call.startsWith('lambda invoke'))).toBe(false);
+  });
+
+  it('refuses the release that is already current', () => {
+    const result = run('rollback.sh', ['dev', SHA_B]);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('already the current release');
+  });
+
+  it('refuses a release that was never stored', () => {
+    const result = run('rollback.sh', ['dev', 'c'.repeat(40)]);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('was never stored');
+    expect(readState().functions['demandpro-dev-api']?.alias).toBe('3');
+  });
+
+  it('explains when nothing has been released in the environment', () => {
+    rmReleases();
+    const result = run('rollback.sh', ['dev']);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('nothing to roll back to');
+  });
+
+  it('needs a target when only one release exists', () => {
+    rmReleases();
+    writeFileSync(
+      join(stateDir, 's3', BUCKET, 'releases', 'current.json'),
+      JSON.stringify({ sha: SHA_A, previousSha: null }),
+    );
+    const result = run('rollback.sh', ['dev']);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('no previous release');
+  });
+});
+
+function rmReleases(): void {
+  rmSync(join(stateDir, 's3', BUCKET, 'releases', 'current.json'), { force: true });
+}
+
+describe('deploy_environment.sh', () => {
+  let repoRoot: string;
+  const baseEnv = (): Record<string, string> => ({
+    DEMANDPRO_REPO_ROOT: repoRoot,
+    HOSTED_ZONE_ID: 'ZTEST',
+    DEMANDPRO_ALERT_EMAIL: 'alerts@example.test',
+  });
+
+  beforeEach(() => {
+    repoRoot = mkdtempSync(join(tmpdir(), 'demandpro-repo-'));
+    mkdirSync(join(repoRoot, 'apps/api/dist/lambda/api'), { recursive: true });
+    writeFileSync(join(repoRoot, 'apps/api/dist/lambda/api/index.mjs'), '');
+    mkdirSync(join(repoRoot, 'apps/web/dist/assets'), { recursive: true });
+    writeFileSync(join(repoRoot, 'apps/web/dist/index.html'), '<html>deploy</html>');
+    writeFileSync(join(repoRoot, 'apps/web/dist/assets/app-deploy.js'), '');
+    // pnpm stand-in: records the cdk call and, like a real deploy, uploads new code.
+    writeFileSync(
+      join(binDir, 'pnpm'),
+      `#!/usr/bin/env bash\necho "$@" >> "${join(stateDir, 'cdk.log')}"\nnode -e '
+const fs=require("fs");const p="${join(stateDir, 'state.json')}";const s=JSON.parse(fs.readFileSync(p));
+for(const f of Object.values(s.functions)){f.code="new-code";}
+fs.writeFileSync(p,JSON.stringify(s));'\n`,
+    );
+    chmodSync(join(binDir, 'pnpm'), 0o755);
+  });
+
+  it('runs every step in order and ends with the smoke test', () => {
+    const result = run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
+    expect(result.status, result.output).toBe(0);
+    const log = calls();
+    const index = (needle: string): number => log.findIndex((call) => call.includes(needle));
+    expect(index('get-alias')).toBeGreaterThanOrEqual(0);
+    expect(index('lambda invoke')).toBeGreaterThan(index('get-alias'));
+    expect(index('publish-version')).toBeGreaterThan(index('lambda invoke'));
+    expect(index('update-alias')).toBeGreaterThan(index('publish-version'));
+    expect(index(`s3://${BUCKET}/releases/${SHA_A}/index.html`)).toBeGreaterThan(
+      index('update-alias'),
+    );
+    expect(index('create-invalidation')).toBeGreaterThan(index('update-alias'));
+    expect(result.output).toContain(`Deployed ${SHA_A} to dev`);
+    expect(readState().functions['demandpro-dev-api']?.alias).toBe('2');
+  });
+
+  it('deploys only the environment stacks and keeps the aliases where they are', () => {
+    run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
+    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8');
+    expect(cdk).toContain('cdk deploy DemandPro-dev-*');
+    expect(cdk).toContain('--require-approval never');
+    expect(cdk).toContain('liveVersions={"api":"1","migrate":"1"}');
+  });
+
+  it('stops before the alias shift when the migration fails', () => {
+    const result = run('deploy_environment.sh', ['dev', SHA_A], {
+      ...baseEnv(),
+      FAKE_MIGRATE: 'error',
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('migration failed');
+    const log = calls();
+    expect(log.some((call) => call.includes('publish-version'))).toBe(false);
+    expect(log.some((call) => call.includes('update-alias'))).toBe(false);
+    expect(log.some((call) => call.startsWith('s3 cp'))).toBe(false);
+    expect(log.some((call) => call.includes('create-invalidation'))).toBe(false);
+    // Traffic is still on the old code.
+    expect(readState().functions['demandpro-dev-api']?.alias).toBe('1');
+  });
+
+  it('refuses to run without the alert email, so budgets and alarms are never skipped', () => {
+    const result = run('deploy_environment.sh', ['dev', SHA_A], {
+      ...baseEnv(),
+      DEMANDPRO_ALERT_EMAIL: '',
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('DEMANDPRO_ALERT_EMAIL');
+    expect(existsSync(join(stateDir, 'cdk.log'))).toBe(false);
+  });
+
+  it('refuses to run without the build artefacts', () => {
+    const result = run('deploy_environment.sh', ['dev', SHA_A], {
+      ...baseEnv(),
+      DEMANDPRO_REPO_ROOT: mkdtempSync(join(tmpdir(), 'demandpro-nothing-')),
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('Lambda bundles are missing');
+  });
+});
+
+describe('function list', () => {
+  it('names exactly the functions the CDK app gives a live alias', () => {
+    const { stacks } = synthesise();
+    const template = Template.fromStack(stacks.environments.dev.app);
+    const aliases = Object.values(template.findResources('AWS::Lambda::Alias')).filter(
+      (alias) => (alias.Properties as { Name?: string }).Name === LIVE_ALIAS_NAME,
+    );
+    const functionLogicalIds = aliases.map(
+      (alias) => (alias.Properties as { FunctionName: { Ref: string } }).FunctionName.Ref,
+    );
+    const names = functionLogicalIds
+      .map((id) => {
+        const properties = template.toJSON().Resources[id].Properties as { FunctionName: string };
+        return properties.FunctionName.replace(/^demandpro-dev-/, '');
+      })
+      .sort();
+    const common = readFileSync(join(SCRIPTS, 'pipeline_common.sh'), 'utf8');
+    const listed = /^DEMANDPRO_FUNCTIONS=\(([^)]*)\)/m
+      .exec(common)?.[1]
+      ?.trim()
+      .split(/\s+/)
+      .sort();
+    expect(listed).toEqual(names);
+  });
+});

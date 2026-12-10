@@ -1,0 +1,20 @@
+{
+  "name": "@demandpro/importer",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Command-line importer for members, intersections and values. Wraps the import service of @demandpro/api.",
+  "type": "module",
+  "bin": {
+    "importer": "./src/cli.ts"
+  },
+  "scripts": {
+    "import": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@demandpro/api": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15"
+  }
+}
