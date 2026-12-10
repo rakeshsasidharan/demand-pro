@@ -51,6 +51,12 @@ export interface EnvironmentConfig {
     readonly memoryMb: number;
     readonly timeout: Duration;
   };
+  /** Writes cube snapshots when an S3 marker asks for one (tech spec §15.2, §15.5). */
+  readonly snapshot: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+    readonly reservedConcurrency: number;
+  };
   /** The auth Lambda (§15.5): small and short, outside the VPC. */
   readonly auth: {
     readonly memoryMb: number;
@@ -72,6 +78,7 @@ export interface EnvironmentConfig {
 
 const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' | 'hostname'>> = {
   prod: {
+    snapshot: { memoryMb: 3008, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 3008, timeout: Duration.seconds(29), reservedConcurrency: 10 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 5 },
@@ -82,6 +89,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     protected: true,
   },
   dev: {
+    snapshot: { memoryMb: 2048, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 2048, timeout: Duration.seconds(29), reservedConcurrency: 3 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 2 },

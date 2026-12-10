@@ -1223,6 +1223,8 @@ exists, so no stub handlers are ever deployed:
   - `api` can read and write `imports/*`, read `snapshots/*`, and write
     `snapshot-requests/*`, and can `rds-db:connect` as `app_user`.
   - `import` and `snapshot` can additionally write `snapshots/*`.
+  - `api` and `snapshot` can also list the `snapshots/` prefix (and nothing else in the
+    bucket), so S3 answers 404 instead of 403 for a snapshot that does not exist yet.
   - Only `auth` can read the SSM access parameters and the secrets.
 
 ### 15.9 Deployment pipeline (GitHub Actions)

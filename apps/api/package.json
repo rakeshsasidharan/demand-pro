@@ -9,7 +9,8 @@
     "./cube": "./src/cube/index.ts",
     "./spread": "./src/spread/index.ts",
     "./import": "./src/import/index.ts",
-    "./db": "./src/db/local_database.ts"
+    "./db": "./src/db/local_database.ts",
+    "./snapshot": "./src/snapshot/index.ts"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -19,6 +20,7 @@
     "db:seed": "tsx src/db/seed/seed_cli.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1187.0",
     "@aws-sdk/rds-signer": "^3.1182.0",
     "@demandpro/aggregation": "workspace:*",
     "@demandpro/auth": "workspace:*",
