@@ -78,6 +78,9 @@ raise `check_violation` (SQLSTATE 23514).
   it), or start a throwaway `postgres:16-alpine` with Testcontainers when Docker is available,
   and otherwise skip. Each test file creates a database of its own.
 
+Synthetic test and benchmark data (deterministic, seeded; 1k, 10k and 50k intersections) comes from
+`tools/datagen`, see [tools/datagen/README.md](tools/datagen/README.md).
+
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, format check and tests on every pull
 request and on pushes to `main`. It also builds the Lambda bundles, runs `cdk synth`, lints the
 workflows with actionlint and, on pull requests, shows a `cdk diff` against dev. Merging to `main`
