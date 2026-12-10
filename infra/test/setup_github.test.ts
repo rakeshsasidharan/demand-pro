@@ -65,9 +65,8 @@ describe('setup_github.sh', () => {
     expect(result.calls).not.toContain('ALERT_EMAIL');
   });
 
-  it('creates the staging and prod environments with the reviewer, limited to main', () => {
+  it('creates only the prod environment with the reviewer, limited to main', () => {
     const result = run(['123456789012', 'ZTESTZONE', 'octocat', 'owner/repo']);
-    expect(result.calls).toContain('api -X PUT repos/owner/repo/environments/staging');
     expect(result.calls).toContain('api -X PUT repos/owner/repo/environments/prod');
     expect(result.calls).toContain(
       'api -X POST repos/owner/repo/environments/prod/deployment-branch-policies -f name=main -f type=branch',
@@ -75,5 +74,6 @@ describe('setup_github.sh', () => {
     expect(result.calls).toContain('"id": 4242');
     expect(result.calls).toContain('"prevent_self_review": false');
     expect(result.calls).not.toContain('environments/dev');
+    expect(result.calls).not.toContain('environments/staging');
   });
 });

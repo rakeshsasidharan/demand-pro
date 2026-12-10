@@ -5,7 +5,7 @@
 #   {"sha":"<sha>","versions":{"api":"8","migrate":"4"}}
 # Publishing is idempotent: Lambda returns the existing version when nothing changed.
 #
-# Usage: release_lambdas.sh <dev|staging|prod> <git sha>
+# Usage: release_lambdas.sh <dev|prod> <git sha>
 set -euo pipefail
 # shellcheck source=pipeline_common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/pipeline_common.sh"

@@ -4,7 +4,7 @@
 #
 #   - repository variables AWS_ACCOUNT_ID, AWS_DEPLOY_ROLE_ARN, AWS_DIFF_ROLE_ARN, AWS_REGION
 #     and HOSTED_ZONE_ID (ALERT_EMAIL is set separately by the owner and left untouched)
-#   - GitHub Environments `staging` and `prod`, each requiring the reviewer to approve a deploy
+#   - GitHub Environment `prod`, requiring the reviewer to approve a deploy
 #
 # Usage: setup_github.sh <aws account id> <hosted zone id> <reviewer github login> [owner/repo]
 # The role ARNs are derived from the account ID, so nothing account-specific lives in the repo.
@@ -37,7 +37,7 @@ set_variable AWS_DEPLOY_ROLE_ARN "arn:aws:iam::${account_id}:role/demandpro-gith
 set_variable AWS_DIFF_ROLE_ARN "arn:aws:iam::${account_id}:role/demandpro-github-diff"
 
 reviewer_id="$("$GH" api "users/${reviewer}" --jq .id)"
-for environment in staging prod; do
+for environment in prod; do
   # prevent_self_review stays off: the owner is the only reviewer and approves their own merge.
   "$GH" api -X PUT "repos/${repository}/environments/${environment}" \
     --input - >/dev/null <<JSON

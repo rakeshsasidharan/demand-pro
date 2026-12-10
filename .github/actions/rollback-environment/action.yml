@@ -6,7 +6,7 @@ description: >
 
 inputs:
   environment:
-    description: dev, staging or prod
+    description: dev or prod
     required: true
   sha:
     description: Release to restore. Empty restores the release before the current one.

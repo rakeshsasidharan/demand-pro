@@ -3,7 +3,7 @@ import { RetentionDays } from 'aws-cdk-lib/aws-logs';
 import type { Node } from 'constructs';
 
 /** Tech spec §15.5, §15.8 and §15.14. */
-export const ENVIRONMENT_NAMES = ['dev', 'staging', 'prod'] as const;
+export const ENVIRONMENT_NAMES = ['dev', 'prod'] as const;
 export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
 
 export const APP_REGION = 'us-west-2';
@@ -73,15 +73,6 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     logRetention: RetentionDays.ONE_MONTH,
     budgetUsd: 30,
     protected: true,
-  },
-  staging: {
-    api: { memoryMb: 3008, timeout: Duration.seconds(29), reservedConcurrency: 5 },
-    migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
-    throttle: { rateLimit: 20, burstLimit: 40 },
-    aurora: { maxAcu: 4, autoPause: Duration.minutes(10), backupRetention: Duration.days(7) },
-    logRetention: RetentionDays.TWO_WEEKS,
-    budgetUsd: 10,
-    protected: false,
   },
   dev: {
     api: { memoryMb: 2048, timeout: Duration.seconds(29), reservedConcurrency: 3 },

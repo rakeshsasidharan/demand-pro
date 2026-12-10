@@ -15,7 +15,6 @@ import {
 const { stacks } = synthesise();
 const SIZES = {
   prod: { memory: 3008, concurrency: 10, rate: 50, burst: 100, retention: 30 },
-  staging: { memory: 3008, concurrency: 5, rate: 20, burst: 40, retention: 14 },
   dev: { memory: 2048, concurrency: 3, rate: 20, burst: 40, retention: 7 },
 } as const;
 

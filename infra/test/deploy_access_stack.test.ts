@@ -84,7 +84,7 @@ describe('demandpro-github-deploy trust policy', () => {
     expect(trust['Condition']).toMatchObject({ StringEquals: { [AUD]: 'sts.amazonaws.com' } });
   });
 
-  it('trusts only this repository, in GitHub immutable subject form: main, staging and prod', () => {
+  it('trusts only this repository, in GitHub immutable subject form: main and prod', () => {
     const condition = trustStatement(DEPLOY_ROLE_NAME)['Condition'] as {
       StringLike: Record<string, string[]>;
     };
@@ -92,7 +92,6 @@ describe('demandpro-github-deploy trust policy', () => {
     // IDs. The legacy repo:owner/repo form is never issued and must not be trusted.
     expect(condition.StringLike[SUB]).toEqual([
       'repo:rakeshsasidharan@16108001/demand-pro@1474105195:ref:refs/heads/main',
-      'repo:rakeshsasidharan@16108001/demand-pro@1474105195:environment:staging',
       'repo:rakeshsasidharan@16108001/demand-pro@1474105195:environment:prod',
     ]);
   });
