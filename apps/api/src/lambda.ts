@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { buildApp } from './app';
 import { createIamPool, readIamDatabaseConfig } from './db/iam_pool';
+import { createSnapshotStore, type SnapshotStore } from './snapshot';
 import { RESUMING_HEADER, recordRequestDuration, reportColdStart } from './telemetry/emf_metrics';
 
 export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
@@ -37,10 +38,11 @@ export function buildLambdaApp(
   originVerifySecret: string | undefined,
   writeMetric?: (line: string) => void,
   pool?: pg.Pool,
+  snapshotStore?: SnapshotStore,
 ): FastifyInstance {
   const app = buildApp(
     { logger: { level: process.env['LOG_LEVEL'] ?? 'info' } },
-    pool === undefined ? {} : { pool },
+    pool === undefined ? {} : { pool, ...(snapshotStore === undefined ? {} : { snapshotStore }) },
   );
   // Request durations feed the warm p95 alarm. Responses that wait for the database to
   // resume carry RESUMING_HEADER and are recorded separately, so wake-ups never page anyone.
@@ -74,6 +76,12 @@ export function createHandler(app: FastifyInstance) {
 }
 
 /** Entry point of the `api` Lambda behind API Gateway HTTP API (payload format 2.0). */
+const lambdaPool = createPoolFromEnvironment();
 export const handler = createHandler(
-  buildLambdaApp(process.env['ORIGIN_VERIFY_SECRET'], undefined, createPoolFromEnvironment()),
+  buildLambdaApp(
+    process.env['ORIGIN_VERIFY_SECRET'],
+    undefined,
+    lambdaPool,
+    lambdaPool === undefined ? undefined : createSnapshotStore(),
+  ),
 );

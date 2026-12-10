@@ -1,9 +1,14 @@
 import compress from '@fastify/compress';
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import Fastify, {
+  type FastifyInstance,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from 'fastify';
 import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type pg from 'pg';
-import { CellQueryService, cellRoutes } from './cells';
+import { CellEditService, CellQueryService, cellRoutes, ModelContextCache } from './cells';
 import { createDatabaseHealthProbe, readRoutes, ReadService, type HealthProbe } from './read';
+import { CubeRegistry, InMemorySnapshotStore, type SnapshotStore } from './snapshot';
 
 export interface HealthResponse {
   status: 'ok';
@@ -16,6 +21,15 @@ export interface AppDependencies {
   health?: HealthProbe;
   /** Aggregators the model's measures may name as `custom`. Built-ins are always available. */
   aggregators?: AggregatorRegistry;
+  /**
+   * Where cube snapshots live (S3 in AWS, a directory in development). Without one the cubes
+   * are always built from the database.
+   */
+  snapshotStore?: SnapshotStore;
+  /** The signed-in user's email for the audit trail of edits (#39 provides it). */
+  resolveUser?: (request: FastifyRequest) => string | undefined;
+  /** The cubes this instance holds. Defaults to a registry over `snapshotStore`. */
+  cubes?: CubeRegistry;
 }
 
 /** Responses smaller than this are not worth compressing. */
@@ -50,9 +64,25 @@ export function buildApp(
     service: new ReadService(pool),
     health: dependencies.health ?? createDatabaseHealthProbe(pool),
   });
+  const cubes =
+    dependencies.cubes ??
+    new CubeRegistry({
+      pool,
+      store: dependencies.snapshotStore ?? new InMemorySnapshotStore(),
+      cubeOptions:
+        dependencies.aggregators === undefined ? {} : { registry: dependencies.aggregators },
+      log: (event, fields) => app.log.info(fields, event),
+    });
+  const contexts = new ModelContextCache(pool);
   void app.register(cellRoutes, {
     prefix: '/api',
-    service: new CellQueryService(pool, dependencies.aggregators),
+    service: new CellQueryService(pool, cubes, dependencies.aggregators, contexts),
+    ...(dependencies.resolveUser === undefined ? {} : { resolveUser: dependencies.resolveUser }),
+    editService: new CellEditService(pool, cubes, {
+      ...(dependencies.aggregators === undefined ? {} : { registry: dependencies.aggregators }),
+      contexts,
+      log: (event, fields) => app.log.info(fields, event),
+    }),
   });
   return app;
 }

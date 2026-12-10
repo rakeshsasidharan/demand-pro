@@ -113,3 +113,27 @@ export async function loadQueryContext(pool: pg.Pool): Promise<QueryContext> {
     client.release();
   }
 }
+
+/** Keeps the query context of the latest `model_version` seen, shared by the read and edit services. */
+export class ModelContextCache {
+  private context: QueryContext | undefined;
+  private loading: Promise<QueryContext> | undefined;
+
+  constructor(private readonly pool: pg.Pool) {}
+
+  /** The context for `modelVersion`, loaded once however many requests ask at the same time. */
+  async get(modelVersion: number): Promise<QueryContext> {
+    if (this.context?.modelVersion === modelVersion) {
+      return this.context;
+    }
+    this.loading ??= loadQueryContext(this.pool)
+      .then((context) => {
+        this.context = context;
+        return context;
+      })
+      .finally(() => {
+        this.loading = undefined;
+      });
+    return this.loading;
+  }
+}

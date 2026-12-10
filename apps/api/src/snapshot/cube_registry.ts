@@ -7,7 +7,7 @@ import {
   type LoadedCube,
 } from '../cube/load_from_db';
 import { LruCache } from '../cube/lru';
-import type { ScenarioCubeOptions } from '../cube/scenario_cube';
+import type { CellEdit, ScenarioCubeOptions } from '../cube/scenario_cube';
 import { recordCatchUpRows, recordSnapshotLoad } from '../telemetry/emf_metrics';
 import { catchUpCube, CubeAheadOfDatabaseError, type Queryable } from './catch_up';
 import { readLatestSnapshot, requestSnapshot, writeSnapshot } from './snapshot_service';
@@ -94,6 +94,34 @@ export class CubeRegistry {
    */
   public catchUpInTransaction(target: CubeTarget, client: Queryable): Promise<CubeEntry> {
     return this.serialised(target, () => this.refresh(target, client));
+  }
+
+  /**
+   * Applies the edits of a committed transaction to the held cube (tech spec §6.4 step 8) and
+   * moves it to `toVersion`, but only while it is still at `fromVersion`: a request that caught
+   * up from the database in between has the same values already, and a cube that was evicted
+   * or reloaded is left alone. Serialised with loads and catch-ups of the same scenario.
+   */
+  public applyCommitted(
+    target: CubeTarget,
+    edits: readonly CellEdit[],
+    fromVersion: number,
+    toVersion: number,
+  ): Promise<void> {
+    return this.serialised(target, () => {
+      const entry = this.entries.get(keyOf(target));
+      if (entry !== undefined && entry.loaded.version === fromVersion) {
+        try {
+          entry.loaded.cube.applyEdits(edits);
+          entry.loaded.cube.version = toVersion;
+        } catch (error) {
+          // The commit stands, so the cube must not stay half-changed: the next use reloads it.
+          this.evict(target);
+          this.options.log?.('cube.apply_failed', { key: keyOf(target), error: String(error) });
+        }
+      }
+      return Promise.resolve();
+    });
   }
 
   /** Forgets a loaded scenario, so the next use reloads it. */

@@ -1,16 +1,26 @@
-import { CellQuerySchema, createErrorEnvelope, validationErrorEnvelope } from '@demandpro/domain';
+import {
+  CellEditRequestSchema,
+  CellQuerySchema,
+  createErrorEnvelope,
+  validationErrorEnvelope,
+} from '@demandpro/domain';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import type { CellEditService } from './cell_edit_service';
 import type { CellQueryService } from './cell_query_service';
 import { CellRequestError } from './errors';
 
 export interface CellRoutesOptions {
   service: CellQueryService;
+  /** Serves `PATCH /cells`; without it only the query route exists. */
+  editService?: CellEditService;
+  /** The signed-in user's email for the audit trail; the authentication of #39 provides it. */
+  resolveUser?: (request: FastifyRequest) => string | undefined;
   /** Runs before the routes; the authentication of #39 plugs in here. */
   preHandler?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 }
 
-/** `POST /cells/query` under the registered prefix (`/api`), tech spec §8.3. */
+/** `POST /cells/query` (§8.3) and `PATCH /cells` (§8.4) under the registered prefix (`/api`). */
 export const cellRoutes: FastifyPluginAsync<CellRoutesOptions> = async (
   app: FastifyInstance,
   options: CellRoutesOptions,
@@ -30,7 +40,7 @@ export const cellRoutes: FastifyPluginAsync<CellRoutesOptions> = async (
     if (typeof status === 'number' && status >= 400 && status < 500) {
       return reply.code(status).send(createErrorEnvelope('bad_request', (error as Error).message));
     }
-    request.log.error({ err: error }, 'cell query failed');
+    request.log.error({ err: error }, 'cell request failed');
     return reply.code(500).send(createErrorEnvelope('internal_error', 'Internal server error'));
   });
 
@@ -39,4 +49,13 @@ export const cellRoutes: FastifyPluginAsync<CellRoutesOptions> = async (
     reply.header('cache-control', 'no-store');
     return options.service.query(query);
   });
+
+  const { editService } = options;
+  if (editService !== undefined) {
+    app.patch('/cells', async (request, reply) => {
+      const edit = CellEditRequestSchema.parse(request.body);
+      reply.header('cache-control', 'no-store');
+      return editService.edit(edit, options.resolveUser?.(request));
+    });
+  }
 };

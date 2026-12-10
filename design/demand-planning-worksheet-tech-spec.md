@@ -607,6 +607,8 @@ interface CellEditRequest {
     value: number | null;                        // null only on a single leaf
     expectedValue: number | null;
   }[];
+  dryRun?: boolean;                              // validate and report; writes nothing
+  source?: 'ui' | 'paste';                       // audit trail; default 'ui'
 }
 interface CellEditResult {
   versions: { model: number; scenario: number };
@@ -620,7 +622,13 @@ interface CellEditResult {
 ```
 
 A batch is atomic **per edit**. Valid edits commit together, and rejected
-edits are reported individually.
+edits are reported individually. With `dryRun`, each edit is still evaluated
+against the result of the ones before it, but nothing is written and the
+versions returned are the current ones. Every applied edit gets one
+`edit_operation` row. A batch is retried internally if the model changes
+between reading it and locking; if that keeps happening the request fails with
+`409 model_changed`. Unknown scenarios, worksheets, measures, dimensions or
+periods fail the whole request with `404` or `400`.
 
 ---
 

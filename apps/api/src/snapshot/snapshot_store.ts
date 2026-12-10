@@ -173,6 +173,38 @@ export class LocalDiskSnapshotStore implements SnapshotStore {
 }
 
 /**
+ * A store that keeps everything in memory, with the conditional-write behaviour of S3. For
+ * tests and for apps that are built without a store: nothing survives the process.
+ */
+export class InMemorySnapshotStore implements SnapshotStore {
+  private readonly objects = new Map<string, { body: Buffer; etag: string }>();
+  private counter = 0;
+
+  public get(key: string): Promise<StoredObject | undefined> {
+    assertKey(key);
+    const found = this.objects.get(key);
+    return Promise.resolve(found === undefined ? undefined : { ...found });
+  }
+
+  public put(key: string, body: Buffer | string, options: PutOptions = {}): Promise<boolean> {
+    assertKey(key);
+    const current = this.objects.get(key);
+    if (options.ifAbsent === true && current !== undefined) {
+      return Promise.resolve(false);
+    }
+    if (options.ifMatch !== undefined && current?.etag !== options.ifMatch) {
+      return Promise.resolve(false);
+    }
+    this.counter += 1;
+    this.objects.set(key, {
+      body: Buffer.isBuffer(body) ? body : Buffer.from(body),
+      etag: `"${this.counter}"`,
+    });
+    return Promise.resolve(true);
+  }
+}
+
+/**
  * Picks the store from the environment: `SNAPSHOTS_BUCKET` (set by the CDK) means S3,
  * otherwise `SNAPSHOT_DIR` (default `.local/snapshots`) is used for development.
  */
