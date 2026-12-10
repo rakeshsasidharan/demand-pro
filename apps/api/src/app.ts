@@ -1,6 +1,8 @@
 import compress from '@fastify/compress';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type pg from 'pg';
+import { CellQueryService, cellRoutes } from './cells';
 import { createDatabaseHealthProbe, readRoutes, ReadService, type HealthProbe } from './read';
 
 export interface HealthResponse {
@@ -12,6 +14,8 @@ export interface AppDependencies {
   pool?: pg.Pool;
   /** Overrides the database health probe (for example once the cube loads, #43). */
   health?: HealthProbe;
+  /** Aggregators the model's measures may name as `custom`. Built-ins are always available. */
+  aggregators?: AggregatorRegistry;
 }
 
 /** Responses smaller than this are not worth compressing. */
@@ -45,6 +49,10 @@ export function buildApp(
     prefix: '/api',
     service: new ReadService(pool),
     health: dependencies.health ?? createDatabaseHealthProbe(pool),
+  });
+  void app.register(cellRoutes, {
+    prefix: '/api',
+    service: new CellQueryService(pool, dependencies.aggregators),
   });
   return app;
 }

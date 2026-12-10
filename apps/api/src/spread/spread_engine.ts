@@ -437,7 +437,51 @@ function effectiveRules(
   };
 }
 
-function disallowedLevel(cube: ScenarioCube, request: SpreadRequest): string | undefined {
+export type Editability =
+  | { readonly editable: true }
+  | {
+      readonly editable: false;
+      readonly reason: 'read_only_measure' | 'level_not_editable' | 'not_spreadable';
+    };
+
+/**
+ * Whether a cell of a row (a member tuple) can be edited in principle: the eligibility rules of
+ * {@link spreadEdit} that do not depend on the period or the value. The cell query reports this
+ * as `meta`; an edit is always checked again by `spreadEdit`, which is the authority.
+ * A row with several intersections is only editable for measures that can be spread.
+ */
+export function describeEditability(
+  cube: ScenarioCube,
+  request: Pick<SpreadRequest, 'measure' | 'tuple' | 'allowedLevels'>,
+  options: SpreadOptions = {},
+): Editability {
+  if (!request.measure.editable) {
+    return { editable: false, reason: 'read_only_measure' };
+  }
+  if (
+    disallowedLevel(cube, { ...request, period: -1, target: 0 } as SpreadRequest, false) !==
+    undefined
+  ) {
+    return { editable: false, reason: 'level_not_editable' };
+  }
+  if (cube.resolveScope(request.tuple).length > 1) {
+    const rules = effectiveRules(
+      cube,
+      request.measure,
+      options.registry ?? createAggregatorRegistry(),
+    );
+    if (!rules.homogeneous) {
+      return { editable: false, reason: 'not_spreadable' };
+    }
+  }
+  return { editable: true };
+}
+
+function disallowedLevel(
+  cube: ScenarioCube,
+  request: SpreadRequest,
+  includeTime = true,
+): string | undefined {
   const { allowedLevels } = request;
   if (allowedLevels === undefined) {
     return undefined;
@@ -448,7 +492,9 @@ function disallowedLevel(cube: ScenarioCube, request: SpreadRequest): string | u
     request.tuple[d] as number,
     (structure.dimensions[d] as (typeof structure.dimensions)[number]).levelIndex,
   ]);
-  checks.push([structure.timeDimensionId, request.period, structure.time.levelIndex]);
+  if (includeTime) {
+    checks.push([structure.timeDimensionId, request.period, structure.time.levelIndex]);
+  }
   for (const [id, member, levels] of checks) {
     const allowed = allowedLevels[id];
     const level = levels[member];
