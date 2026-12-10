@@ -84,15 +84,24 @@ describe('demandpro-github-deploy trust policy', () => {
     expect(trust['Condition']).toMatchObject({ StringEquals: { [AUD]: 'sts.amazonaws.com' } });
   });
 
-  it('trusts only this repository: main and the staging and prod environments', () => {
+  it('trusts only this repository, in GitHub immutable subject form: main and prod', () => {
     const condition = trustStatement(DEPLOY_ROLE_NAME)['Condition'] as {
       StringLike: Record<string, string[]>;
     };
+    // The repository uses use_immutable_subject, so tokens carry the numeric owner and repo
+    // IDs. The legacy repo:owner/repo form is never issued and must not be trusted.
     expect(condition.StringLike[SUB]).toEqual([
-      'repo:rakeshsasidharan/demand-pro:ref:refs/heads/main',
-      'repo:rakeshsasidharan/demand-pro:environment:staging',
-      'repo:rakeshsasidharan/demand-pro:environment:prod',
+      'repo:rakeshsasidharan@16108001/demand-pro@1474105195:ref:refs/heads/main',
+      'repo:rakeshsasidharan@16108001/demand-pro@1474105195:environment:prod',
     ]);
+  });
+
+  it('uses an explicit subject prefix when one is configured', () => {
+    const other = synthesise({ githubSubjectPrefix: 'repo:example-org@1/other@2' });
+    const json = JSON.stringify(Template.fromStack(other.stacks.deployAccess).toJSON());
+    expect(json).toContain('repo:example-org@1/other@2:ref:refs/heads/main');
+    expect(json).toContain('repo:example-org@1/other@2:pull_request');
+    expect(json).not.toContain('16108001');
   });
 
   it('does not trust pull requests, other branches or wildcard subjects', () => {
@@ -190,7 +199,7 @@ describe('demandpro-github-diff', () => {
     expect(trust['Condition']).toEqual({
       StringEquals: {
         [AUD]: 'sts.amazonaws.com',
-        [SUB]: 'repo:rakeshsasidharan/demand-pro:pull_request',
+        [SUB]: 'repo:rakeshsasidharan@16108001/demand-pro@1474105195:pull_request',
       },
     });
   });

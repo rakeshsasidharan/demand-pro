@@ -164,6 +164,7 @@ describe.skipIf(database === undefined)('database schema', () => {
         'intersection',
         'measure',
         'member',
+        'model_change',
         'model_version',
         'planning_value',
         'scenario',
