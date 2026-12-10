@@ -55,7 +55,11 @@ export function renderApp(options: {
   routes: Record<string, Handler | Response>;
   redirectToLogin?: () => void;
 }): RenderResult & { calls: Array<{ key: string; init: RequestInit }> } {
-  const { fetchImpl, calls } = createFetch(options.routes);
+  // The app waits for the backend to be healthy before anything else.
+  const { fetchImpl, calls } = createFetch({
+    'GET /api/health': json({ status: 'ok' }),
+    ...options.routes,
+  });
   const client = new ApiClient({
     fetch: fetchImpl,
     ...(options.redirectToLogin === undefined ? {} : { redirectToLogin: options.redirectToLogin }),
