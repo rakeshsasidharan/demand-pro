@@ -203,6 +203,7 @@ export class AppStack extends Stack {
     this.authFunction = new DemandProFunction(this, 'Auth', {
       environmentName: envName,
       functionName: 'auth',
+      pinnedLiveVersion: settings.liveVersions['auth'],
       codeDirectory: join(settings.lambdaBundleDir, 'auth'),
       memoryMb: environment.auth.memoryMb,
       timeout: environment.auth.timeout,
