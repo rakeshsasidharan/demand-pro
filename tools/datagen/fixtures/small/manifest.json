@@ -1,0 +1,332 @@
+{
+  "generator": "@demandpro/datagen",
+  "formatVersion": 1,
+  "config": {
+    "seed": 20260101,
+    "dimensions": [
+      {
+        "code": "PRODUCT",
+        "name": "Product",
+        "levels": [
+          {
+            "name": "Category",
+            "prefix": "CAT",
+            "fanOut": 4
+          },
+          {
+            "name": "Family",
+            "prefix": "FAM",
+            "fanOut": 4
+          },
+          {
+            "name": "Type",
+            "prefix": "TYP",
+            "fanOut": 3
+          },
+          {
+            "name": "Product",
+            "prefix": "SKU",
+            "fanOut": 5
+          }
+        ],
+        "variance": 0.2,
+        "attributes": true
+      },
+      {
+        "code": "LOCATION",
+        "name": "Location",
+        "levels": [
+          {
+            "name": "Region",
+            "prefix": "REG",
+            "fanOut": 3
+          },
+          {
+            "name": "Country",
+            "prefix": "CTY",
+            "fanOut": 3
+          },
+          {
+            "name": "Site",
+            "prefix": "SIT",
+            "fanOut": 3
+          }
+        ],
+        "variance": 0.2,
+        "attributes": true
+      }
+    ],
+    "time": {
+      "type": "gregorian_iso",
+      "weekStartDay": 1,
+      "horizonStartYear": 2025,
+      "horizonEndYear": 2026,
+      "closedThrough": "2025-12-31"
+    },
+    "scenarios": [
+      {
+        "code": "BASELINE",
+        "name": "Baseline",
+        "isDefault": true
+      },
+      {
+        "code": "WORKING",
+        "name": "Working Forecast",
+        "isDefault": false
+      }
+    ],
+    "cubes": [
+      {
+        "code": "DEMAND",
+        "name": "Demand",
+        "dimensions": [
+          "PRODUCT",
+          "LOCATION"
+        ],
+        "intersections": 1000,
+        "measures": [
+          {
+            "code": "UNCONSTRAINED",
+            "name": "Unconstrained",
+            "aggregation": {
+              "default": "sum"
+            },
+            "editable": false,
+            "spreadFallback": "equal",
+            "validation": {
+              "min": 0
+            },
+            "numberFormat": {
+              "decimals": 0,
+              "thousandsSeparator": true,
+              "negativeStyle": "minus",
+              "nullDisplay": "—"
+            },
+            "profile": {
+              "kind": "demand",
+              "base": {
+                "min": 5,
+                "max": 400
+              },
+              "seasonality": 0.3,
+              "trend": 0.05,
+              "noise": 0.15,
+              "zeroRate": 0.02
+            }
+          },
+          {
+            "code": "P50",
+            "name": "P50",
+            "aggregation": {
+              "default": "sum"
+            },
+            "editable": false,
+            "spreadFallback": "equal",
+            "validation": {
+              "min": 0
+            },
+            "numberFormat": {
+              "decimals": 0,
+              "thousandsSeparator": true,
+              "negativeStyle": "minus",
+              "nullDisplay": "—"
+            },
+            "profile": {
+              "kind": "derived",
+              "from": "UNCONSTRAINED",
+              "factor": {
+                "min": 0.9,
+                "max": 1
+              },
+              "noise": 0.03
+            }
+          },
+          {
+            "code": "CONSENSUS",
+            "name": "Consensus",
+            "aggregation": {
+              "default": "sum"
+            },
+            "editable": true,
+            "spreadFallback": "equal",
+            "validation": {
+              "min": 0
+            },
+            "numberFormat": {
+              "decimals": 0,
+              "thousandsSeparator": true,
+              "negativeStyle": "minus",
+              "nullDisplay": "—"
+            },
+            "profile": {
+              "kind": "derived",
+              "from": "P50",
+              "factor": {
+                "min": 0.95,
+                "max": 1.05
+              },
+              "noise": 0.03
+            }
+          },
+          {
+            "code": "ACTUAL_ORDERS",
+            "name": "Actual Orders",
+            "aggregation": {
+              "default": "sum"
+            },
+            "editable": false,
+            "spreadFallback": "equal",
+            "validation": {
+              "min": 0
+            },
+            "numberFormat": {
+              "decimals": 0,
+              "thousandsSeparator": true,
+              "negativeStyle": "minus",
+              "nullDisplay": "—"
+            },
+            "profile": {
+              "kind": "actuals",
+              "from": "UNCONSTRAINED",
+              "noise": 0.1
+            }
+          }
+        ]
+      },
+      {
+        "code": "PRICING",
+        "name": "Pricing",
+        "dimensions": [
+          "PRODUCT"
+        ],
+        "intersections": "all",
+        "measures": [
+          {
+            "code": "AVG_SELLING_PRICE",
+            "name": "Avg Selling Price",
+            "aggregation": {
+              "default": "average",
+              "overrides": [
+                {
+                  "dimensionId": "TIME",
+                  "rule": "last"
+                }
+              ]
+            },
+            "editable": true,
+            "spreadFallback": "equal",
+            "validation": {
+              "min": 0
+            },
+            "numberFormat": {
+              "decimals": 2,
+              "thousandsSeparator": true,
+              "prefix": "$",
+              "negativeStyle": "minus",
+              "nullDisplay": "—"
+            },
+            "profile": {
+              "kind": "price",
+              "base": {
+                "min": 4,
+                "max": 250
+              },
+              "drift": 0.03,
+              "noise": 0.01
+            }
+          }
+        ]
+      }
+    ],
+    "includeValues": true
+  },
+  "counts": {
+    "weeks": 105,
+    "members": {
+      "PRODUCT": [
+        4,
+        15,
+        45,
+        229
+      ],
+      "LOCATION": [
+        2,
+        6,
+        19
+      ]
+    },
+    "intersections": {
+      "DEMAND": 1000,
+      "PRICING": 229
+    },
+    "valueRows": 4229
+  },
+  "files": [
+    {
+      "name": "dimensions.csv",
+      "rows": 2,
+      "bytes": 44,
+      "sha256": "207006d1ac64b89b0e87e490582200d751c9f4bc12ce536fd3c20b75299d7d46"
+    },
+    {
+      "name": "levels.csv",
+      "rows": 7,
+      "bytes": 148,
+      "sha256": "05d14b2d09024f41f59907993004416df2217c63d3e1bacf04091bc8ec45ffd7"
+    },
+    {
+      "name": "members.csv",
+      "rows": 320,
+      "bytes": 25113,
+      "sha256": "6f97b8f0ae743131281477431f6ad875264c68175016c1891f2c79887fe62e48"
+    },
+    {
+      "name": "time_configuration.csv",
+      "rows": 1,
+      "bytes": 160,
+      "sha256": "869b670631573218f4c532fa6aaea7894015d924e3961848f6c993418e961da5"
+    },
+    {
+      "name": "scenarios.csv",
+      "rows": 2,
+      "bytes": 75,
+      "sha256": "653d14d8a720628bfc17a9f2cbb721d29e600cb1ac7628c461b746fab10ee382"
+    },
+    {
+      "name": "cubes.csv",
+      "rows": 2,
+      "bytes": 81,
+      "sha256": "167f81282e163272c38af15820f1c8b759f4a6471b1f49d0e4d0caaace46de0c"
+    },
+    {
+      "name": "measures.csv",
+      "rows": 5,
+      "bytes": 1087,
+      "sha256": "20c9b99b76d593bf31553ebe0f3d2aaa458a5d59ab8cc46511bff161da44368d"
+    },
+    {
+      "name": "intersections_demand.csv",
+      "rows": 1000,
+      "bytes": 15017,
+      "sha256": "9b2387edba8aa05d13ffd811e3a606a37c2e98360e21b8fbb79f89c660c1bfd3"
+    },
+    {
+      "name": "intersections_pricing.csv",
+      "rows": 229,
+      "bytes": 1840,
+      "sha256": "3ec885dd2e8080f0560dd5b3bfd35d2ff5679aa0edcc4347682857f069243c60"
+    },
+    {
+      "name": "values_demand.csv",
+      "rows": 4000,
+      "bytes": 1345950,
+      "sha256": "23c9cb6a57ca9b5219f651ebb17e5f21357a5a7e2e87374aa30b605d62b77950"
+    },
+    {
+      "name": "values_pricing.csv",
+      "rows": 229,
+      "bytes": 168030,
+      "sha256": "11480ed04696aa74aaf1326daf6b98452419a7a7de0a9087b5a52d1e548b14c7"
+    }
+  ]
+}
