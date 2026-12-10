@@ -71,6 +71,7 @@ describe('CI workflow', () => {
       'pnpm test',
       'pnpm --filter @demandpro/api build:lambda',
       'pnpm --filter infra synth',
+      "grep -q 'AWS::Budgets::Budget' infra/cdk.out/DemandPro-dev-Observability.template.json",
     ];
 
     expect(verifyRunCommands).toEqual(required);
@@ -82,6 +83,7 @@ describe('CI workflow', () => {
     expect(synth?.env).toEqual({
       DEMANDPRO_ACCOUNT_ID: "${{ vars.AWS_ACCOUNT_ID || '000000000000' }}",
       DEMANDPRO_HOSTED_ZONE_ID: "${{ vars.HOSTED_ZONE_ID || 'Z0000000000000000000' }}",
+      DEMANDPRO_ALERT_EMAIL: '${{ vars.ALERT_EMAIL }}',
     });
     expect(steps.some((step) => step.uses?.includes('configure-aws-credentials'))).toBe(false);
   });

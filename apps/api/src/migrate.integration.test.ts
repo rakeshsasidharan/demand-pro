@@ -1,19 +1,23 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createTestDatabase, MIGRATIONS_FOLDER } from './db/test_database';
 import { runMigrations } from './migrate';
 
 /**
- * Runs the real drizzle migrator against PostgreSQL. Set DEMANDPRO_TEST_DATABASE_URL, for
- * example postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro after `pnpm db:up`.
- * The test works in its own schema-scoped objects and drops them afterwards.
+ * Runs the real drizzle migrator against PostgreSQL in a database of its own (see
+ * db/test_database.ts): DEMANDPRO_TEST_DATABASE_URL, a Testcontainers postgres:16, or a skip.
  */
-const databaseUrl = process.env['DEMANDPRO_TEST_DATABASE_URL'];
+const database = await createTestDatabase({ migrate: false });
 
-const REAL_MIGRATIONS = fileURLToPath(new URL('../drizzle', import.meta.url));
+const REAL_MIGRATIONS = MIGRATIONS_FOLDER;
+const JOURNAL = JSON.parse(
+  readFileSync(join(REAL_MIGRATIONS, 'meta', '_journal.json'), 'utf8'),
+) as {
+  entries: unknown[];
+};
 
 function writeMigrations(statements: string[]): string {
   const folder = mkdtempSync(join(tmpdir(), 'demandpro-migrations-'));
@@ -33,7 +37,7 @@ function writeMigrations(statements: string[]): string {
   return folder;
 }
 
-describe.skipIf(databaseUrl === undefined)('runMigrations against PostgreSQL', () => {
+describe.skipIf(database === undefined)('runMigrations against PostgreSQL', () => {
   let pool: pg.Pool;
 
   const reset = async (): Promise<void> => {
@@ -42,23 +46,27 @@ describe.skipIf(databaseUrl === undefined)('runMigrations against PostgreSQL', (
   };
 
   beforeAll(async () => {
-    pool = new pg.Pool({ connectionString: databaseUrl });
+    pool = database!.pool;
     await reset();
   });
 
   afterAll(async () => {
-    await reset();
-    await pool.end();
+    await database!.drop();
   });
 
-  it('applies zero migrations as a successful no-op with the committed migrations folder', async () => {
-    await reset();
+  it('applies the committed migrations to an empty database and skips them on re-run', async () => {
+    const expected = JOURNAL.entries.length;
+    expect(expected).toBeGreaterThan(0);
     await expect(runMigrations(pool, REAL_MIGRATIONS)).resolves.toEqual({
       status: 'ok',
-      appliedTotal: 0,
+      appliedTotal: expected,
+      appliedNow: expected,
+    });
+    await expect(runMigrations(pool, REAL_MIGRATIONS)).resolves.toEqual({
+      status: 'ok',
+      appliedTotal: expected,
       appliedNow: 0,
     });
-    await expect(runMigrations(pool, REAL_MIGRATIONS)).resolves.toMatchObject({ appliedNow: 0 });
   });
 
   it('applies new migrations once and skips them on re-run', async () => {

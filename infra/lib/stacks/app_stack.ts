@@ -148,6 +148,7 @@ export class AppStack extends Stack {
     this.apiFunction = new DemandProFunction(this, 'Api', {
       environmentName: envName,
       functionName: 'api',
+      pinnedLiveVersion: settings.liveVersions['api'],
       codeDirectory: join(settings.lambdaBundleDir, 'api'),
       memoryMb: environment.api.memoryMb,
       timeout: environment.api.timeout,
@@ -233,6 +234,7 @@ export class AppStack extends Stack {
     this.migrateFunction = new DemandProFunction(this, 'Migrate', {
       environmentName: envName,
       functionName: 'migrate',
+      pinnedLiveVersion: settings.liveVersions['migrate'],
       codeDirectory: join(settings.lambdaBundleDir, 'migrate'),
       memoryMb: environment.migrate.memoryMb,
       timeout: environment.migrate.timeout,

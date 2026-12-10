@@ -40,24 +40,70 @@ postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro
 The host port defaults to `5433` so it doesn't clash with other local Postgres instances. Override
 it with `DEMANDPRO_DB_PORT`, for example `DEMANDPRO_DB_PORT=5440 pnpm db:up`.
 
+## Importing data
+
+The import service (`apps/api/src/import`) loads CSV files with `COPY` into staging tables, validates them (orphan
+parents, cycles, level/depth consistency, non-leaf intersection members, unknown codes, bad numbers) and merges them in
+one transaction. Any problem aborts the import, saves nothing and is reported with file row numbers. The CSV formats are
+the ones `tools/datagen` writes. The `tools/importer` CLI wraps the service:
+
+```sh
+pnpm --filter @demandpro/importer import fixture tools/datagen/fixtures/small      # a whole fixture
+pnpm --filter @demandpro/importer import members --levels levels.csv --members members.csv
+pnpm --filter @demandpro/importer import intersections --cube DEMAND intersections_demand.csv
+pnpm --filter @demandpro/importer import values --cube DEMAND values_demand.csv --user ann
+```
+
+Dimensions, scenarios, cubes and measures must exist first (model administration). Value imports may write closed
+weeks (D13), stamp a new scenario version, and write an `edit_operation` with `source = 'import'`. Empty cells mean no
+data and leave stored values alone.
+
 ## Scripts
 
-| Script              | What it does                                                    |
-| ------------------- | --------------------------------------------------------------- |
-| `pnpm typecheck`    | Type-checks every project through TypeScript project references |
-| `pnpm lint`         | ESLint across the repo; **any warning fails**                   |
-| `pnpm format`       | Formats the repo with Prettier                                  |
-| `pnpm format:check` | Fails if any file is not formatted                              |
-| `pnpm test`         | Runs every Vitest project once                                  |
-| `pnpm test:watch`   | Runs Vitest in watch mode                                       |
-| `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)             |
-| `pnpm build`        | Type-checks, then runs each package's `build` script            |
-| `pnpm dev`          | Runs each package's `dev` script in parallel                    |
-| `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                     |
-| `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume          |
+| Script              | What it does                                                       |
+| ------------------- | ------------------------------------------------------------------ |
+| `pnpm typecheck`    | Type-checks every project through TypeScript project references    |
+| `pnpm lint`         | ESLint across the repo; **any warning fails**                      |
+| `pnpm format`       | Formats the repo with Prettier                                     |
+| `pnpm format:check` | Fails if any file is not formatted                                 |
+| `pnpm test`         | Runs every Vitest project once                                     |
+| `pnpm test:watch`   | Runs Vitest in watch mode                                          |
+| `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)                |
+| `pnpm build`        | Type-checks, then runs each package's `build` script               |
+| `pnpm dev`          | Runs each package's `dev` script in parallel                       |
+| `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                        |
+| `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume             |
+| `pnpm db:migrate`   | Applies the database migrations to `DATABASE_URL` (default: local) |
+| `pnpm db:seed`      | Loads the demo model into the local database                       |
+
+## Database
+
+PostgreSQL 16, accessed with Drizzle. The schema (tech spec §4.3) is in `apps/api/src/db/schema/`
+and the versioned SQL migrations are in `apps/api/drizzle/`: `0000_schema` is generated from the
+schema, `0001_integrity_triggers` is hand-written (hierarchy and level rules, leaf-only
+intersections, the maintained `is_leaf` flag, worksheet references, version rows). Rule violations
+raise `check_violation` (SQLSTATE 23514).
+
+- `pnpm db:up`, then `pnpm db:migrate` applies the migrations (to `DATABASE_URL`, by default the
+  compose database) and `pnpm db:seed` loads the demo model (Product/Location, Baseline scenario).
+  The seed is safe to re-run.
+- After a schema change run `pnpm --filter @demandpro/api db:generate` and check the migration in.
+- The same migrations run in AWS from the `migrate` Lambda, which the deploy pipeline invokes
+  before it shifts traffic. They must stay backward compatible (expand/contract). The demo seed is
+  separate from the migrations and is never part of a deployed database.
+- The database integration tests (`*.integration.test.ts`) use `DEMANDPRO_TEST_DATABASE_URL`
+  (`postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro` after `pnpm db:up`; CI sets
+  it), or start a throwaway `postgres:16-alpine` with Testcontainers when Docker is available,
+  and otherwise skip. Each test file creates a database of its own.
+
+Synthetic test and benchmark data (deterministic, seeded; 1k, 10k and 50k intersections) comes from
+`tools/datagen`, see [tools/datagen/README.md](tools/datagen/README.md).
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, format check and tests on every pull
-request and on pushes to `main`. It also builds the Lambda bundles and runs `cdk synth`.
+request and on pushes to `main`. It also builds the Lambda bundles, runs `cdk synth`, lints the
+workflows with actionlint and, on pull requests, shows a `cdk diff` against dev. Merging to `main`
+deploys dev through `.github/workflows/deploy.yml`; prod follows after approval. See
+[infra/README.md](infra/README.md).
 
 ## Repository layout
 
