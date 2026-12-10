@@ -203,3 +203,34 @@ export const scenarioVersion = pgTable(
   },
   (table) => [check('scenario_version_check', sql`${table.version} >= 0`)],
 );
+
+/**
+ * The model change log (tech spec §4.5): one row per entity changed by a model administration
+ * request, with the user and a summary of what changed. All rows of one request share its
+ * `model_version`.
+ */
+export const modelChange = pgTable(
+  'model_change',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    /** The model_version this change produced. */
+    modelVersion: bigint('model_version', { mode: 'number' }).notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    user: text('user'),
+    /** For example `dimension`, `member`, `measure`. */
+    entity: text('entity').notNull(),
+    entityId: text('entity_id'),
+    action: text('action').notNull(),
+    /** What changed: `{ changes: { field: { from, to } } }` for updates, key facts otherwise. */
+    summary: jsonb('summary').notNull(),
+  },
+  (table) => [
+    index('model_change_version_idx').on(table.modelVersion),
+    index('model_change_entity_idx').on(table.entity, table.entityId),
+    check(
+      'model_change_action_check',
+      sql`${table.action} IN ('create', 'update', 'delete', 'copy', 'generate')`,
+    ),
+    check('model_change_summary_object', sql`jsonb_typeof(${table.summary}) = 'object'`),
+  ],
+);

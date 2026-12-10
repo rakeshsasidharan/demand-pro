@@ -1,0 +1,2 @@
+type,week_start_day,horizon_start_year,horizon_end_year,fiscal_year_start_month,fiscal_year_start_weekday,closed_through
+gregorian_iso,1,2025,2026,,,2025-12-31
