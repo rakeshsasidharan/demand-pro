@@ -18,6 +18,8 @@ import {
 } from './index';
 import { compactTree, LOCATION_TREE, PRODUCT_TREE } from './fixtures';
 
+type AxisExpansionInit = Record<string, number>;
+
 const product = buildDimensionIndex(compactTree(PRODUCT_TREE));
 const location = buildDimensionIndex(compactTree(LOCATION_TREE));
 const dimensions = new Map<string, DimensionIndex>([
@@ -480,6 +482,101 @@ describe('memoisation', () => {
     const changed = project({ ...base, expansion: createExpansion({ product: 2 }) });
     expect(changed).not.toBe(first);
     expect(project({ ...base, expansion: base.expansion })).not.toBe(changed);
+  });
+});
+
+describe('createRowProjector: single-node toggle splicing (#52)', () => {
+  const layouts: [string, AxisExpansionInit, Partial<RowProjectionInput>][] = [
+    ['product depth 1, location collapsed', { product: 1, location: 0 }, {}],
+    ['both dimensions fully expanded', { product: 9, location: 9 }, {}],
+    ['product 2 and location 1', { product: 2, location: 1 }, {}],
+    [
+      'sorted descending by name',
+      { product: 9, location: 9 },
+      {
+        sort: { product: { by: 'name', direction: 'desc' }, location: { by: 'name' } },
+      },
+    ],
+    ['filtered by text', { product: 9, location: 9 }, { filters: { location: { text: 'x' } } }],
+    [
+      'non-dimensioned measures hidden',
+      { product: 2, location: 1 },
+      {
+        measures: [...measures, { id: 'forecast', displayOrder: 3, dimensionIds: ['product'] }],
+        hideNonDimensionedMeasures: true,
+      },
+    ],
+  ];
+
+  it.each(layouts)('matches a full projection for every toggle: %s', (_name, depths, extra) => {
+    const base = input(['product', 'location'], createExpansion(depths), extra);
+    const rows = projectRows(base);
+    const toggled = rows.filter((row) => row.kind === 'member' && row.hasChildren);
+    expect(toggled.length).toBeGreaterThan(0);
+    for (const row of toggled) {
+      const project = createRowProjector();
+      const before = project(base);
+      const next = { ...base, expansion: toggle(base.expansion, row.path) };
+      const spliced = project(next);
+      expect(spliced).toEqual(projectRows(next));
+      expect(spliced).not.toBe(before);
+      // Rows ahead of the toggled node are carried over, not rebuilt.
+      const start = before.findIndex((candidate) => candidate.key === row.key);
+      for (let i = 0; i < start; i++) expect(spliced[i]).toBe(before[i]);
+      // Toggling back restores the original layout.
+      expect(project({ ...next, expansion: base.expansion })).toEqual(rows);
+    }
+  });
+
+  it('applies consecutive toggles on top of each other', () => {
+    const project = createRowProjector();
+    let current = input(['product', 'location'], createExpansion({ product: 1, location: 0 }));
+    project(current);
+    for (let step = 0; step < 6; step++) {
+      const rows = projectRows(current);
+      const candidates = rows.filter((row) => row.kind === 'member' && row.hasChildren);
+      const pick = candidates[(step * 3) % candidates.length];
+      if (!pick) throw new Error('expected a toggleable row');
+      current = { ...current, expansion: toggle(current.expansion, pick.path) };
+      expect(project(current)).toEqual(projectRows(current));
+    }
+  });
+
+  it('falls back to a full projection when more than one node changed', () => {
+    const project = createRowProjector();
+    const base = input(['product', 'location'], createExpansion({ product: 1, location: 0 }));
+    project(base);
+    const rows = projectRows(base).filter((row) => row.kind === 'member' && row.hasChildren);
+    let next = base.expansion;
+    for (const row of rows.slice(0, 2)) next = toggle(next, row.path);
+    const changed = { ...base, expansion: next };
+    expect(project(changed)).toEqual(projectRows(changed));
+  });
+
+  it('falls back to a full projection when another input changed too', () => {
+    const project = createRowProjector();
+    const base = input(['product', 'location'], createExpansion({ product: 1, location: 0 }));
+    project(base);
+    const row = projectRows(base).find((r) => r.kind === 'member' && r.hasChildren);
+    if (row?.kind !== 'member') throw new Error('expected a member row');
+    const changed = {
+      ...base,
+      expansion: toggle(base.expansion, row.path),
+      filters: { location: { text: 'x' } },
+    };
+    expect(project(changed)).toEqual(projectRows(changed));
+  });
+
+  it('falls back when a toggle hides the node entirely under a filter', () => {
+    const base = input(['product'], createExpansion({ product: 0 }), {
+      filters: { product: { text: 'acc' } },
+    });
+    const project = createRowProjector();
+    project(base);
+    const row = projectRows(base).find((r) => r.kind === 'member' && r.hasChildren);
+    if (row?.kind !== 'member') throw new Error('expected a member row');
+    const next = { ...base, expansion: toggle(base.expansion, row.path) };
+    expect(project(next)).toEqual(projectRows(next));
   });
 });
 

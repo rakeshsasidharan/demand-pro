@@ -73,6 +73,26 @@ export interface MeasureRow {
 
 export type ProjectedRow = MemberRow | MeasureRow;
 
+const SEGMENT_CACHES = new WeakMap<DimensionIndex, Map<string, (string | undefined)[]>>();
+
+/**
+ * Key segments of a dimension's members, kept across projections: building a
+ * segment escapes two ids, which dominates a cold projection of ~80k member rows.
+ */
+function segmentCache(index: DimensionIndex, dimensionId: string): (string | undefined)[] {
+  let perDimension = SEGMENT_CACHES.get(index);
+  if (!perDimension) {
+    perDimension = new Map();
+    SEGMENT_CACHES.set(index, perDimension);
+  }
+  let cache = perDimension.get(dimensionId);
+  if (!cache) {
+    cache = new Array<string | undefined>(index.size);
+    perDimension.set(dimensionId, cache);
+  }
+  return cache;
+}
+
 const EMPTY_LEAVES: Int32Array = new Int32Array(0);
 
 function hasLeafIn(sorted: Int32Array, lo: number, hi: number): boolean {
@@ -223,7 +243,7 @@ function sortedSiblings(index: DimensionIndex, siblings: Int32Array, sort: Membe
  * reorders siblings only. Nodes with no existing combinations below them
  * produce no rows.
  */
-export function projectRows(input: RowProjectionInput): ProjectedRow[] {
+function createProjection(input: RowProjectionInput): Projection {
   const { dimensions, rowDimensionIds, intersections, expansion } = input;
   const k = rowDimensionIds.length;
   if (k === 0) throw new RangeError('at least one row dimension is required');
@@ -257,16 +277,16 @@ export function projectRows(input: RowProjectionInput): ProjectedRow[] {
     }
     return ordered;
   };
-  const segments = rowDimensionIds.map(() => new Map<number, string>());
+  const segments = rowDimensionIds.map((id, d) => segmentCache(dims[d] as DimensionIndex, id));
   const segmentOf = (d: number, node: number): string => {
-    const cache = segments[d] as Map<number, string>;
-    let segment = cache.get(node);
+    const cache = segments[d] as (string | undefined)[];
+    let segment = cache[node];
     if (segment === undefined) {
       segment = nodeKeySegment(
         rowDimensionIds[d] as string,
         (dims[d] as DimensionIndex).ids[node] as string,
       );
-      cache.set(node, segment);
+      cache[node] = segment;
     }
     return segment;
   };
@@ -283,7 +303,26 @@ export function projectRows(input: RowProjectionInput): ProjectedRow[] {
     })
     .filter((m) => !(input.hideNonDimensionedMeasures && m.ignored));
 
-  const rows: ProjectedRow[] = [];
+  const hasOverrides = expansion.overrides.size > 0;
+  const globalDepths = rowDimensionIds.map((id) => expansion.globalDepth[id] ?? 0);
+  let rows: ProjectedRow[] = [];
+  const pathNodes = rowDimensionIds.map(
+    (_, d) => new Array<PathNode | undefined>((dims[d] as DimensionIndex).size),
+  );
+  const pathNodeOf = (d: number, node: number): PathNode => {
+    const cache = pathNodes[d] as (PathNode | undefined)[];
+    let pathNode = cache[node];
+    if (pathNode === undefined) {
+      const dim = dims[d] as DimensionIndex;
+      pathNode = {
+        dimensionId: rowDimensionIds[d] as string,
+        memberId: dim.ids[node] as string,
+        depth: dim.depth[node] as number,
+      };
+      cache[node] = pathNode;
+    }
+    return pathNode;
+  };
 
   /** Returns true when the node produced rows. */
   const visit = (
@@ -298,18 +337,19 @@ export function projectRows(input: RowProjectionInput): ProjectedRow[] {
     if (!hasLeafIn(allowed, dim.leafLo[node] as number, dim.leafHi[node] as number)) return false;
     if (keeps[d] && !(keeps[d] as Uint8Array)[node]) return false;
 
-    const dimensionId = rowDimensionIds[d] as string;
-    const memberId = dim.ids[node] as string;
-    const depth = dim.depth[node] as number;
-    const pathNode: PathNode = { dimensionId, memberId, depth };
-    const path: NodePath = [...outer, pathNode];
+    const pathNode = pathNodeOf(d, node);
+    const { dimensionId, memberId, depth } = pathNode;
+    const path: PathNode[] = new Array<PathNode>(d + 1);
+    for (let i = 0; i < d; i++) path[i] = outer[i] as PathNode;
+    path[d] = pathNode;
     const key = outerKey === '' ? segmentOf(d, node) : `${outerKey}/${segmentOf(d, node)}`;
     const hasChildren = (dim.children[node] as Int32Array).length > 0;
-    const expanded =
-      hasChildren &&
-      (expansion.overrides.get(key) !== undefined
-        ? expansion.overrides.get(key) === 'expanded'
-        : depth < (expansion.globalDepth[dimensionId] ?? 0));
+    let expanded = false;
+    if (hasChildren) {
+      const override = hasOverrides ? expansion.overrides.get(key) : undefined;
+      expanded =
+        override !== undefined ? override === 'expanded' : depth < (globalDepths[d] as number);
+    }
 
     const start = rows.length;
     rows.push({
@@ -373,43 +413,152 @@ export function projectRows(input: RowProjectionInput): ProjectedRow[] {
     return true;
   };
 
-  const top = intersections.count > 0 ? intersections.nextLeafPositions([]) : EMPTY_LEAVES;
-  if (top.length > 0) {
-    eachAllowedSibling(
-      dims[0] as DimensionIndex,
-      rootsOrder[0] as Int32Array,
-      top,
-      !sorts[0],
-      0,
-      (dims[0] as DimensionIndex).leafCount,
-      (root) => {
-        visit(0, root, [], '', [], top);
-      },
-    );
+  const top = (): Int32Array =>
+    intersections.count > 0 ? intersections.nextLeafPositions([]) : EMPTY_LEAVES;
+
+  const project = (): ProjectedRow[] => {
+    rows = [];
+    const roots = top();
+    if (roots.length > 0) {
+      eachAllowedSibling(
+        dims[0] as DimensionIndex,
+        rootsOrder[0] as Int32Array,
+        roots,
+        !sorts[0],
+        0,
+        (dims[0] as DimensionIndex).leafCount,
+        (root) => {
+          visit(0, root, [], '', [], roots);
+        },
+      );
+    }
+    return rows;
+  };
+
+  const splice = (previous: readonly ProjectedRow[], key: string): ProjectedRow[] | undefined => {
+    const start = previous.findIndex((row) => row.kind === 'member' && row.key === key);
+    const first = previous[start];
+    if (first === undefined || first.kind !== 'member') return undefined;
+    const d = first.path.length - 1;
+    const outerNodes = first.path.slice(0, d);
+    const dim = dims[d] as DimensionIndex;
+    const node = dim.idToIndex.get(first.memberId);
+    if (node === undefined) return undefined;
+    const outerMembers: number[] = [];
+    for (let i = 0; i < d; i++) {
+      const outerNode = outerNodes[i] as PathNode;
+      const member = (dims[i] as DimensionIndex).idToIndex.get(outerNode.memberId);
+      if (member === undefined) return undefined;
+      outerMembers.push(member);
+    }
+    // Rows of this node: its own row and measure rows, plus every descendant
+    // in the same dimension under the same outer path (DFS keeps them contiguous).
+    let end = start + 1;
+    while (end < previous.length) {
+      const row = previous[end] as ProjectedRow;
+      if (row.path.length <= d) break;
+      let sameOuter = true;
+      for (let i = 0; i < d; i++) {
+        if ((row.path[i] as PathNode).memberId !== (outerNodes[i] as PathNode).memberId) {
+          sameOuter = false;
+          break;
+        }
+      }
+      if (!sameOuter) break;
+      const at = row.path[d] as PathNode;
+      const inside =
+        at.memberId === first.memberId ? at.depth === first.depth : at.depth > first.depth;
+      if (!inside) break;
+      end++;
+    }
+    const allowed = d === 0 ? top() : intersections.nextLeafPositions(outerMembers);
+    rows = [];
+    const outerKey = d === 0 ? '' : first.key.slice(0, first.key.lastIndexOf('/'));
+    visit(d, node, outerNodes, outerKey, outerMembers, allowed);
+    const replacement = rows;
+    // A node that no longer yields rows would change its ancestors' rows; re-project instead.
+    if (replacement.length === 0) return undefined;
+    const result = previous.slice(0, start);
+    for (const row of replacement) result.push(row);
+    for (let i = end; i < previous.length; i++) result.push(previous[i] as ProjectedRow);
+    return result;
+  };
+
+  return { project, splice };
+}
+
+interface Projection {
+  project(): ProjectedRow[];
+  /** Recomputes only the subtree at `key`; undefined when a full projection is needed. */
+  splice(previous: readonly ProjectedRow[], key: string): ProjectedRow[] | undefined;
+}
+
+export function projectRows(input: RowProjectionInput): ProjectedRow[] {
+  return createProjection(input).project();
+}
+
+const INPUT_KEYS: (keyof RowProjectionInput)[] = [
+  'dimensions',
+  'rowDimensionIds',
+  'intersections',
+  'measures',
+  'hideNonDimensionedMeasures',
+  'filters',
+  'sort',
+  'levelNames',
+];
+
+/**
+ * The single override key that differs between two expansion states, when
+ * that is the only difference (same default depths, one node toggled).
+ */
+function singleToggledKey(before: AxisExpansion, after: AxisExpansion): string | undefined {
+  const depthsBefore = Object.entries(before.globalDepth);
+  if (
+    depthsBefore.length !== Object.keys(after.globalDepth).length ||
+    depthsBefore.some(([id, depth]) => after.globalDepth[id] !== depth)
+  ) {
+    return undefined;
   }
-  return rows;
+  if (Math.abs(before.overrides.size - after.overrides.size) > 1) return undefined;
+  let changed: string | undefined;
+  for (const [key, state] of before.overrides) {
+    if (after.overrides.get(key) === state) continue;
+    if (changed !== undefined) return undefined;
+    changed = key;
+  }
+  for (const key of after.overrides.keys()) {
+    if (before.overrides.has(key)) continue;
+    if (changed !== undefined) return undefined;
+    changed = key;
+  }
+  return changed;
 }
 
 /**
  * Returns a projector that reuses its last result while every input object is
  * identical (by reference), so UI re-renders that change nothing are free.
+ *
+ * When only the expansion changed by a single node toggle, only that node's
+ * subtree is recomputed and spliced into the previous rows (tech spec §9.3),
+ * which keeps an expand or collapse well inside one frame on a 330k-row layout.
+ * Any other change, or a toggle that cannot be spliced, projects in full.
  */
 export function createRowProjector(): (input: RowProjectionInput) => ProjectedRow[] {
   let last: { input: RowProjectionInput; rows: ProjectedRow[] } | undefined;
-  const KEYS: (keyof RowProjectionInput)[] = [
-    'dimensions',
-    'rowDimensionIds',
-    'intersections',
-    'expansion',
-    'measures',
-    'hideNonDimensionedMeasures',
-    'filters',
-    'sort',
-    'levelNames',
-  ];
   return (input) => {
     const previous = last?.input;
-    if (last && previous && KEYS.every((key) => previous[key] === input[key])) return last.rows;
+    if (last && previous && INPUT_KEYS.every((key) => previous[key] === input[key])) {
+      if (previous.expansion === input.expansion) return last.rows;
+      const key = singleToggledKey(previous.expansion, input.expansion);
+      if (key !== undefined) {
+        const rows = createProjection(input).splice(last.rows, key);
+        if (rows) {
+          last = { input, rows };
+          return rows;
+        }
+      }
+    }
     const rows = projectRows(input);
     last = { input, rows };
     return rows;
