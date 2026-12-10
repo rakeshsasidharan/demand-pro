@@ -10,7 +10,7 @@ import {
 } from './test_app';
 
 const { stacks, settings } = synthesise();
-const UNDER_APP_DOMAIN = /^(dev\.|staging\.)?demandpro\.rpillai\.dev\.$/;
+const UNDER_APP_DOMAIN = /^(dev\.)?demandpro\.rpillai\.dev\.$/;
 
 describe('DNS in the existing rpillai.dev zone (tech spec §15.14)', () => {
   it('never creates a hosted zone or delegation record in any stack', () => {
