@@ -11,6 +11,12 @@
     },
     {
       "path": "../../packages/calendar"
+    },
+    {
+      "path": "../../packages/aggregation"
+    },
+    {
+      "path": "../../packages/hierarchy"
     }
   ]
 }

@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/app.ts",
+    "./cube": "./src/cube/index.ts",
     "./import": "./src/import/index.ts",
     "./db": "./src/db/local_database.ts"
   },
@@ -18,8 +19,10 @@
   },
   "dependencies": {
     "@aws-sdk/rds-signer": "^3.1182.0",
+    "@demandpro/aggregation": "workspace:*",
     "@demandpro/calendar": "workspace:*",
     "@demandpro/domain": "workspace:*",
+    "@demandpro/hierarchy": "workspace:*",
     "@fastify/aws-lambda": "^6.4.2",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
