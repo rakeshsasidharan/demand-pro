@@ -55,13 +55,12 @@ export class DeployAccessStack extends Stack {
     // --- Deploy role ---------------------------------------------------------------------
     this.deployRole = new Role(this, 'DeployRole', {
       roleName: DEPLOY_ROLE_NAME,
-      description: 'Assumed by GitHub Actions on main and the staging and prod environments',
+      description: 'Assumed by GitHub Actions on main and the prod environment',
       assumedBy: new OpenIdConnectPrincipal(this.oidcProvider, {
         StringEquals: { [`${GITHUB_OIDC_HOST}:aud`]: 'sts.amazonaws.com' },
         StringLike: {
           [`${GITHUB_OIDC_HOST}:sub`]: [
             `repo:${repo}:ref:refs/heads/main`,
-            `repo:${repo}:environment:staging`,
             `repo:${repo}:environment:prod`,
           ],
         },

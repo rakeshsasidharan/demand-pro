@@ -4,7 +4,7 @@
 # that is still resuming from 0 ACU. When every attempt fails the pipeline stops here, before
 # any alias moves (§15.9). The unqualified function runs the code `cdk deploy` just uploaded.
 #
-# Usage: invoke_migrate.sh <dev|staging|prod>
+# Usage: invoke_migrate.sh <dev|prod>
 # Environment: MIGRATE_ATTEMPTS (default 3), MIGRATE_RETRY_SECONDS (default 30)
 set -euo pipefail
 # shellcheck source=pipeline_common.sh

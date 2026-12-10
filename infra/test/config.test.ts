@@ -81,7 +81,7 @@ describe('naming helpers', () => {
     expect(parameterPath('prod', 'access/admin-emails')).toBe(
       '/demandpro/prod/access/admin-emails',
     );
-    expect(secretName('staging', 'google-oauth')).toBe('demandpro/staging/google-oauth');
+    expect(secretName('dev', 'google-oauth')).toBe('demandpro/dev/google-oauth');
     expect(stackName('prod', 'Data')).toBe('DemandPro-prod-Data');
   });
 });

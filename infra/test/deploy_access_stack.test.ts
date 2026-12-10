@@ -84,13 +84,12 @@ describe('demandpro-github-deploy trust policy', () => {
     expect(trust['Condition']).toMatchObject({ StringEquals: { [AUD]: 'sts.amazonaws.com' } });
   });
 
-  it('trusts only this repository: main and the staging and prod environments', () => {
+  it('trusts only this repository: main and the prod environment', () => {
     const condition = trustStatement(DEPLOY_ROLE_NAME)['Condition'] as {
       StringLike: Record<string, string[]>;
     };
     expect(condition.StringLike[SUB]).toEqual([
       'repo:rakeshsasidharan/demand-pro:ref:refs/heads/main',
-      'repo:rakeshsasidharan/demand-pro:environment:staging',
       'repo:rakeshsasidharan/demand-pro:environment:prod',
     ]);
   });
