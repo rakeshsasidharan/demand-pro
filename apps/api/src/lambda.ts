@@ -3,6 +3,11 @@ import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { buildApp } from './app';
+import {
+  loadSessionAuthOptions,
+  registerSessionAuth,
+  type SessionAuthOptions,
+} from './auth/session_auth';
 import { createIamPool, readIamDatabaseConfig } from './db/iam_pool';
 import { RESUMING_HEADER, recordRequestDuration, reportColdStart } from './telemetry/emf_metrics';
 
@@ -36,6 +41,7 @@ function createPoolFromEnvironment(env: NodeJS.ProcessEnv = process.env): pg.Poo
 export function buildLambdaApp(
   originVerifySecret: string | undefined,
   writeMetric?: (line: string) => void,
+  sessionAuth?: SessionAuthOptions,
   pool?: pg.Pool,
 ): FastifyInstance {
   const app = buildApp(
@@ -60,6 +66,8 @@ export function buildLambdaApp(
       return undefined;
     });
   }
+  // Registered after the origin check so unverified traffic never reaches session parsing.
+  if (sessionAuth !== undefined) registerSessionAuth(app, sessionAuth);
   return app;
 }
 
@@ -75,5 +83,10 @@ export function createHandler(app: FastifyInstance) {
 
 /** Entry point of the `api` Lambda behind API Gateway HTTP API (payload format 2.0). */
 export const handler = createHandler(
-  buildLambdaApp(process.env['ORIGIN_VERIFY_SECRET'], undefined, createPoolFromEnvironment()),
+  buildLambdaApp(
+    process.env['ORIGIN_VERIFY_SECRET'],
+    undefined,
+    loadSessionAuthOptions(process.env),
+    createPoolFromEnvironment(),
+  ),
 );

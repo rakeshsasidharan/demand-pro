@@ -1,4 +1,7 @@
+import { createAuthHandlerFromEnv } from '@demandpro/auth/handler';
 import { buildApp } from './app';
+import { registerAuthRoutes } from './auth/auth_routes';
+import { loadSessionAuthOptions, registerSessionAuth } from './auth/session_auth';
 import { createLocalPool } from './db/local_database';
 
 const DEFAULT_PORT = 3000;
@@ -16,6 +19,17 @@ function resolvePort(raw: string | undefined): number {
 }
 
 const app = buildApp({ logger: true }, { pool: createLocalPool() });
+
+// Local development signs in a fixed dev user (AUTH_MODE=dev, refused in production). The same
+// auth handler the Lambda runs serves /auth/*, and Vite proxies /api and /auth here.
+const authEnv = {
+  AUTH_MODE: 'dev',
+  APP_ORIGIN: 'http://localhost:5173',
+  ...process.env,
+};
+const sessionAuth = loadSessionAuthOptions(authEnv);
+if (sessionAuth !== undefined) registerSessionAuth(app, sessionAuth);
+registerAuthRoutes(app, createAuthHandlerFromEnv(authEnv));
 
 try {
   await app.listen({

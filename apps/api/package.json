@@ -21,6 +21,7 @@
   "dependencies": {
     "@aws-sdk/rds-signer": "^3.1182.0",
     "@demandpro/aggregation": "workspace:*",
+    "@demandpro/auth": "workspace:*",
     "@demandpro/calendar": "workspace:*",
     "@demandpro/domain": "workspace:*",
     "@demandpro/hierarchy": "workspace:*",

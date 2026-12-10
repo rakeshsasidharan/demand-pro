@@ -210,10 +210,13 @@ CDK creates these empty or with a placeholder, retains them, and never overwrite
 
 | Item                                           | What to set                                                                |
 | ---------------------------------------------- | -------------------------------------------------------------------------- |
-| `demandpro/<env>/google-oauth` (secret)        | Google OAuth client ID and secret (#39, §15.13)                            |
-| `demandpro/<env>/session-signing-key` (secret) | ES256 private key (#39)                                                    |
+| `demandpro/<env>/google-oauth` (secret)        | JSON `{client_id, client_secret}` of the Google OAuth client (#39, §15.13) |
+| `demandpro/<env>/session-signing-key` (secret) | ES256 private key, PKCS#8 PEM (#39)                                        |
+| `/demandpro/<env>/session-public-key`          | The matching public key PEM. Holds `UNSET` until set; deploy afterwards.   |
 | `/demandpro/<env>/access/allowed-emails`       | Comma-separated planner emails. Holds `UNSET` until edited (fails closed). |
 | `/demandpro/<env>/access/admin-emails`         | Comma-separated admin emails. Holds `UNSET` until edited.                  |
+
+Step-by-step commands: [design/google-sign-in-runbook.md](../design/google-sign-in-runbook.md).
 
 ## DNS and TLS
 
@@ -251,7 +254,7 @@ statements for this environment's own resources in `policyStatements`.
 
 This issue defines `api` and `migrate`. Later issues add their own, in `AppStack`:
 
-- **#39** `auth` and the CloudFront `/auth/*` behaviour (outside the VPC).
+- **#39** `auth` (done) and the CloudFront `/auth/*` behaviour (outside the VPC).
 - **#40** `import` and its S3 notification on `imports/`.
 - **#43** `snapshot` and its S3 notification on `snapshot-requests/`.
 

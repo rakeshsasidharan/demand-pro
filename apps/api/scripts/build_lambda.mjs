@@ -14,6 +14,7 @@ const functions = [
     entry: 'src/lambda.ts',
     extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
   },
+  { name: 'auth', entry: '../auth/src/lambda_entry.ts', extraFiles: [] },
   {
     name: 'migrate',
     entry: 'src/migrate.ts',

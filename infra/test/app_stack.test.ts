@@ -22,13 +22,17 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines only the api and migrate Lambdas, with no stub handlers or auth, import or snapshot', () => {
+  it('defines only the api, auth and migrate Lambdas, with no stub handlers or import or snapshot', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
       .sort();
-    expect(names).toEqual([`demandpro-${env}-api`, `demandpro-${env}-migrate`]);
-    expect(JSON.stringify(app.toJSON())).not.toMatch(/-(auth|import|snapshot)"/);
+    expect(names).toEqual([
+      `demandpro-${env}-api`,
+      `demandpro-${env}-auth`,
+      `demandpro-${env}-migrate`,
+    ]);
+    expect(JSON.stringify(app.toJSON())).not.toMatch(/-(import|snapshot)"/);
     expect(app.findResources('AWS::S3::BucketNotification')).toEqual({});
     expect(app.findResources('Custom::S3BucketNotifications')).toEqual({});
   });
@@ -46,7 +50,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(2);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(3);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
@@ -72,6 +76,55 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     });
   });
 
+  it('runs the auth Lambda outside the VPC with the spec sizing and its own configuration', () => {
+    const auth = Object.values(app.findResources('AWS::Lambda::Function')).find(
+      (fn) => fn.Properties.FunctionName === `demandpro-${env}-auth`,
+    );
+    expect(auth?.Properties).toMatchObject({
+      MemorySize: 256,
+      Timeout: 10,
+      ReservedConcurrentExecutions: env === 'prod' ? 5 : 2,
+      Architectures: ['arm64'],
+      Environment: {
+        Variables: {
+          AUTH_MODE: 'session',
+          APP_ORIGIN: `https://${environmentConfig(env).hostname}`,
+          ACCESS_PARAMETER_PATH: `/demandpro/${env}/access`,
+        },
+      },
+    });
+    const variables = auth?.Properties.Environment.Variables as Record<string, unknown>;
+    for (const name of ['GOOGLE_SECRET_ARN', 'SESSION_KEY_SECRET_ARN', 'ORIGIN_VERIFY_SECRET']) {
+      expect(variables[name]).toBeDefined();
+    }
+    expect(auth?.Properties).not.toHaveProperty('VpcConfig');
+  });
+
+  it('gives the api Lambda the public session key and app origin, never the secrets', () => {
+    const api = Object.values(app.findResources('AWS::Lambda::Function')).find(
+      (fn) => fn.Properties.FunctionName === `demandpro-${env}-api`,
+    );
+    const variables = api?.Properties.Environment.Variables as Record<string, unknown>;
+    expect(variables['APP_ORIGIN']).toBe(`https://${environmentConfig(env).hostname}`);
+    // A dynamic reference to the parameter, resolved at deploy time.
+    expect(JSON.stringify(variables['SESSION_PUBLIC_KEY'])).toContain('{{resolve:ssm:');
+    expect(
+      Object.keys(variables).filter((name) => /GOOGLE|SIGNING|SESSION_KEY/.test(name)),
+    ).toEqual([]);
+  });
+
+  it('creates the session public key parameter empty and retained', () => {
+    app.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: `/demandpro/${env}/session-public-key`,
+      Type: 'String',
+      Value: 'UNSET',
+    });
+    const parameter = Object.values(app.findResources('AWS::SSM::Parameter')).find(
+      (resource) => resource.Properties.Name === `/demandpro/${env}/session-public-key`,
+    );
+    expect(parameter?.DeletionPolicy).toBe('Retain');
+  });
+
   it('retains log groups with the environment retention', () => {
     app.hasResourceProperties('AWS::Logs::LogGroup', {
       LogGroupName: `/aws/lambda/demandpro-${env}-api`,
@@ -79,13 +132,14 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     });
   });
 
-  it('throttles the HTTP API and routes only /api/{proxy+}', () => {
+  it('throttles the HTTP API and routes only /api/{proxy+} and /auth/{proxy+}', () => {
     app.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       StageName: '$default',
       DefaultRouteSettings: { ThrottlingRateLimit: size.rate, ThrottlingBurstLimit: size.burst },
     });
-    app.resourceCountIs('AWS::ApiGatewayV2::Route', 1);
+    app.resourceCountIs('AWS::ApiGatewayV2::Route', 2);
     app.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: 'ANY /api/{proxy+}' });
+    app.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: 'ANY /auth/{proxy+}' });
   });
 
   it('serves the web bucket through OAC and /api/* through the origin-verify header', () => {
@@ -98,6 +152,11 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
         CacheBehaviors: [
           Match.objectLike({
             PathPattern: '/api/*',
+            ViewerProtocolPolicy: 'https-only',
+            AllowedMethods: ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'],
+          }),
+          Match.objectLike({
+            PathPattern: '/auth/*',
             ViewerProtocolPolicy: 'https-only',
             AllowedMethods: ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'],
           }),
