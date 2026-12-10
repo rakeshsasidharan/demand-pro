@@ -4,7 +4,7 @@
 # Takes seconds. Database migrations are never rolled back (§15.9); they are written to be
 # backward compatible, so the previous code runs against the current schema.
 #
-# Usage: rollback.sh <dev|staging|prod> [target git sha]
+# Usage: rollback.sh <dev|prod> [target git sha]
 # Without a SHA the release before the current one is restored.
 set -euo pipefail
 # shellcheck source=pipeline_common.sh

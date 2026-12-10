@@ -100,14 +100,17 @@ describe('deploy workflow', () => {
     expect(needs(dev)).toEqual(['build']);
   });
 
-  it('promotes the same artefacts through the staging and prod environments in order', () => {
-    expect(deploy.jobs['deploy-staging']!.environment).toBe('staging');
+  it('promotes the same artefacts from dev straight to the prod environment', () => {
     expect(deploy.jobs['deploy-prod']!.environment).toBe('prod');
-    expect(needs(deploy.jobs['deploy-staging']!)).toEqual(['deploy-dev']);
-    expect(needs(deploy.jobs['deploy-prod']!)).toEqual(['deploy-staging']);
+    expect(needs(deploy.jobs['deploy-prod']!)).toEqual(['deploy-dev']);
     for (const job of Object.values(deploy.jobs).filter((each) => each.environment !== undefined)) {
       expect(job.permissions?.['id-token']).toBe('write');
     }
+  });
+
+  it('has no staging environment: only build, dev and prod jobs', () => {
+    expect(Object.keys(deploy.jobs)).toEqual(['build', 'deploy-dev', 'deploy-prod']);
+    expect(Object.keys(rollback.jobs)).toEqual(['rollback-dev', 'rollback-prod']);
   });
 
   it('serialises deploys per environment without cancelling one that is running', () => {
@@ -116,12 +119,11 @@ describe('deploy workflow', () => {
       .map((job) => [job.concurrency?.group, job.concurrency?.['cancel-in-progress']]);
     expect(groups).toEqual([
       ['deploy-dev', false],
-      ['deploy-staging', false],
       ['deploy-prod', false],
     ]);
   });
 
-  it.each(['deploy-dev', 'deploy-staging', 'deploy-prod'])(
+  it.each(['deploy-dev', 'deploy-prod'])(
     '%s passes the deploy role, account, zone and ALERT_EMAIL from repository variables',
     (name) => {
       const step = deploy.jobs[name]!.steps.find((each) =>
@@ -140,7 +142,7 @@ describe('deploy workflow', () => {
   );
 
   it('passes the environment that matches each job', () => {
-    for (const name of ['dev', 'staging', 'prod']) {
+    for (const name of ['dev', 'prod']) {
       const step = deploy.jobs[`deploy-${name}`]!.steps.find((each) =>
         each.uses?.includes('deploy-environment'),
       );
@@ -194,21 +196,20 @@ describe('rollback workflow', () => {
     const inputs = (
       rollback.on['workflow_dispatch'] as { inputs: Record<string, { options?: string[] }> }
     ).inputs;
-    expect(inputs['environment']?.options).toEqual(['dev', 'staging', 'prod']);
+    expect(inputs['environment']?.options).toEqual(['dev', 'prod']);
     expect(inputs['sha']).toBeDefined();
   });
 
   it('has one job per environment, gated like the deploy jobs', () => {
     expect(rollback.jobs['rollback-dev']!.environment).toBeUndefined();
-    expect(rollback.jobs['rollback-staging']!.environment).toBe('staging');
     expect(rollback.jobs['rollback-prod']!.environment).toBe('prod');
-    for (const name of ['dev', 'staging', 'prod']) {
+    for (const name of ['dev', 'prod']) {
       expect(rollback.jobs[`rollback-${name}`]!.if).toBe(`inputs.environment == '${name}'`);
     }
   });
 
   it('shares the deploy concurrency groups, so a rollback never overlaps a deploy', () => {
-    for (const name of ['dev', 'staging', 'prod']) {
+    for (const name of ['dev', 'prod']) {
       expect(rollback.jobs[`rollback-${name}`]!.concurrency?.group).toBe(`deploy-${name}`);
     }
   });

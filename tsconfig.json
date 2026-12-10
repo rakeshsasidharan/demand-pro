@@ -1,14 +1,38 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/domain" },
-    { "path": "./packages/hierarchy" },
-    { "path": "./packages/aggregation" },
-    { "path": "./packages/calendar" },
-    { "path": "./apps/api" },
-    { "path": "./apps/auth" },
-    { "path": "./apps/web" },
-    { "path": "./infra" },
-    { "path": "./tsconfig.tooling.json" }
+    {
+      "path": "./packages/domain"
+    },
+    {
+      "path": "./packages/hierarchy"
+    },
+    {
+      "path": "./packages/aggregation"
+    },
+    {
+      "path": "./packages/calendar"
+    },
+    {
+      "path": "./tools/datagen"
+    },
+    {
+      "path": "./tools/importer"
+    },
+    {
+      "path": "./apps/api"
+    },
+    {
+      "path": "./apps/auth"
+    },
+    {
+      "path": "./apps/web"
+    },
+    {
+      "path": "./infra"
+    },
+    {
+      "path": "./tsconfig.tooling.json"
+    }
   ]
 }

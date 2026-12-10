@@ -1,7 +1,13 @@
 import { Match, type Template } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { ENVIRONMENT_NAMES, ENVIRONMENT_TAG, environmentConfig } from '../lib/config';
-import { environmentTemplates, STACK_KINDS, synthesise, templateFor } from './test_app';
+import {
+  allTemplates,
+  environmentTemplates,
+  STACK_KINDS,
+  synthesise,
+  templateFor,
+} from './test_app';
 
 const { stacks } = synthesise();
 
@@ -34,6 +40,16 @@ function physicalNames(template: Template): Array<{ type: string; value: string 
   }
   return names;
 }
+
+describe('environments', () => {
+  it('has only dev and prod, with no staging stack, name or trust subject anywhere', () => {
+    expect(ENVIRONMENT_NAMES).toEqual(['dev', 'prod']);
+    expect(Object.keys(stacks.environments).sort()).toEqual(['dev', 'prod']);
+    for (const template of allTemplates(stacks)) {
+      expect(JSON.stringify(template.toJSON())).not.toMatch(/staging/i);
+    }
+  });
+});
 
 describe('stack names', () => {
   it('names every environment stack DemandPro-<env>-<Stack>', () => {
@@ -86,7 +102,7 @@ describe.each(ENVIRONMENT_NAMES)('%s resource naming and tags', (env) => {
   it('tags the Lambda functions, the Aurora cluster, the buckets and the VPC', () => {
     const tag = Match.arrayWith([{ Key: ENVIRONMENT_TAG, Value: env }]);
     const app = templateFor(stacks, env, 'app');
-    for (const name of ['api', 'migrate']) {
+    for (const name of ['api', 'auth', 'migrate']) {
       app.hasResourceProperties('AWS::Lambda::Function', {
         FunctionName: `demandpro-${env}-${name}`,
         Tags: tag,
@@ -134,9 +150,8 @@ describe.each(ENVIRONMENT_NAMES)('%s resource naming and tags', (env) => {
 });
 
 describe('hostnames', () => {
-  it('serves prod from the apex app domain and the others from a prefix', () => {
+  it('serves prod from the apex app domain and dev from a prefix', () => {
     expect(environmentConfig('prod').hostname).toBe('demandpro.rpillai.dev');
-    expect(environmentConfig('staging').hostname).toBe('staging.demandpro.rpillai.dev');
     expect(environmentConfig('dev').hostname).toBe('dev.demandpro.rpillai.dev');
   });
 });
