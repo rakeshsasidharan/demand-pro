@@ -80,11 +80,7 @@ export class DataStack extends Stack {
             storageEncrypted: true,
             backup: { retention: environment.aurora.backupRetention },
             deletionProtection: environment.protected,
-            removalPolicy: retainData
-              ? RemovalPolicy.RETAIN
-              : environment.name === 'staging'
-                ? RemovalPolicy.SNAPSHOT
-                : RemovalPolicy.DESTROY,
+            removalPolicy: retainData ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
             cloudwatchLogsExports: ['postgresql'],
             cloudwatchLogsRetention: environment.logRetention,
           });

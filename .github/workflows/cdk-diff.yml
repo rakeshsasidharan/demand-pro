@@ -1,0 +1,72 @@
+name: CDK diff
+
+# Shows what a pull request would change in dev. It signs in with the read-only diff role,
+# whose OIDC subject is the pull_request event, and never touches the deploy role
+# (tech spec §15.9). Pull requests from forks get no OIDC token and are skipped.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cdk-diff-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cdk-diff:
+    name: CDK diff (dev)
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.AWS_DIFF_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Lambda bundles
+        run: pnpm --filter @demandpro/api build:lambda
+
+      - name: Assume the read-only diff role through OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DIFF_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: demandpro-diff-pr-${{ github.event.pull_request.number }}
+
+      # --method=template compares templates only, which the diff role's lookup access allows.
+      # Lambda version and alias resources always show up as changes: the deployed stacks pin
+      # the alias to the version the pipeline last released, a PR synthesises an unpinned one.
+      - name: CDK diff
+        env:
+          DEMANDPRO_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+          DEMANDPRO_HOSTED_ZONE_ID: ${{ vars.HOSTED_ZONE_ID }}
+          DEMANDPRO_ALERT_EMAIL: ${{ vars.ALERT_EMAIL }}
+        run: |
+          set -o pipefail
+          pnpm --filter infra exec cdk diff 'DemandPro-dev-*' DemandPro-DeployAccess \
+            --method=template --no-color 2>&1 | tee cdk-diff.txt
+          {
+            echo '## cdk diff against dev'
+            echo '```'
+            cat cdk-diff.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

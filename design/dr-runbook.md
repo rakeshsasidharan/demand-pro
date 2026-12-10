@@ -4,13 +4,13 @@ Targets (tech spec §15.11): **RPO 5 minutes**, **RTO 2 hours**.
 
 | Layer                               | Protection                                                                                 | Used for                                        |
 | ----------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| Aurora point-in-time recovery (PITR) | Continuous, 14 days in prod, 7 in staging, 1 in dev. Restores to any second, RPO about 5 min. | Bad data, bad import, accidental delete         |
+| Aurora point-in-time recovery (PITR) | Continuous, 14 days in prod, 1 in dev. Restores to any second, RPO about 5 min.             | Bad data, bad import, accidental delete         |
 | AWS Backup, same region             | Daily at 05:00 UTC into `demandpro-prod-vault`, kept 14 days                               | Cluster loss                                    |
 | AWS Backup, second region           | Each daily backup copied to `demandpro-prod-vault-dr` in **us-east-1**, kept 14 days       | Loss of us-west-2                               |
 | Cube snapshots in S3                | Not backed up. They hold no unique data and are rebuilt from Postgres.                    |                                                 |
 
 Everything is in one AWS account. Run commands with an administrator profile
-(`--profile dev` in the examples). `<env>` is `prod` unless you are practising on `staging`.
+(`--profile dev` in the examples). `<env>` is `prod` unless you are practising on `dev`.
 
 ## 0. Decide what happened
 
@@ -56,8 +56,7 @@ aws rds create-db-instance \
 aws rds wait db-instance-available --db-instance-identifier "$NEW-writer"
 ```
 
-Use the same `--serverless-v2-scaling-configuration` maximum as the environment (prod 8, staging 4,
-dev 2). Then go to section 4.
+Use the same `--serverless-v2-scaling-configuration` maximum as the environment (prod 8, dev 2). Then go to section 4.
 
 ## 2. Restore from the daily backup (scenario B)
 
@@ -117,10 +116,9 @@ What happens:
 - `DataStack` drops the original cluster from its template, and CloudFormation applies that
   cluster's deletion policy:
   - **prod:** `Retain` plus deletion protection, so the cluster stays in AWS for forensics.
-  - **staging:** a final snapshot is taken, then the cluster is **deleted**.
   - **dev:** the cluster is **deleted with no snapshot**.
 
-  So in staging and dev, only point the environment at a restored cluster once you are sure you
+  So in dev, only point the environment at a restored cluster once you are sure you
   no longer need the original. If you might, take a manual snapshot of it first
   (`aws rds create-db-cluster-snapshot`).
 - The `api` and `migrate` Lambdas get the new endpoint and `rds-db:connect` on the new cluster's
@@ -150,12 +148,15 @@ them, so normally nothing is needed). Check with the `psql` step in `infra/READM
 
 ## Restore drill
 
-The acceptance criteria require one drill on **staging**, recorded here. Staging has 7 days of PITR.
+The acceptance criteria require one drill outside prod, recorded here. There is no staging
+environment (#83), so the drill runs on **dev**, which has 1 day of PITR: pick a restore time
+within the last 24 hours. AWS Backup runs only in prod, so the cross-region copy below can only be
+checked by restoring a prod recovery point into a cluster named `demandpro-dev-…`.
 The routine that wrote this runbook has no AWS credentials, so the drill is outstanding.
 
 | Date | Environment | Scenario | Restore time chosen | Time to healthy | Data check | Notes |
 | ---- | ----------- | -------- | ------------------- | --------------- | ---------- | ----- |
-|      | staging     | A        |                     |                 |            |       |
+|      | dev         | A        |                     |                 |            |       |
 
 Things to confirm during the drill, because they could not be verified from code alone:
 
