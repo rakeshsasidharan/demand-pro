@@ -4,7 +4,7 @@
 # out. The pipeline passes the result to `cdk deploy -c liveVersions=...`, so the stack update
 # keeps the aliases where they are and a failed migration leaves traffic on the old code.
 #
-# Usage: live_versions.sh <dev|staging|prod>
+# Usage: live_versions.sh <dev|prod>
 set -euo pipefail
 # shellcheck source=pipeline_common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/pipeline_common.sh"

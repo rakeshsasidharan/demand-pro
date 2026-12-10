@@ -61,9 +61,7 @@ describe('DataStack pointed at a restored cluster (tech spec §15.11)', () => {
     expect(alarm).toContain('demandpro-prod-aurora-restored');
   });
 
-  it('leaves the other environments untouched', () => {
-    for (const env of ['staging', 'dev'] as const) {
-      templateFor(restored.stacks, env, 'data').resourceCountIs('AWS::RDS::DBCluster', 1);
-    }
+  it('leaves dev untouched', () => {
+    templateFor(restored.stacks, 'dev', 'data').resourceCountIs('AWS::RDS::DBCluster', 1);
   });
 });

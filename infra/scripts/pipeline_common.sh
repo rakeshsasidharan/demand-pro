@@ -7,7 +7,7 @@
 
 # Short names of every Lambda that has a `live` alias. A test fails when this list and the
 # CDK app disagree, so a function added in a later issue cannot silently skip the alias shift.
-DEMANDPRO_FUNCTIONS=(api migrate snapshot)
+DEMANDPRO_FUNCTIONS=(api auth migrate snapshot)
 
 AWS="${AWS:-aws}"
 APP_REGION="${AWS_REGION:-us-west-2}"
@@ -19,11 +19,11 @@ fail() {
   exit 1
 }
 
-# require_environment <name>: dev, staging or prod only.
+# require_environment <name>: dev or prod only.
 require_environment() {
   case "${1:-}" in
-    dev | staging | prod) ;;
-    *) fail "environment must be dev, staging or prod (got '${1:-}')" ;;
+    dev | prod) ;;
+    *) fail "environment must be dev or prod (got '${1:-}')" ;;
   esac
 }
 

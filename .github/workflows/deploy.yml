@@ -1,7 +1,7 @@
 name: Deploy
 
-# Merge to main builds once and deploys dev. Staging and prod promote the same artefacts of the
-# same run, each behind the required reviewers of its GitHub Environment (tech spec §15.9).
+# Merge to main builds once and deploys dev. Prod then promotes the same artefacts of the same
+# run, behind the required reviewers of its GitHub Environment (tech spec §15.9).
 on:
   push:
     branches: [main]
@@ -80,38 +80,10 @@ jobs:
           hosted-zone-id: ${{ vars.HOSTED_ZONE_ID }}
           alert-email: ${{ vars.ALERT_EMAIL }}
 
-  # Waits for approval by the reviewers configured on the staging environment.
-  deploy-staging:
-    name: Deploy staging
-    needs: deploy-dev
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    environment: staging
-    permissions:
-      contents: read
-      id-token: write
-    concurrency:
-      group: deploy-staging
-      cancel-in-progress: false
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Deploy
-        uses: ./.github/actions/deploy-environment
-        with:
-          environment: staging
-          sha: ${{ github.sha }}
-          role-arn: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.AWS_REGION }}
-          account-id: ${{ vars.AWS_ACCOUNT_ID }}
-          hosted-zone-id: ${{ vars.HOSTED_ZONE_ID }}
-          alert-email: ${{ vars.ALERT_EMAIL }}
-
   # Waits for approval by the reviewers configured on the prod environment.
   deploy-prod:
     name: Deploy prod
-    needs: deploy-staging
+    needs: deploy-dev
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: prod

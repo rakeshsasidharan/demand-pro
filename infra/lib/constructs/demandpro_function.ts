@@ -13,7 +13,7 @@ import {
 } from 'aws-cdk-lib/aws-lambda';
 import { LogGroup, type RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
-import { namePrefix, type EnvironmentName } from '../config';
+import { LAMBDA_MAX_MEMORY_MB, namePrefix, type EnvironmentName } from '../config';
 
 export const LIVE_ALIAS_NAME = 'live';
 
@@ -23,6 +23,7 @@ export interface DemandProFunctionProps {
   readonly functionName: string;
   /** Directory holding the esbuild output, with the entry point at `<directory>/index.mjs`. */
   readonly codeDirectory: string;
+  /** At most `LAMBDA_MAX_MEMORY_MB` (3008), the account limit (#84). */
   readonly memoryMb: number;
   readonly timeout: Duration;
   /** Caps both the worst-case Lambda spend and the number of Aurora connections (§15.5). */
@@ -58,6 +59,15 @@ export class DemandProFunction extends Construct {
   public constructor(scope: Construct, id: string, props: DemandProFunctionProps) {
     super(scope, id);
     const physicalName = `${namePrefix(props.environmentName)}${props.functionName}`;
+    if (
+      !Number.isInteger(props.memoryMb) ||
+      props.memoryMb < 128 ||
+      props.memoryMb > LAMBDA_MAX_MEMORY_MB
+    ) {
+      throw new Error(
+        `${physicalName}: memoryMb ${props.memoryMb} must be a whole number from 128 to ${LAMBDA_MAX_MEMORY_MB}, the account's Lambda memory limit (#84).`,
+      );
+    }
 
     this.role = new Role(this, 'Role', {
       roleName: `${physicalName}-role`,

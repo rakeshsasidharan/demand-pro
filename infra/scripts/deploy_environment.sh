@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploys one environment from a prebuilt artefact set (tech spec §15.9). Used by the
-# pipeline for dev, staging and prod, so every environment goes through the same steps:
+# pipeline for dev and prod, so every environment goes through the same steps:
 #
 #   1. cdk deploy DemandPro-<env>-*   (live aliases stay where they are)
 #   2. run the migrate Lambda         (a failure stops here, before any alias moves)
@@ -8,7 +8,7 @@
 #   4. upload web assets, invalidate /index.html
 #   5. smoke test GET /api/health through CloudFront
 #
-# Usage: deploy_environment.sh <dev|staging|prod> <git sha>
+# Usage: deploy_environment.sh <dev|prod> <git sha>
 # Environment: AWS_ACCOUNT_ID, HOSTED_ZONE_ID (CDK settings), DEMANDPRO_ALERT_EMAIL (so the
 #   alarm topic is subscribed and the budgets are created, #41), and the credentials of the
 #   OIDC role. The Lambda bundles must be in apps/api/dist/lambda and the web build in

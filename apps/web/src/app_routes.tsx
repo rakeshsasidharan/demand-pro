@@ -1,0 +1,22 @@
+import { Route, Routes } from 'react-router';
+import { AdminGuard } from './components/admin_guard';
+import { AppShell } from './components/app_shell';
+import { AdminPage } from './pages/admin_page';
+import { NotFoundPage } from './pages/not_found_page';
+import { WorksheetListPage } from './pages/worksheet_list_page';
+import { WorksheetPage } from './pages/worksheet_page';
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route index element={<WorksheetListPage />} />
+        <Route path="worksheets/:worksheetId" element={<WorksheetPage />} />
+        <Route path="admin" element={<AdminGuard />}>
+          <Route index element={<AdminPage />} />
+        </Route>
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </Routes>
+  );
+}

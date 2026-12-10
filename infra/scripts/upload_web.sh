@@ -4,7 +4,7 @@
 # index.html is no-cache, everything else caches for an hour. Old hashed files stay in the
 # bucket root, so a browser holding the previous index.html keeps working during the switch.
 #
-# Usage: upload_web.sh <dev|staging|prod> <git sha> <dist directory> <release manifest file>
+# Usage: upload_web.sh <dev|prod> <git sha> <dist directory> <release manifest file>
 set -euo pipefail
 # shellcheck source=pipeline_common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/pipeline_common.sh"

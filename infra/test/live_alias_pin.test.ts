@@ -32,11 +32,14 @@ describe('pinned live aliases (#38)', () => {
   });
 
   it('keeps the alias on the pinned version, so cdk deploy never moves traffic', () => {
-    const { stacks } = synthesise({ liveVersions: { api: '7', migrate: '3', snapshot: '2' } });
+    const { stacks } = synthesise({
+      liveVersions: { api: '7', auth: '5', migrate: '3', snapshot: '2' },
+    });
     const template = Template.fromStack(stacks.environments.dev.app);
     expect(template.findResources('AWS::Lambda::Version')).toEqual({});
     const versions = aliasVersions(template);
     expect(versions['api']).toEqual('7');
+    expect(versions['auth']).toEqual('5');
     expect(versions['migrate']).toEqual('3');
     expect(versions['snapshot']).toEqual('2');
   });
@@ -56,8 +59,8 @@ describe('pinned live aliases (#38)', () => {
       );
     const unpinned = Template.fromStack(synthesise().stacks.environments.dev.app);
     const pinned = Template.fromStack(
-      synthesise({ liveVersions: { api: '7', migrate: '3', snapshot: '2' } }).stacks.environments
-        .dev.app,
+      synthesise({ liveVersions: { api: '7', auth: '5', migrate: '3', snapshot: '2' } }).stacks
+        .environments.dev.app,
     );
     expect(functionNames(pinned)).toEqual(functionNames(unpinned));
     for (const name of functionNames(pinned)) {
