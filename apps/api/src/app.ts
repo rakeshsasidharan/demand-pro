@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastif
 import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type pg from 'pg';
 import { requireAdmin } from './auth/authorization';
+import { meRoutes } from './auth/me_routes';
 import { CellQueryService, cellRoutes } from './cells';
 import { adminModelRoutes, ModelService } from './model';
 import { createDatabaseHealthProbe, readRoutes, ReadService, type HealthProbe } from './read';
@@ -35,6 +36,7 @@ export function buildApp(
 ): FastifyInstance {
   const app = Fastify(options);
   const { pool } = dependencies;
+  void app.register(meRoutes);
 
   if (pool === undefined) {
     app.get('/api/health', async (): Promise<HealthResponse> => ({ status: 'ok' }));
