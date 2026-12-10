@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertDomainInZone,
   loadSettings,
+  resolveGithubSubjectPrefix,
   namePrefix,
   parameterPath,
   secretName,
@@ -30,8 +31,23 @@ describe('loadSettings', () => {
       enableWaf: false,
       lambdaBundleDir: BUNDLE_DIR,
       githubRepository: 'rakeshsasidharan/demand-pro',
+      githubSubjectPrefix: 'repo:rakeshsasidharan@16108001/demand-pro@1474105195',
       cdkQualifier: 'hnb659fds',
     });
+  });
+
+  it('reads the GitHub subject prefix from context or the environment', () => {
+    expect(
+      settingsFor({
+        account: '123456789012',
+        hostedZoneId: 'Z1',
+        githubSubjectPrefix: 'repo:example-org@1/other@2',
+      }).githubSubjectPrefix,
+    ).toBe('repo:example-org@1/other@2');
+    vi.stubEnv('DEMANDPRO_GITHUB_SUBJECT_PREFIX', 'repo:env-org/env-repo');
+    expect(settingsFor({ account: '123456789012', hostedZoneId: 'Z1' }).githubSubjectPrefix).toBe(
+      'repo:env-org/env-repo',
+    );
   });
 
   it('falls back to environment variables, so nothing is hard-coded', () => {
@@ -81,7 +97,7 @@ describe('naming helpers', () => {
     expect(parameterPath('prod', 'access/admin-emails')).toBe(
       '/demandpro/prod/access/admin-emails',
     );
-    expect(secretName('staging', 'google-oauth')).toBe('demandpro/staging/google-oauth');
+    expect(secretName('dev', 'google-oauth')).toBe('demandpro/dev/google-oauth');
     expect(stackName('prod', 'Data')).toBe('DemandPro-prod-Data');
   });
 });
@@ -124,5 +140,31 @@ describe('assertDomainInZone', () => {
         appDomain: 'demandpro.other.dev',
       }),
     ).toThrow(/inside the hosted zone/);
+  });
+});
+
+describe('resolveGithubSubjectPrefix', () => {
+  it("defaults to this repository's immutable subject", () => {
+    expect(resolveGithubSubjectPrefix('rakeshsasidharan/demand-pro', undefined)).toBe(
+      'repo:rakeshsasidharan@16108001/demand-pro@1474105195',
+    );
+  });
+
+  it('falls back to the legacy form for another repository', () => {
+    expect(resolveGithubSubjectPrefix('example-org/other-repo', undefined)).toBe(
+      'repo:example-org/other-repo',
+    );
+  });
+
+  it.each([
+    'repo:owner/*',
+    'repo:*',
+    'owner/repo',
+    'repo:owner@abc/repo@1',
+    'repo:owner/repo:ref:refs/heads/main',
+  ])('rejects %s', (prefix) => {
+    expect(() => resolveGithubSubjectPrefix('rakeshsasidharan/demand-pro', prefix)).toThrow(
+      /githubSubjectPrefix/,
+    );
   });
 });

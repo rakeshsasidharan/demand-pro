@@ -57,7 +57,10 @@ it with `DEMANDPRO_DB_PORT`, for example `DEMANDPRO_DB_PORT=5440 pnpm db:up`.
 | `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume          |
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, format check and tests on every pull
-request and on pushes to `main`. It also builds the Lambda bundles and runs `cdk synth`.
+request and on pushes to `main`. It also builds the Lambda bundles, runs `cdk synth`, lints the
+workflows with actionlint and, on pull requests, shows a `cdk diff` against dev. Merging to `main`
+deploys dev through `.github/workflows/deploy.yml`; prod follows after approval. See
+[infra/README.md](infra/README.md).
 
 ## Repository layout
 
