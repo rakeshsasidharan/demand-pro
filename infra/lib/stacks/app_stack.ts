@@ -207,6 +207,7 @@ export class AppStack extends Stack {
       memoryMb: environment.auth.memoryMb,
       timeout: environment.auth.timeout,
       reservedConcurrency: environment.auth.reservedConcurrency,
+      pinnedLiveVersion: settings.liveVersions['auth'],
       logRetention: environment.logRetention,
       retainLogs: retain,
       environment: {

@@ -57,7 +57,7 @@ function objectHeaders(key: string): { cacheControl?: string; contentType?: stri
   return meta[`${BUCKET}/${key}`] ?? {};
 }
 
-/** A deployed dev environment: both functions have version 1 live. */
+/** A deployed dev environment: every function has version 1 live. */
 function freshState(): FakeState {
   const fn = (): FunctionState => ({
     code: 'v1',
@@ -65,7 +65,11 @@ function freshState(): FakeState {
     alias: '1',
   });
   return {
-    functions: { 'demandpro-dev-api': fn(), 'demandpro-dev-migrate': fn() },
+    functions: {
+      'demandpro-dev-api': fn(),
+      'demandpro-dev-auth': fn(),
+      'demandpro-dev-migrate': fn(),
+    },
     outputs: {
       'DemandPro-dev-App/DistributionId': 'EDISTRIBUTION',
       'DemandPro-dev-App/Hostname': 'dev.demandpro.example.test',
@@ -166,7 +170,7 @@ describe('live_versions.sh', () => {
     writeState(state);
     const result = run('live_versions.sh', ['dev']);
     expect(result.status, result.output).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ api: '7', migrate: '1' });
+    expect(JSON.parse(result.stdout)).toEqual({ api: '7', auth: '1', migrate: '1' });
   });
 
   it('leaves out functions that have no alias yet, as on a first deploy', () => {
@@ -216,7 +220,7 @@ describe('release_lambdas.sh', () => {
     expect(result.status, result.output).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       sha: SHA_A,
-      versions: { api: '2', migrate: '2' },
+      versions: { api: '2', auth: '2', migrate: '2' },
     });
     const state = readState();
     expect(state.functions['demandpro-dev-api']?.alias).toBe('2');
@@ -261,7 +265,7 @@ describe('upload_web.sh', () => {
     });
     expect(JSON.parse(objectText(`releases/${SHA_A}/manifest.json`))).toEqual({
       sha: SHA_A,
-      versions: { api: '2', migrate: '2' },
+      versions: { api: '2', auth: '2', migrate: '2' },
     });
   });
 
@@ -443,7 +447,7 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8');
     expect(cdk).toContain('cdk deploy DemandPro-dev-*');
     expect(cdk).toContain('--require-approval never');
-    expect(cdk).toContain('liveVersions={"api":"1","migrate":"1"}');
+    expect(cdk).toContain('liveVersions={"api":"1","auth":"1","migrate":"1"}');
   });
 
   it('stops before the alias shift when the migration fails', () => {

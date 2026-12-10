@@ -2,7 +2,9 @@ import compress from '@fastify/compress';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type pg from 'pg';
+import { requireAdmin } from './auth/authorization';
 import { CellQueryService, cellRoutes } from './cells';
+import { adminModelRoutes, ModelService } from './model';
 import { createDatabaseHealthProbe, readRoutes, ReadService, type HealthProbe } from './read';
 
 export interface HealthResponse {
@@ -53,6 +55,19 @@ export function buildApp(
   void app.register(cellRoutes, {
     prefix: '/api',
     service: new CellQueryService(pool, dependencies.aggregators),
+  });
+  // Model administration (§8.1) is admin-only, whether or not the authorization hook is registered.
+  void app.register(adminModelRoutes, {
+    service: new ModelService(pool, {
+      ...(dependencies.aggregators === undefined
+        ? {}
+        : {
+            isCustomAggregatorRegistered: (name) =>
+              dependencies.aggregators?.hasCustom(name) ?? false,
+          }),
+    }),
+    getActor: (request) => request.user?.email ?? (request.sessionUser?.email as string),
+    preHandler: requireAdmin,
   });
   return app;
 }

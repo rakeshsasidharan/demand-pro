@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { buildApp } from './app';
+import { registerAuthorization } from './auth/authorization';
 import {
   loadSessionAuthOptions,
   registerSessionAuth,
@@ -67,7 +68,10 @@ export function buildLambdaApp(
     });
   }
   // Registered after the origin check so unverified traffic never reaches session parsing.
-  if (sessionAuth !== undefined) registerSessionAuth(app, sessionAuth);
+  if (sessionAuth !== undefined) {
+    registerSessionAuth(app, sessionAuth);
+    registerAuthorization(app);
+  }
   return app;
 }
 

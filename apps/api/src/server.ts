@@ -1,5 +1,6 @@
 import { createAuthHandlerFromEnv } from '@demandpro/auth/handler';
 import { buildApp } from './app';
+import { registerAuthorization } from './auth/authorization';
 import { registerAuthRoutes } from './auth/auth_routes';
 import { loadSessionAuthOptions, registerSessionAuth } from './auth/session_auth';
 import { createLocalPool } from './db/local_database';
@@ -28,7 +29,10 @@ const authEnv = {
   ...process.env,
 };
 const sessionAuth = loadSessionAuthOptions(authEnv);
-if (sessionAuth !== undefined) registerSessionAuth(app, sessionAuth);
+if (sessionAuth !== undefined) {
+  registerSessionAuth(app, sessionAuth);
+  registerAuthorization(app);
+}
 registerAuthRoutes(app, createAuthHandlerFromEnv(authEnv));
 
 try {
