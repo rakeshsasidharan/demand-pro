@@ -1,0 +1,95 @@
+# @demandpro/datagen
+
+Deterministic, seeded generator for test and benchmark data on the generic model (tech spec §5).
+One seed always produces **byte-identical** files: all randomness comes from a seeded generator
+(`src/prng.ts`), never from the clock or `Math.random`, and every purpose draws from its own
+stream, so changing one measure or dimension does not shift any other number.
+
+## Usage
+
+```sh
+# 1k intersections (the default), 2 years of weeks, 5 measures in 2 cubes
+pnpm --filter @demandpro/datagen generate --out /tmp/demandpro-1k
+
+# 10k and 50k (generated on demand, not committed): 50k takes about 3 s and writes about 65 MB
+pnpm --filter @demandpro/datagen generate --preset 10k --out /tmp/demandpro-10k
+pnpm --filter @demandpro/datagen generate --preset 50k --seed 7 --out /tmp/demandpro-50k
+
+# Check any fixture directory against the importer's validation rules
+pnpm --filter @demandpro/datagen validate /tmp/demandpro-50k
+```
+
+| Option                | Meaning                                                                             |
+| --------------------- | ----------------------------------------------------------------------------------- |
+| `--preset`            | `small` / `1k` (default), `medium` / `10k`, `large` / `50k`                         |
+| `--seed <n>`          | Seed (default `20260101`)                                                           |
+| `--intersections <n>` | Overrides the intersection count of the first cube                                  |
+| `--config <file>`     | JSON merged over the preset: any of `dimensions`, `time`, `scenarios`, `cubes`, ... |
+| `--no-values`         | Writes the model and intersections only                                             |
+
+From code: `generateFixture(config, sink)` with a `DirectorySink` or `MemorySink`, and
+`validateFixture(reader)`. `presetConfig('small' | 'medium' | 'large', seed)` returns a complete,
+editable configuration; `DatagenConfigSchema` documents every option (dimensions with up to 10
+levels, per-level fan-out and variance, cubes, measures, intersection counts, time configuration).
+
+## Default fixture
+
+Product (Category › Family › Type › Product) × Location (Region › Country › Site), two years of
+weeks (2025 and 2026, 105 ISO weeks, closed through 2025-12-31), and five measures in two cubes:
+
+| Cube    | Dimensions         | Measures                                                |
+| ------- | ------------------ | ------------------------------------------------------- |
+| Demand  | Product × Location | Unconstrained, P50, Consensus (editable), Actual Orders |
+| Pricing | Product            | Avg Selling Price (average, with `last` over time)      |
+
+Unconstrained is seasonal, trending and noisy with occasional zeros. P50 and Consensus are
+derived from it, and Actual Orders exists only in closed weeks (open weeks are empty, which is
+null and not zero). Demand has 1,000, 10,000 or 50,000 intersections out of Product × Location
+leaf combinations; Pricing has every product. The Baseline scenario carries the values; Working
+Forecast is defined and empty.
+
+`fixtures/small/` is the committed 1k fixture (about 1.5 MB). A test regenerates it and fails
+if it differs, so it is never stale. Regenerate it after an intentional change with:
+
+```sh
+pnpm --filter @demandpro/datagen fixtures:small
+```
+
+## CSV formats
+
+This is the contract for the importer (#13). Files are UTF-8, comma separated, LF terminated,
+with a header row and RFC 4180 quoting. An empty field is null. Fields never contain line breaks.
+The exact columns are in `src/formats.ts`.
+
+| File                       | Columns                                                                                                                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dimensions.csv`           | `code`, `name`                                                                                                                               |
+| `levels.csv`               | `dimension_code`, `depth`, `name`. Depth 0 is the top level, below the system root "All".                                                    |
+| `members.csv`              | `dimension_code`, `code`, `name`, `parent_code`, `depth`, `sort_order`, `attributes`                                                         |
+| `time_configuration.csv`   | `type`, `week_start_day`, `horizon_start_year`, `horizon_end_year`, `fiscal_year_start_month`, `fiscal_year_start_weekday`, `closed_through` |
+| `scenarios.csv`            | `code`, `name`, `is_default`                                                                                                                 |
+| `cubes.csv`                | `code`, `name`, `dimension_codes` (pipe separated, in cube order)                                                                            |
+| `measures.csv`             | `cube_code`, `code`, `name`, `display_order`, `aggregation`, `editable`, `spread_fallback`, `validation`, `number_format`                    |
+| `intersections_<cube>.csv` | One column per cube dimension (named by its code) holding leaf member codes                                                                  |
+| `values_<cube>.csv`        | `scenario_code`, `measure_code`, one column per cube dimension, then one column per week code                                                |
+| `manifest.json`            | Resolved configuration, counts, and row count, size and SHA-256 of every file                                                                |
+
+- `members.csv`: an empty `parent_code` is a child of the dimension's system root "All", which is
+  never listed. `attributes` is a JSON object of scalar values, or empty. Parents are listed before
+  their children.
+- `measures.csv`: `aggregation`, `validation` and `number_format` are JSON shaped like the domain
+  types (`packages/domain`). Aggregation overrides name dimensions by **code**, and `TIME` is the
+  time dimension.
+- `values_<cube>.csv` is a matrix with one row per scenario, measure and intersection, and one
+  column per week of the horizon (codes from `packages/calendar`, for example `Y2025-W01`). A cell
+  is a decimal number with the measure's decimals, or empty for no data. This keeps the 50k fixture
+  at about 65 MB instead of about 1 GB in a long format.
+
+## Validation
+
+`validateFixture` applies the checks of tech spec §5 step 2 to a fixture: orphan parents, cycles,
+level/depth consistency, intersections that point to non-leaf or unknown members, unknown codes
+anywhere, duplicate rows, measures checked against their cube with the domain's own schema, and
+value cells against each measure's validation and decimals. It streams the value files, so the 50k
+fixture validates in about 3 s. The importer (#13) is expected to apply the same rules and should
+be tested against `fixtures/small`.

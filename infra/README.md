@@ -1,12 +1,12 @@
 # DemandPro infrastructure
 
-AWS CDK v2 app (TypeScript) that deploys **dev, staging and prod into one AWS account**, with
+AWS CDK v2 app (TypeScript) that deploys **dev and prod into one AWS account**, with
 no compute charges while idle. Design: tech spec §15
 ([`design/demand-planning-worksheet-tech-spec.md`](../design/demand-planning-worksheet-tech-spec.md)).
 
 ## Stacks
 
-Per environment (`<env>` is `dev`, `staging` or `prod`):
+Per environment (`<env>` is `dev` or `prod`). There is no staging environment (#83):
 
 | Stack                           | Region    | Contents                                                                                                                            |
 | ------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -34,20 +34,25 @@ GitHub OIDC provider and never creates, changes or deletes it.
 Account and hosted zone are never hard-coded. Pass them as CDK context (`-c key=value`) or as
 environment variables:
 
-| Context key             | Environment variable          | Required | Default                                 |
-| ----------------------- | ----------------------------- | -------- | --------------------------------------- |
-| `account`               | `DEMANDPRO_ACCOUNT_ID`        | yes      |                                         |
-| `hostedZoneId`          | `DEMANDPRO_HOSTED_ZONE_ID`    | yes      |                                         |
-| `hostedZoneName`        | `DEMANDPRO_HOSTED_ZONE_NAME`  | no       | `rpillai.dev`                           |
-| `appDomain`             | `DEMANDPRO_APP_DOMAIN`        | no       | `demandpro.rpillai.dev` (prod hostname) |
-| `enableWaf`             | -                             | no       | `false`                                 |
-| `lambdaBundleDir`       | `DEMANDPRO_LAMBDA_BUNDLE_DIR` | no       | `apps/api/dist/lambda`                  |
-| `githubRepository`      | `DEMANDPRO_GITHUB_REPOSITORY` | no       | `rakeshsasidharan/demand-pro`           |
-| `githubOidcProviderArn` | `DEMANDPRO_GITHUB_OIDC_ARN`   | no       | derived from the account                |
-| `cdkQualifier`          | `DEMANDPRO_CDK_QUALIFIER`     | no       | `hnb659fds` (the existing bootstrap)    |
-| `alertEmail`            | `DEMANDPRO_ALERT_EMAIL`       | no       | no subscription                         |
+| Context key             | Environment variable              | Required | Default                                                                                    |
+| ----------------------- | --------------------------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `account`               | `DEMANDPRO_ACCOUNT_ID`            | yes      |                                                                                            |
+| `hostedZoneId`          | `DEMANDPRO_HOSTED_ZONE_ID`        | yes      |                                                                                            |
+| `hostedZoneName`        | `DEMANDPRO_HOSTED_ZONE_NAME`      | no       | `rpillai.dev`                                                                              |
+| `appDomain`             | `DEMANDPRO_APP_DOMAIN`            | no       | `demandpro.rpillai.dev` (prod hostname)                                                    |
+| `enableWaf`             | -                                 | no       | `false`                                                                                    |
+| `lambdaBundleDir`       | `DEMANDPRO_LAMBDA_BUNDLE_DIR`     | no       | `apps/api/dist/lambda`                                                                     |
+| `githubRepository`      | `DEMANDPRO_GITHUB_REPOSITORY`     | no       | `rakeshsasidharan/demand-pro`                                                              |
+| `githubSubjectPrefix`   | `DEMANDPRO_GITHUB_SUBJECT_PREFIX` | no       | `repo:rakeshsasidharan@16108001/demand-pro@1474105195` (immutable OIDC subject; see below) |
+| `githubOidcProviderArn` | `DEMANDPRO_GITHUB_OIDC_ARN`       | no       | derived from the account                                                                   |
+| `cdkQualifier`          | `DEMANDPRO_CDK_QUALIFIER`         | no       | `hnb659fds` (the existing bootstrap)                                                       |
+| `alertEmail`            | `DEMANDPRO_ALERT_EMAIL`           | no       | no subscription                                                                            |
 
-Sizes per environment (§15.5) are in `lib/config.ts`. The region is us-west-2; the certificate
+Sizes per environment (§15.5) are in `lib/config.ts`. This AWS account accepts Lambda memory up to
+**3008 MB** (`LAMBDA_MAX_MEMORY_MB`, #84), not Lambda's documented 10,240 MB, and CloudFormation
+only rejects a larger size at deploy time. `DemandProFunction` therefore fails synth above 3008 MB,
+and a test checks every function in every stack. Raise the constant only after AWS Support lifts
+the account limit. The region is us-west-2; the certificate
 is in us-east-1. The existing `CDKToolkit` bootstrap is reused in both regions. **Do not
 re-bootstrap.**
 
@@ -89,8 +94,8 @@ infra/scripts/setup_github.sh <aws account id> <hosted zone id> <your github log
 ```
 
 It sets the repository variables `AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN`, `AWS_DIFF_ROLE_ARN`,
-`AWS_REGION` (us-west-2) and `HOSTED_ZONE_ID`, and creates the GitHub Environments `staging` and
-`prod`, each requiring you as reviewer and limited to the `main` branch. The role ARNs are derived
+`AWS_REGION` (us-west-2) and `HOSTED_ZONE_ID`, and creates the GitHub Environment `prod`,
+requiring you as reviewer and limited to the `main` branch. The role ARNs are derived
 from the account ID; nothing account-specific is in the repository. `ALERT_EMAIL` is set by hand
 and is never touched by the script. The workflows pass it as `DEMANDPRO_ALERT_EMAIL` to every
 `cdk deploy` and `cdk diff`, and `deploy_environment.sh` refuses to run without it, so the alarm
@@ -99,15 +104,14 @@ topic always has its subscriber and the budgets are always created. CI fails if 
 
 ## Deployment pipeline
 
-| Workflow                          | Trigger             | What it does                                                                                       |
-| --------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------- |
-| `cdk-diff.yml`                    | pull request        | `cdk diff` of `DemandPro-dev-*` and `DemandPro-DeployAccess` with the read-only diff role          |
-| `ci.yml` job `actionlint`         | pull request / main | Lints every workflow                                                                               |
-| `deploy.yml` job `build`          | push to `main`      | Builds the Lambda bundles (esbuild, ARM64) and the web app (Vite) once, stored as artefacts by SHA |
-| `deploy.yml` job `deploy-dev`     | after `build`       | Deploys dev. No GitHub Environment, so the OIDC subject is `ref:refs/heads/main`                   |
-| `deploy.yml` job `deploy-staging` | after `deploy-dev`  | Waits for the `staging` reviewer, then deploys **the same artefacts**                              |
-| `deploy.yml` job `deploy-prod`    | after staging       | Waits for the `prod` reviewer, then deploys **the same artefacts**                                 |
-| `rollback.yml`                    | manual              | Restores the previous (or a named) release of one environment                                      |
+| Workflow                       | Trigger             | What it does                                                                                       |
+| ------------------------------ | ------------------- | -------------------------------------------------------------------------------------------------- |
+| `cdk-diff.yml`                 | pull request        | `cdk diff` of `DemandPro-dev-*` and `DemandPro-DeployAccess` with the read-only diff role          |
+| `ci.yml` job `actionlint`      | pull request / main | Lints every workflow                                                                               |
+| `deploy.yml` job `build`       | push to `main`      | Builds the Lambda bundles (esbuild, ARM64) and the web app (Vite) once, stored as artefacts by SHA |
+| `deploy.yml` job `deploy-dev`  | after `build`       | Deploys dev. No GitHub Environment, so the OIDC subject is `ref:refs/heads/main`                   |
+| `deploy.yml` job `deploy-prod` | after `deploy-dev`  | Waits for the `prod` reviewer, then deploys **the same artefacts**                                 |
+| `rollback.yml`                 | manual              | Restores the previous (or a named) release of one environment                                      |
 
 Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
 
@@ -147,15 +151,21 @@ the later release's SHA. The `prod` rollback, like a prod deploy, waits for the 
 
 ### Access control
 
-- The deploy role trusts only `repo:<repo>:ref:refs/heads/main` and the `staging` and `prod`
-  GitHub Environments, so a run from any other branch, or from an environment that does not exist
+- This repository uses GitHub's **immutable OIDC subject** format, so tokens name the repository
+  as `repo:rakeshsasidharan@16108001/demand-pro@1474105195` (`<prefix>` below), not
+  `repo:rakeshsasidharan/demand-pro`. The roles trust only that form; trusting the legacy form
+  makes every sign-in fail with `Not authorized to perform sts:AssumeRoleWithWebIdentity`. Check
+  the format with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`, and set
+  `githubSubjectPrefix` if it ever changes.
+- The deploy role trusts only `<prefix>:ref:refs/heads/main` and the `prod` GitHub Environment,
+  so a run from any other branch, or from an environment that does not exist
   in the trust policy, cannot assume it. `DeployAccessStack` tests cover both roles' trust
   conditions.
-- The diff role trusts only `repo:<repo>:pull_request` and can read, not change, `DemandPro-*`
+- The diff role trusts only `<prefix>:pull_request` and can read, not change, `DemandPro-*`
   stacks. `cdk diff` runs with `--method=template`, which uses only the lookup role. Pull requests
   from forks get no OIDC token and skip the job.
-- Staging and prod jobs wait for the required reviewer of their GitHub Environment before any
-  step, including the OIDC sign-in, runs.
+- Prod jobs wait for the required reviewer of the `prod` GitHub Environment before any step,
+  including the OIDC sign-in, runs.
 - In `cdk diff` output the Lambda version and alias resources always differ: deployed stacks pin
   the alias to the version the pipeline last released, while a pull request synthesises the
   unpinned form.
@@ -179,6 +189,8 @@ GRANT CREATE ON DATABASE demandpro TO migrator;
 CREATE ROLE app_user LOGIN;
 GRANT rds_iam TO app_user;
 GRANT USAGE ON SCHEMA public TO app_user;
+-- PostgreSQL 16+: the admin must be a member of migrator to set its default privileges.
+GRANT migrator TO demandpro_admin;
 ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
 ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
@@ -186,6 +198,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
 ```
 
 `migrator` is used by the `migrate` Lambda; `app_user` by the `api` Lambda (§15.8).
+
+The Query Editor needs the cluster's Data API. CDK leaves it off, so turn it on for the session
+(`aws rds enable-http-endpoint --resource-arn <cluster ARN>`, AWS CLI 2.15 or later) and off again
+afterwards (`aws rds disable-http-endpoint`). The Data API can take a few minutes to start
+accepting statements after it is turned on.
 
 ### Values the owner supplies
 
@@ -203,11 +220,10 @@ CDK creates these empty or with a placeholder, retains them, and never overwrite
 All environments use the **existing** public `rpillai.dev` zone, in the same account (§15.14).
 No hosted zones are created and no NS delegation is needed.
 
-| Environment | Hostname                        |
-| ----------- | ------------------------------- |
-| prod        | `demandpro.rpillai.dev`         |
-| staging     | `staging.demandpro.rpillai.dev` |
-| dev         | `dev.demandpro.rpillai.dev`     |
+| Environment | Hostname                    |
+| ----------- | --------------------------- |
+| prod        | `demandpro.rpillai.dev`     |
+| dev         | `dev.demandpro.rpillai.dev` |
 
 - The zone is referenced by ID (`hostedZoneId`) and never owned. Each environment's stacks create
   and delete only their own records: the A and AAAA aliases to CloudFront (`AppStack`) and the
@@ -261,7 +277,7 @@ when traffic moves; if it needs the alias to stay put during `cdk deploy`, chang
 - **Prod alarms**, all sent to the `demandpro-prod-alerts` SNS topic: Lambda error rate above 1% over 5 minutes,
   API Gateway 5xx, warm p95 above 1 s (resume requests excluded), any Lambda throttle, import failures and Aurora at
   max ACU for 15 minutes. The budget alert covers the seventh condition in §15.10.
-- **Budgets.** `demandpro-<env>-monthly` (USD 30 prod, 10 staging, 10 dev) filtered by the cost allocation tag
+- **Budgets.** `demandpro-<env>-monthly` (USD 30 prod, 10 dev) filtered by the cost allocation tag
   `demandpro:environment`, and `demandpro-account-monthly` (USD 50, `DemandPro-AccountBudget`). Each alerts at 100% of
   actual and forecasted spend. Budgets need a subscriber, so they are only created when `alertEmail` is set.
   **One-time step (owner):** in the Billing console, open Cost allocation tags and activate the user-defined tag
@@ -282,5 +298,5 @@ when traffic moves; if it needs the alias to stay put during `cdk deploy`, chang
   cannot call Secrets Manager, so the value is resolved by CloudFormation at deploy time and
   passed as an environment variable.
 - The web bucket's policy is owned by `AppStack` (it refers to the distribution). Empty the
-  dev and staging web buckets before destroying their stacks.
+  dev web bucket before destroying its stacks.
 - Aurora's master user is `demandpro_admin`; applications never connect as it.

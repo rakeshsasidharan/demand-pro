@@ -1,0 +1,60 @@
+import { createStore, type StoreApi } from 'zustand/vanilla';
+
+/** A cell of the grid: a row and a column, by their stable keys. */
+export interface CellAddress {
+  readonly rowKey: string;
+  readonly columnKey: string;
+}
+
+/** A rectangular selection from its anchor to its far corner (both inclusive). */
+export interface CellSelection {
+  readonly anchor: CellAddress;
+  readonly focus: CellAddress;
+}
+
+export interface CellEditState {
+  readonly cell: CellAddress;
+  /** What the user has typed so far. */
+  readonly draft: string;
+}
+
+export interface InteractionState {
+  readonly selection: CellSelection | undefined;
+  /** The cell with keyboard focus; usually the selection's focus end. */
+  readonly focus: CellAddress | undefined;
+  readonly edit: CellEditState | undefined;
+  /** Selects a single cell and focuses it. Ends an edit in progress. */
+  selectCell(cell: CellAddress): void;
+  /** Extends the selection from its anchor to `cell` (shift+click, shift+arrow). */
+  extendSelection(cell: CellAddress): void;
+  setFocus(cell: CellAddress | undefined): void;
+  clearSelection(): void;
+  startEdit(cell: CellAddress, initialDraft: string): void;
+  updateDraft(draft: string): void;
+  /** Leaves editing; the caller decides whether the draft is committed. */
+  endEdit(): void;
+}
+
+export type InteractionStore = StoreApi<InteractionState>;
+
+/** Selection, focus and the edit in progress (tech spec §10.1). Never persisted. */
+export function createInteractionStore(): InteractionStore {
+  return createStore<InteractionState>()((set) => ({
+    selection: undefined,
+    focus: undefined,
+    edit: undefined,
+    selectCell: (cell) =>
+      set({ selection: { anchor: cell, focus: cell }, focus: cell, edit: undefined }),
+    extendSelection: (cell) =>
+      set((state) => ({
+        selection: { anchor: state.selection?.anchor ?? cell, focus: cell },
+        focus: cell,
+      })),
+    setFocus: (focus) => set({ focus }),
+    clearSelection: () => set({ selection: undefined, edit: undefined }),
+    startEdit: (cell, initialDraft) => set({ edit: { cell, draft: initialDraft } }),
+    updateDraft: (draft) =>
+      set((state) => (state.edit === undefined ? state : { edit: { ...state.edit, draft } })),
+    endEdit: () => set({ edit: undefined }),
+  }));
+}

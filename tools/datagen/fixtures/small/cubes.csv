@@ -1,0 +1,3 @@
+code,name,dimension_codes
+DEMAND,Demand,PRODUCT|LOCATION
+PRICING,Pricing,PRODUCT

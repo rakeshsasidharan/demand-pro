@@ -19,11 +19,11 @@ fail() {
   exit 1
 }
 
-# require_environment <name>: dev, staging or prod only.
+# require_environment <name>: dev or prod only.
 require_environment() {
   case "${1:-}" in
-    dev | staging | prod) ;;
-    *) fail "environment must be dev, staging or prod (got '${1:-}')" ;;
+    dev | prod) ;;
+    *) fail "environment must be dev or prod (got '${1:-}')" ;;
   esac
 }
 

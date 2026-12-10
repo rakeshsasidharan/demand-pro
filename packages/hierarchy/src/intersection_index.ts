@@ -248,7 +248,7 @@ export function buildIntersectionIndex(input: IntersectionIndexInput): Intersect
     nextLeafPositions(prefix: readonly number[]): Int32Array {
       if (prefix.length >= k)
         throw new RangeError('prefix must be shorter than the row dimension count');
-      const key = prefix.join('/');
+      const key = prefix.length === 1 ? String(prefix[0]) : prefix.join('/');
       const cached = cache.get(key);
       if (cached) return cached;
       const raw = Int32Array.from(scan(prefix, true) as number[]).sort();

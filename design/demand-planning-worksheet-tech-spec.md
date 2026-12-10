@@ -136,7 +136,7 @@ one now means a spec revision plus updates to the issues that depend on it.
 | D15 | Measure not defined over a row dimension | **Decided** | Example: Price is defined over Product × Time, and the worksheet rows nest Product > Location. Price is shown under each Location row with its **product-level value**, a "not by Location" indicator, and muted styling. Editing it edits the product-level value. A worksheet option can hide such rows instead. |
 | D16 | Model changes once data exists | **Decided** | Allowed: renaming, adding members, re-parenting members, adding levels below the leaf level, adding measures. **Blocked while values exist:** removing a dimension from a measure or cube, deleting a member that has values, and changing the time configuration type. Extending the time horizon is always allowed. |
 | D17 | Valid combinations | **Decided** | Each cube stores an explicit **intersection set**: the valid leaf member combinations, such as a product-location assortment. Only valid intersections hold values, appear in rows, and receive spread values. |
-| D18 | Hosting | **Decided** | **AWS serverless, `us-west-2` (Oregon), single region.** Nothing bills compute while idle. The region is a CDK context parameter (`region`), so no code depends on it. Three environments, `dev`, `staging` and `prod`, all in **one AWS account** (decided 2026-11-29, to get CI/CD running sooner). They are separated by environment-prefixed stack and resource names and by environment-scoped IAM. GitHub Environments gate promotion to staging and prod. Full design in §15. |
+| D18 | Hosting | **Decided** | **AWS serverless, `us-west-2` (Oregon), single region.** Nothing bills compute while idle. The region is a CDK context parameter (`region`), so no code depends on it. Two environments, `dev` and `prod`, both in **one AWS account** (decided 2026-11-29, to get CI/CD running sooner; staging dropped 2026-12-09, #83). They are separated by environment-prefixed stack and resource names and by environment-scoped IAM. A GitHub Environment gates promotion to prod. Full design in §15. |
 
 ---
 
@@ -425,7 +425,7 @@ scope ("All" everywhere) is about 5.3M merges per measure, roughly 10–20 ms.
 Cached scopes cost under 1 µs per cell.
 
 **Memory:** 50k × 106 × 8 B ≈ 42 MB per measure. Five measures come to about
-212 MB per scenario, which fits the 4 GB `api` Lambda (§15.5). Each cube
+212 MB per scenario, which fits the 3 GB `api` Lambda (§15.5). Each cube
 logs its footprint at load, and the Phase 6 benchmark confirms the numbers.
 
 **Invalidation:** an edit marks its leaf scope as dirty. A cached weekly
@@ -1113,16 +1113,16 @@ when `NODE_ENV=production`.
 
 ### 15.5 Resource configuration
 
-| Resource | prod | staging | dev |
-|---|---|---|---|
-| `api` Lambda | 4,096 MB (~2.3 vCPU), ARM64, 29 s timeout, reserved concurrency 10 | 4,096 MB, concurrency 5 | 2,048 MB, concurrency 3 |
-| `auth` Lambda | 256 MB, 10 s | same | same |
-| `import` Lambda | 10,240 MB, 15 min, concurrency 1 | same | 4,096 MB |
-| `snapshot` Lambda | 4,096 MB, 5 min, concurrency 2 | same | 2,048 MB |
-| API Gateway throttling | 50 rps steady, burst 100 | 20 / 40 | 20 / 40 |
-| Aurora Serverless v2 | min 0 / max 8 ACU, auto-pause 10 min, one writer | min 0 / max 4 ACU | min 0 / max 2 ACU |
-| Backups | 14-day PITR, deletion protection | 7-day | 1-day |
-| Log retention | 30 days | 14 days | 7 days |
+| Resource | prod | dev |
+|---|---|---|
+| `api` Lambda | 3,008 MB (~1.7 vCPU), ARM64, 29 s timeout, reserved concurrency 10 | 2,048 MB, concurrency 3 |
+| `auth` Lambda | 256 MB, 10 s | same |
+| `import` Lambda | 3,008 MB, 15 min, concurrency 1 | 3,008 MB |
+| `snapshot` Lambda | 3,008 MB, 5 min, concurrency 2 | 2,048 MB |
+| API Gateway throttling | 50 rps steady, burst 100 | 20 / 40 |
+| Aurora Serverless v2 | min 0 / max 8 ACU, auto-pause 10 min, one writer | min 0 / max 2 ACU |
+| Backups | 14-day PITR, deletion protection | 1-day |
+| Log retention | 30 days | 7 days |
 
 - **No provisioned concurrency.** It would bill while idle.
 - **Reserved concurrency** caps both the worst-case Lambda spend and the
@@ -1131,10 +1131,20 @@ when `NODE_ENV=production`.
   across 3 AZs. If the writer instance fails, Aurora replaces it within
   minutes. A standby reader would double the database cost while active,
   so it is not used in v1.
-- **Lambda memory caps the cube size.** Lambda's 10 GB maximum limits the
-  in-memory cube to roughly 1M intersections × 2 years × 5 measures. That is
-  about 20 times the product spec's scale target, and anything larger
-  needs a different design (§17).
+- **Account limit: 3,008 MB per Lambda (#84).** Lambda's documented
+  maximum is 10,240 MB, but this AWS account accepts at most 3,008 MB, and
+  CloudFormation only rejects a larger size at deploy time. CDK synth fails
+  if any function asks for more. The sizes above were 4,096 MB (`api`,
+  `snapshot`) and 10,240 MB (`import`) before the limit was found; they
+  were chosen mostly for CPU, and the `api` Lambda runs single-threaded
+  Node.js, so CPU beyond one vCPU (about 1,769 MB) helps little. The
+  Phase 6 benchmark confirms the latency budgets at 3,008 MB. Ask AWS
+  Support to raise the limit only if it shows a need.
+- **Lambda memory caps the cube size.** At 3,008 MB the in-memory cube is
+  limited to roughly 250k–300k intersections × 2 years × 5 measures. That
+  is about 5–6 times the product spec's scale target. With the limit
+  raised to 10 GB it would be about 20 times. Anything larger needs a
+  different design (§17).
 
 ### 15.6 Cost estimate (us-west-2)
 
@@ -1142,7 +1152,7 @@ These are list-price estimates, to be checked in the AWS Pricing Calculator.
 
 | Scenario | Estimate |
 |---|---|
-| **Idle month**, per environment: 3 secrets USD 1.20, Aurora storage and backups for a few GB ~USD 0.50, S3 under USD 0.10, plus about USD 1 of alarms in prod only. No new hosted zones: records go into the existing `rpillai.dev` zone (§15.14). | **≈ USD 1.5–3 per environment**, about USD 6 for all three |
+| **Idle month**, per environment: 3 secrets USD 1.20, Aurora storage and backups for a few GB ~USD 0.50, S3 under USD 0.10, plus about USD 1 of alarms in prod only. No new hosted zones: records go into the existing `rpillai.dev` zone (§15.14). | **≈ USD 1.5–3 per environment**, about USD 4 for both |
 | **Typical prod month**: 5 planners, about 4 active hours a day, 22 days. Aurora about 90 h × ~1 ACU at ~USD 0.12/ACU-hour ≈ USD 11. Lambda, API Gateway and CloudFront stay mostly within the free tier or under USD 3. | **≈ USD 15–25** |
 | Heavier use | Grows roughly linearly with active hours. The biggest variable is the ACU-hours Aurora uses while awake. |
 
@@ -1150,7 +1160,7 @@ These are list-price estimates, to be checked in the AWS Pricing Calculator.
 - **AWS Budgets** (one account):
   - An account-wide alert at USD 50.
   - Per-environment alerts filtered by the `demandpro:environment` cost
-    allocation tag: USD 30 for prod, USD 10 each for staging and dev. Every
+    allocation tag: USD 30 for prod, USD 10 for dev. Every
     resource carries the tag, which is activated once in Billing.
 - Lambda reserved concurrency and API Gateway throttling put a ceiling on
   "denial of wallet" traffic.
@@ -1231,8 +1241,9 @@ exists, so no stub handlers are ever deployed:
      `index.html` is `no-cache`.
    - Invalidate `/index.html` in CloudFront.
    - Smoke test `GET /api/health` through CloudFront.
-3. **Staging and prod:** the same build artefacts (by git SHA) are promoted
-   through a manual approval on a GitHub Environment.
+3. **Prod:** the same build artefacts (by git SHA) are promoted from dev
+   through a manual approval on the `prod` GitHub Environment. There is no
+   staging environment (#83).
 4. **Zero downtime:**
    - Alias shifts are atomic. Old Lambda instances drain on their own.
    - Old and new instances can safely run side by side, because cubes are
@@ -1253,7 +1264,7 @@ exists, so no stub handlers are ever deployed:
 - **Deploy role:** one role, `demandpro-github-deploy`, created by
   `DeployAccessStack`. No long-lived AWS keys exist.
 - The role's trust policy accepts only this repository's `main` branch and
-  its `staging` and `prod` GitHub Environments.
+  its `prod` GitHub Environment.
 - The role can deploy only `DemandPro-*` stacks, through the CDK bootstrap
   roles.
 - **Diff role:** `demandpro-github-diff`, also created by
@@ -1261,8 +1272,8 @@ exists, so no stub handlers are ever deployed:
   repository's `pull_request` subject. It is limited to the CDK bootstrap
   lookup role and CloudFormation read actions, so pull requests can run
   `cdk diff` but can never deploy.
-- Promotion to staging and prod is gated by required reviewers on those
-  GitHub Environments.
+- Promotion to prod is gated by required reviewers on the `prod` GitHub
+  Environment.
 - **Configuration:** workflows read the account ID, role ARNs, region and
   hosted zone ID from GitHub repository variables. The account ID is never
   hard-coded.
@@ -1358,7 +1369,6 @@ same AWS account that DemandPro deploys to. All environments use it directly.
 | Environment | Hostname | Hosted zone |
 |---|---|---|
 | prod | `demandpro.rpillai.dev` | `rpillai.dev` (existing) |
-| staging | `staging.demandpro.rpillai.dev` | `rpillai.dev` (existing) |
 | dev | `dev.demandpro.rpillai.dev` | `rpillai.dev` (existing) |
 
 - **Referencing the zone:** CDK references the zone by ID through
@@ -1480,7 +1490,7 @@ When an issue and this list disagree, the issue is authoritative.
 - **Frontend:** #1 → #2 → #4 → #5 → #6 / #7 → #10 (needs product-owner sign-off) → #23
 
 #37 (infrastructure) can start in parallel right after #1. It must be done
-before anything is deployed to staging.
+before anything is deployed to prod.
 
 ---
 
@@ -1498,7 +1508,7 @@ before anything is deployed to staging.
 | About 15–25 s wait for the first request after idle (Aurora resume) | "Waking up" screen with automatic retry. The auto-pause delay can be raised (for example to 1 h during business hours), trading a little cost for fewer waits. |
 | Warm Lambdas hold DB connections and stop Aurora from pausing, so costs rise | `pg` idle timeout of 30 s, plus an alarm on Aurora hours far above active usage |
 | Cube catch-up is slow after a burst of edits on another instance | Catch-up is indexed by `version`. A marker past 100k changed cells triggers a fresh snapshot. |
-| Cube outgrows Lambda memory (10 GB maximum) | About 20 times headroom over the scale target. Beyond that, move the cube to a container service, accepting that it bills while idle. |
+| Cube outgrows Lambda memory (3,008 MB account limit, #84) | About 5–6 times headroom over the scale target. Next step: ask AWS Support to raise the limit to 10,240 MB, about 20 times headroom. Beyond that, move the cube to a container service, accepting that it bills while idle. |
 | Aurora writer instance failure | Aurora replaces the instance within minutes. Storage is replicated across 3 AZs, so no data is lost. |
 | Runaway traffic drives up the bill | Reserved concurrency, API Gateway throttling, Budgets alerts, and WAF available behind a flag |
 | One account for all environments: a dev mistake could reach prod | Environment-scoped IAM on resource ARNs, `demandpro-<env>-` prefixes, no shared data resources, prod termination and deletion protection, and required reviewers before any prod deploy (§15.8, §15.9). Splitting into separate accounts later is possible, because stacks are already parameterized by environment. |
