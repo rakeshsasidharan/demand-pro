@@ -9,6 +9,8 @@ import {
   type CellQuery,
   type CreateCube,
   type CreateDimension,
+  type CreateMeasure,
+  type UpdateMeasure,
   type GenerateIntersections,
   type UpdateCube,
   type CreateLevel,
@@ -84,6 +86,22 @@ export function createEndpoints(client: ApiClient) {
         signal,
       ),
     admin: {
+      createMeasure: (body: CreateMeasure) =>
+        client.postJson('/api/admin/measures', body, MutatedSchema),
+      updateMeasure: (id: string, body: UpdateMeasure) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/measures/${encodeURIComponent(id)}`,
+          body,
+          MutatedSchema,
+        ),
+      deleteMeasure: (id: string) =>
+        client.sendJson(
+          'DELETE',
+          `/api/admin/measures/${encodeURIComponent(id)}`,
+          undefined,
+          MutatedSchema,
+        ),
       createCube: (body: CreateCube) => client.postJson('/api/admin/cubes', body, MutatedSchema),
       updateCube: (id: string, body: UpdateCube) =>
         client.sendJson('PATCH', `/api/admin/cubes/${encodeURIComponent(id)}`, body, MutatedSchema),

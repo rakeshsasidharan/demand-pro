@@ -1,12 +1,6 @@
 import { Link } from 'react-router';
 
-const COMING_SOON = [
-  'Time',
-  'Cubes and intersections',
-  'Measures',
-  'Worksheets',
-  'Scenarios',
-] as const;
+const COMING_SOON = ['Time', 'Cubes and intersections', 'Worksheets', 'Scenarios'] as const;
 
 export function AdminPage() {
   return (
@@ -21,6 +15,9 @@ export function AdminPage() {
         </li>
         <li>
           <Link to="/admin/cubes">Cubes and intersections</Link>
+        </li>
+        <li>
+          <Link to="/admin/measures">Measures</Link>
         </li>
       </ul>
       <p role="note">The other admin screens are coming soon. They will cover:</p>
