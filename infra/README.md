@@ -90,12 +90,13 @@ With an authenticated `gh` that can administer the repository (the token that pu
 pipeline's workflow files also needs the `workflow` scope):
 
 ```sh
-infra/scripts/setup_github.sh <aws account id> <hosted zone id> <your github login>
+infra/scripts/setup_github.sh <aws account id> <hosted zone id>
 ```
 
 It sets the repository variables `AWS_ACCOUNT_ID`, `AWS_DEPLOY_ROLE_ARN`, `AWS_DIFF_ROLE_ARN`,
 `AWS_REGION` (us-west-2) and `HOSTED_ZONE_ID`, and creates the GitHub Environment `prod`,
-requiring you as reviewer and limited to the `main` branch. The role ARNs are derived
+limited to the `main` branch and without a required reviewer (rerunning it also clears a reviewer
+set up earlier). The role ARNs are derived
 from the account ID; nothing account-specific is in the repository. `ALERT_EMAIL` is set by hand
 and is never touched by the script. The workflows pass it as `DEMANDPRO_ALERT_EMAIL` to every
 `cdk deploy` and `cdk diff`, and `deploy_environment.sh` refuses to run without it, so the alarm
@@ -110,7 +111,7 @@ topic always has its subscriber and the budgets are always created. CI fails if 
 | `ci.yml` job `actionlint`      | pull request / main | Lints every workflow                                                                               |
 | `deploy.yml` job `build`       | push to `main`      | Builds the Lambda bundles (esbuild, ARM64) and the web app (Vite) once, stored as artefacts by SHA |
 | `deploy.yml` job `deploy-dev`  | after `build`       | Deploys dev. No GitHub Environment, so the OIDC subject is `ref:refs/heads/main`                   |
-| `deploy.yml` job `deploy-prod` | after `deploy-dev`  | Waits for the `prod` reviewer, then deploys **the same artefacts**                                 |
+| `deploy.yml` job `deploy-prod` | after `deploy-dev`  | Deploys **the same artefacts** to prod as soon as dev succeeds; no approval step                   |
 | `rollback.yml`                 | manual              | Restores the previous (or a named) release of one environment                                      |
 
 Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
@@ -138,8 +139,8 @@ Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
 and version numbers.
 
 Every function with a `live` alias must be listed in `DEMANDPRO_FUNCTIONS` in
-`scripts/pipeline_common.sh` (currently `api` and `migrate`). A test fails when the list and the CDK
-app disagree, so **#39, #40 and #43 add their function to that list** when they add the Lambda.
+`scripts/pipeline_common.sh` (currently `api`, `auth`, `import`, `migrate` and `snapshot`). A test
+fails when the list and the CDK app disagree, so a new Lambda must be added to that list.
 
 ### Rolling back
 
@@ -147,7 +148,7 @@ Run the **Rollback** workflow from `main`, choosing the environment and, optiona
 (empty restores the previous release). It shifts the aliases back to the versions recorded for that
 release, copies that release's web build back to the bucket root and invalidates `/index.html`; this
 takes seconds. Database migrations are **never** rolled back. To roll forward again, run it with
-the later release's SHA. The `prod` rollback, like a prod deploy, waits for the `prod` reviewer.
+the later release's SHA. Rollbacks, like deploys, run without an approval step.
 
 ### Access control
 
@@ -164,14 +165,16 @@ the later release's SHA. The `prod` rollback, like a prod deploy, waits for the 
 - The diff role trusts only `<prefix>:pull_request` and can read, not change, `DemandPro-*`
   stacks. `cdk diff` runs with `--method=template`, which uses only the lookup role. Pull requests
   from forks get no OIDC token and skip the job.
-- Prod jobs wait for the required reviewer of the `prod` GitHub Environment before any step,
-  including the OIDC sign-in, runs.
+- Prod has no manual approval (#90). What guards it: a prod deploy runs only after the dev deploy
+  of the same SHA succeeded, including its migration and smoke check; the `prod` GitHub
+  Environment accepts only `main`; and a bad release is undone with the Rollback workflow.
 - In `cdk diff` output the Lambda version and alias resources always differ: deployed stacks pin
   the alias to the version the pipeline last released, while a pull request synthesises the
   unpinned form.
-- Deploys per environment are serialised (`concurrency`) and never cancelled mid-run. Approving an
-  older run's prod deploy after a newer one went out would deploy the older build, so check the
-  SHA before approving.
+- Deploys per environment are serialised (`concurrency`) and never cancelled mid-run. A run still
+  queued when a newer one arrives is cancelled, so prod always moves forward to the latest `main`.
+  Re-running an old run's prod job would deploy the older build; use the Rollback workflow
+  instead.
 
 ### One-time database users (repo owner, after the first deploy of each environment)
 
@@ -201,8 +204,15 @@ ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
 
 The Query Editor needs the cluster's Data API. CDK leaves it off, so turn it on for the session
 (`aws rds enable-http-endpoint --resource-arn <cluster ARN>`, AWS CLI 2.15 or later) and off again
-afterwards (`aws rds disable-http-endpoint`). The Data API can take a few minutes to start
-accepting statements after it is turned on.
+afterwards (`aws rds disable-http-endpoint`). On a new cluster the Data API can take up to about
+30 minutes to start accepting statements, and while it is enabling it may reject some statements
+with `HttpEndpointNotEnabledException`. Every statement above except `CREATE ROLE` can be
+rerun safely, so retry the ones that failed.
+
+Until these users exist, the first deploy of an environment stops at the migration with
+`password authentication failed for user "migrator"`. No alias has moved at that point, so create
+the users and re-run the failed deploy job. Because prod deploys right after dev, set up the prod
+users as soon as the prod stacks exist.
 
 ### Values the owner supplies
 
