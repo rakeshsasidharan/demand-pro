@@ -1,6 +1,7 @@
 import { createAuthHandlerFromEnv } from '@demandpro/auth/handler';
 import { join } from 'node:path';
 import { buildApp } from './app';
+import { registerAuthorization, requireAdmin } from './auth/authorization';
 import { registerAuthRoutes } from './auth/auth_routes';
 import { loadSessionAuthOptions, registerSessionAuth } from './auth/session_auth';
 import { createLocalPool } from './db/local_database';
@@ -33,8 +34,7 @@ const importStore = new LocalDiskObjectStore(importsDirectory, (key) => {
   return `/api/admin/imports/${jobId}/upload`;
 });
 
-// Local mode: the admin role check (#19) does not exist yet, so every caller may import, as
-// the local admin. The server listens on 127.0.0.1 by default; never expose it elsewhere.
+// Local mode: imports need an admin session (#19), which the dev sign-in below provides.
 const app = buildApp(
   { logger: true },
   {
@@ -43,8 +43,8 @@ const app = buildApp(
     imports: {
       jobs,
       store: importStore,
-      authorize: () => undefined,
-      resolveUser: () => 'local',
+      authorize: requireAdmin,
+      resolveUser: (request) => request.user?.email ?? request.sessionUser?.email ?? null,
       local: {
         store: importStore,
         runner: new ImportRunner({
@@ -66,7 +66,10 @@ const authEnv = {
   ...process.env,
 };
 const sessionAuth = loadSessionAuthOptions(authEnv);
-if (sessionAuth !== undefined) registerSessionAuth(app, sessionAuth);
+if (sessionAuth !== undefined) {
+  registerSessionAuth(app, sessionAuth);
+  registerAuthorization(app);
+}
 registerAuthRoutes(app, createAuthHandlerFromEnv(authEnv));
 
 try {

@@ -3,6 +3,8 @@ import type {
   APIGatewayProxyStructuredResultV2,
   Context,
 } from 'aws-lambda';
+import { CSRF_HEADER, SESSION_COOKIE, signSessionToken } from '@demandpro/auth';
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 // Silences request logs. Hoisted so it is set before ./lambda builds its module-level app.
@@ -185,23 +187,45 @@ describe('admin import endpoints in the api Lambda', () => {
     }
   });
 
-  it('stay closed until admin authorization exists', async () => {
+  it('need a signed-in admin', async () => {
     const previous = process.env['IMPORTS_BUCKET'];
     process.env['IMPORTS_BUCKET'] = 'imports-bucket';
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+    const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const origin = 'https://demandpro.example.dev';
+    const plannerCookie = `${SESSION_COOKIE}=${signSessionToken(privatePem, {
+      email: 'planner@example.test',
+      role: 'planner',
+    })}`;
     try {
-      const app = buildLambdaApp(undefined, () => undefined);
+      const app = buildLambdaApp(undefined, () => undefined, {
+        mode: 'session',
+        publicKeyPem: publicPem,
+        appOrigin: origin,
+      });
       for (const [method, url] of [
         ['POST', '/api/admin/imports'],
         ['GET', '/api/admin/imports/3f2b8c1e-9d4a-4b6e-8a1f-0c7d5e2a9b13'],
       ] as const) {
-        const response = await app.inject({
-          method,
-          url,
-          headers: { 'content-type': 'application/json' },
-          ...(method === 'POST' ? { payload: body } : {}),
-        });
-        expect(response.statusCode).toBe(403);
-        expect(response.json<{ error: string }>().error).toBe('forbidden');
+        const request = (cookie?: string) =>
+          app.inject({
+            method,
+            url,
+            headers: {
+              'content-type': 'application/json',
+              [CSRF_HEADER]: '1',
+              origin,
+              ...(cookie === undefined ? {} : { cookie }),
+            },
+            ...(method === 'POST' ? { payload: body } : {}),
+          });
+        const anonymous = await request();
+        expect(anonymous.statusCode).toBe(401);
+        expect(anonymous.json<{ error: { code: string } }>().error.code).toBe('unauthenticated');
+        const planner = await request(plannerCookie);
+        expect(planner.statusCode).toBe(403);
+        expect(planner.json<{ error: { code: string } }>().error.code).toBe('forbidden');
       }
       await app.close();
     } finally {

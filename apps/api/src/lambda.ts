@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { buildApp } from './app';
+import { registerAuthorization, requireAdmin } from './auth/authorization';
 import {
   loadSessionAuthOptions,
   registerSessionAuth,
@@ -10,23 +11,12 @@ import {
 } from './auth/session_auth';
 import { createIamPool, readIamDatabaseConfig } from './db/iam_pool';
 import { ImportJobRepository } from './import_jobs/import_job_repository';
-import type { Authorize, ImportRoutesOptions } from './import_jobs/import_routes';
+import type { ImportRoutesOptions } from './import_jobs/import_routes';
 import { S3ImportObjectStore } from './import_jobs/s3_object_store';
 import { createSnapshotStore, type SnapshotStore } from './snapshot';
 import { RESUMING_HEADER, recordRequestDuration, reportColdStart } from './telemetry/emf_metrics';
 
 export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
-
-/**
- * Admin endpoints stay closed until the authorization plugin (#19) checks the signed-in
- * user's role, so deploying them earlier cannot expose them.
- */
-export const denyUntilAuthorizationExists: Authorize = async (_request, reply) => {
-  await reply.code(403).send({
-    error: 'forbidden',
-    message: 'admin endpoints are not available until admin authorization is configured',
-  });
-};
 
 function secretsMatch(provided: string | undefined, expected: string): boolean {
   if (provided === undefined) {
@@ -55,6 +45,7 @@ function createPoolFromEnvironment(env: NodeJS.ProcessEnv = process.env): pg.Poo
 /**
  * The admin import endpoints need the imports bucket; without it they are not registered.
  * They share the API's database pool, or open an IAM pool on first use when none was given.
+ * Only a signed-in admin may use them (#19), even in an app without the authorization hook.
  */
 export function importsFromEnvironment(
   pool: pg.Pool | undefined,
@@ -71,7 +62,8 @@ export function importsFromEnvironment(
       return jobsPool;
     }),
     store: new S3ImportObjectStore(bucket),
-    authorize: denyUntilAuthorizationExists,
+    authorize: requireAdmin,
+    resolveUser: (request) => request.user?.email ?? request.sessionUser?.email ?? null,
   };
 }
 
@@ -116,7 +108,10 @@ export function buildLambdaApp(
     });
   }
   // Registered after the origin check so unverified traffic never reaches session parsing.
-  if (sessionAuth !== undefined) registerSessionAuth(app, sessionAuth);
+  if (sessionAuth !== undefined) {
+    registerSessionAuth(app, sessionAuth);
+    registerAuthorization(app);
+  }
   return app;
 }
 

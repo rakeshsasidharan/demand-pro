@@ -559,6 +559,12 @@ Errors look like `{ error: { code, message, details? } }`.
 | `POST/PATCH/DELETE /admin/worksheets[/:id]` | Worksheet management |
 | `POST/PATCH /admin/scenarios[/:id]`, `POST /admin/scenarios/:id:copy` | Scenario management |
 
+Access (D12, §15.4): every route needs a verified session (`401 unauthenticated`
+otherwise, except `GET /health`), and every `/admin/*` route also needs
+`role = admin` (`403 forbidden`, "Administrator access is required for this
+action", for a planner). The API exposes the session as `request.user { email,
+role }` and logs each denial and each admin decision with the user and role.
+
 Every admin mutation is checked against D16. A violation returns `409
 model_constraint` and lists the blocking data, for example "measure X has
 12,400 values".

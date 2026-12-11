@@ -6,8 +6,10 @@ import Fastify, {
 } from 'fastify';
 import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type pg from 'pg';
+import { requireAdmin } from './auth/authorization';
 import { CellEditService, CellQueryService, cellRoutes, ModelContextCache } from './cells';
 import { importRoutes, type ImportRoutesOptions } from './import_jobs/import_routes';
+import { adminModelRoutes, ModelService } from './model';
 import { createDatabaseHealthProbe, readRoutes, ReadService, type HealthProbe } from './read';
 import { CubeRegistry, InMemorySnapshotStore, type SnapshotStore } from './snapshot';
 
@@ -90,6 +92,19 @@ export function buildApp(
       contexts,
       log: (event, fields) => app.log.info(fields, event),
     }),
+  });
+  // Model administration (§8.1) is admin-only, whether or not the authorization hook is registered.
+  void app.register(adminModelRoutes, {
+    service: new ModelService(pool, {
+      ...(dependencies.aggregators === undefined
+        ? {}
+        : {
+            isCustomAggregatorRegistered: (name) =>
+              dependencies.aggregators?.hasCustom(name) ?? false,
+          }),
+    }),
+    getActor: (request) => request.user?.email ?? (request.sessionUser?.email as string),
+    preHandler: requireAdmin,
   });
   if (imports !== undefined) {
     void app.register(importRoutes, imports);

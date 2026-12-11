@@ -113,7 +113,9 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (
   options,
 ) => {
   const { jobs, store, authorize, local } = options;
-  app.addHook('onRequest', async (request, reply) => {
+  // preHandler, so the check sees the session that an app-level onRequest hook verified, however
+  // the hooks were registered. Uploads stream their body, so nothing large is read before it.
+  app.addHook('preHandler', async (request, reply) => {
     await authorize(request, reply);
     // A refusal has already been sent; tell Fastify not to run the route.
     return reply.sent ? reply : undefined;
