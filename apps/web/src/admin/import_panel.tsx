@@ -56,16 +56,30 @@ export function ImportReportView({ report }: { report: ImportReport }) {
 }
 
 /** Uploads a members CSV through the presigned flow (#40) and shows the validation report. */
-export function ImportPanel({ dimensionId }: { dimensionId: string }) {
+export interface ImportPanelProps {
+  type: 'members' | 'intersections';
+  /** Required for intersection imports: the cube the rows belong to. */
+  cubeCode?: string;
+  heading: string;
+  /** What the columns of the file must be. */
+  columns: string;
+  fileLabel: string;
+  /** Queries to refresh once the import has finished, besides the model. */
+  refreshKeys: ReadonlyArray<readonly unknown[]>;
+}
+
+export function ImportPanel(props: ImportPanelProps) {
+  const { type, cubeCode, heading, columns, fileLabel, refreshKeys } = props;
   const endpoints = useEndpoints();
   const queryClient = useQueryClient();
   const [file, setFile] = useState<File | undefined>();
   const [importId, setImportId] = useState<string | undefined>();
   const start = useAdminMutation(async (csv: File) => {
     const target = await endpoints.admin.createImport({
-      type: 'members',
+      type,
       fileName: csv.name,
       sizeBytes: csv.size,
+      ...(cubeCode === undefined ? {} : { cubeCode }),
     });
     await endpoints.admin.uploadImport(target.uploadUrl, csv);
     return target.importId;
@@ -81,12 +95,16 @@ export function ImportPanel({ dimensionId }: { dimensionId: string }) {
   });
   const finished = job.data?.status === 'succeeded' || job.data?.status === 'failed';
   // A finished import has changed the model; refresh what the screen shows once per import.
+  // The keys travel as text so a new array on each render does not rerun the effect.
+  const refreshText = JSON.stringify(refreshKeys);
   useEffect(() => {
     if (finished) {
       void queryClient.invalidateQueries({ queryKey: MODEL_KEY });
-      void queryClient.invalidateQueries({ queryKey: ['members', dimensionId] });
+      for (const queryKey of JSON.parse(refreshText) as unknown[][]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
     }
-  }, [finished, importId, queryClient, dimensionId]);
+  }, [finished, importId, queryClient, refreshText]);
 
   function submit(event: FormEvent): void {
     event.preventDefault();
@@ -100,14 +118,14 @@ export function ImportPanel({ dimensionId }: { dimensionId: string }) {
   const busy = start.isPending || (importId !== undefined && !finished && !job.isError);
   return (
     <section aria-labelledby="import-heading">
-      <h3 id="import-heading">Import members from CSV</h3>
+      <h3 id="import-heading">{heading}</h3>
       <p>
-        Columns: dimension_code, code, name, parent_code, depth, sort_order, attributes. The whole
-        file is validated first; if anything is wrong nothing is imported.
+        Columns: {columns}. The whole file is validated first; if anything is wrong nothing is
+        imported.
       </p>
       <form onSubmit={submit} className="admin-row">
         <label>
-          Members CSV file
+          {fileLabel}
           <input
             type="file"
             accept=".csv,text/csv"

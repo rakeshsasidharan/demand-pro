@@ -1,4 +1,6 @@
 import { Route, Routes } from 'react-router';
+import { CubeDetailPage } from './admin/cube_detail_page';
+import { CubesPage } from './admin/cubes_page';
 import { DimensionDetailPage } from './admin/dimension_detail_page';
 import { DimensionsPage } from './admin/dimensions_page';
 import { TimePage } from './admin/time_page';
@@ -17,6 +19,8 @@ export function AppRoutes() {
         <Route path="worksheets/:worksheetId" element={<WorksheetPage />} />
         <Route path="admin" element={<AdminGuard />}>
           <Route index element={<AdminPage />} />
+          <Route path="cubes" element={<CubesPage />} />
+          <Route path="cubes/:cubeId" element={<CubeDetailPage />} />
           <Route path="time" element={<TimePage />} />
           <Route path="dimensions" element={<DimensionsPage />} />
           <Route path="dimensions/:dimensionId" element={<DimensionDetailPage />} />

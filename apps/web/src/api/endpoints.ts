@@ -1,12 +1,16 @@
 import {
   CellQueryResultSchema,
+  IntersectionsResponseSchema,
   MembersResponseSchema,
   ModelResponseSchema,
   SessionUserSchema,
   VersionsSchema,
   WorksheetSchema,
   type CellQuery,
+  type CreateCube,
   type CreateDimension,
+  type GenerateIntersections,
+  type UpdateCube,
   type CreateLevel,
   type CreateMember,
   type ReorderMembers,
@@ -21,6 +25,15 @@ import type { HealthStatus } from '../health/wake_up';
 import { ImportJobSchema, UploadTargetSchema, type CreateImportBody } from './import_contracts';
 
 /** What every admin mutation answers: the changed record and the new `model_version`. */
+const GenerateResultSchema = z.object({
+  data: z.object({
+    combinations: z.number().int(),
+    created: z.number().int(),
+    alreadyExisting: z.number().int(),
+  }),
+  modelVersion: z.number().int(),
+});
+
 const MutatedSchema = z.object({ data: z.unknown(), modelVersion: z.number().int() });
 
 const WorksheetListSchema = z.array(WorksheetSchema);
@@ -63,7 +76,31 @@ export function createEndpoints(client: ApiClient) {
         MembersResponseSchema,
         signal,
       ),
+    /** `GET /cubes/:id/intersections` (§8.2); the payload carries the intersection count. */
+    intersections: (cubeId: string, signal?: AbortSignal) =>
+      client.get(
+        `/api/cubes/${encodeURIComponent(cubeId)}/intersections`,
+        IntersectionsResponseSchema,
+        signal,
+      ),
     admin: {
+      createCube: (body: CreateCube) => client.postJson('/api/admin/cubes', body, MutatedSchema),
+      updateCube: (id: string, body: UpdateCube) =>
+        client.sendJson('PATCH', `/api/admin/cubes/${encodeURIComponent(id)}`, body, MutatedSchema),
+      deleteCube: (id: string) =>
+        client.sendJson(
+          'DELETE',
+          `/api/admin/cubes/${encodeURIComponent(id)}`,
+          undefined,
+          MutatedSchema,
+        ),
+      /** `POST /admin/cubes/:id/intersections:generate` (§8.1). */
+      generateIntersections: (id: string, body: GenerateIntersections) =>
+        client.postJson(
+          `/api/admin/cubes/${encodeURIComponent(id)}/intersections::generate`,
+          body,
+          GenerateResultSchema,
+        ),
       /** `PUT /admin/time-configuration` (§8.1): configuration, horizon and closed-through date. */
       updateTimeConfiguration: (config: TimeConfiguration) =>
         client.sendJson('PUT', '/api/admin/time-configuration', config, MutatedSchema),
