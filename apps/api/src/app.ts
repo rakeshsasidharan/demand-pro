@@ -7,6 +7,7 @@ import Fastify, {
 import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type pg from 'pg';
 import { requireAdmin } from './auth/authorization';
+import { meRoutes } from './auth/me_routes';
 import { CellEditService, CellQueryService, cellRoutes, ModelContextCache } from './cells';
 import { importRoutes, type ImportRoutesOptions } from './import_jobs/import_routes';
 import { adminModelRoutes, ModelService } from './model';
@@ -53,6 +54,7 @@ export function buildApp(
 ): FastifyInstance {
   const app = Fastify(options);
   const { pool, imports } = dependencies;
+  void app.register(meRoutes);
 
   if (pool === undefined) {
     app.get('/api/health', async (): Promise<HealthResponse> => ({ status: 'ok' }));

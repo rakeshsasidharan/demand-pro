@@ -541,6 +541,7 @@ Errors look like `{ error: { code, message, details? } }`.
 | Method & path | Purpose |
 |---|---|
 | `GET /health` | `200` when the database is reachable and the cube is loaded; `503 { status: "resuming" }` while Aurora resumes or the cube loads (§15.3) |
+| `GET /me` | `200 { email, role }` for the signed-in user (`role` is `planner` or `admin`, from the verified session). `401` without a valid session; the SPA then calls `POST /auth/refresh` and retries once. With `AUTH_MODE=dev` it answers the fixed dev user (refused when `NODE_ENV=production`). |
 | `GET /model` | Dimensions, levels, cubes, measures, time configuration, scenarios, and `model_version` |
 | `GET /dimensions/:id/members` | Members in compact columnar format (§8.2), with ETag |
 | `GET /cubes/:id/intersections` | Intersections as compact leaf-position arrays, with ETag |
