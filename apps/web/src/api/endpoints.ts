@@ -1,14 +1,26 @@
 import {
   CellQueryResultSchema,
+  MembersResponseSchema,
+  ModelResponseSchema,
   SessionUserSchema,
   VersionsSchema,
   WorksheetSchema,
   type CellQuery,
+  type CreateDimension,
+  type CreateLevel,
+  type CreateMember,
+  type ReorderMembers,
+  type UpdateDimension,
+  type UpdateMember,
 } from '@demandpro/domain';
 import { z } from 'zod';
 import type { ApiClient } from './api_client';
 import { ApiError } from './api_error';
 import type { HealthStatus } from '../health/wake_up';
+import { ImportJobSchema, UploadTargetSchema, type CreateImportBody } from './import_contracts';
+
+/** What every admin mutation answers: the changed record and the new `model_version`. */
+const MutatedSchema = z.object({ data: z.unknown(), modelVersion: z.number().int() });
 
 const WorksheetListSchema = z.array(WorksheetSchema);
 
@@ -41,6 +53,87 @@ export function createEndpoints(client: ApiClient) {
     /** `POST /cells/query` (§8.3). */
     cellsQuery: (query: CellQuery) =>
       client.postJson('/api/cells/query', query, CellQueryResultSchema),
+    /** `GET /model` (§8.1): dimensions, cubes, measures, time configuration and scenarios. */
+    model: (signal?: AbortSignal) => client.get('/api/model', ModelResponseSchema, signal),
+    /** `GET /dimensions/:id/members` (§8.2). */
+    members: (dimensionId: string, signal?: AbortSignal) =>
+      client.get(
+        `/api/dimensions/${encodeURIComponent(dimensionId)}/members`,
+        MembersResponseSchema,
+        signal,
+      ),
+    admin: {
+      createDimension: (body: CreateDimension) =>
+        client.postJson('/api/admin/dimensions', body, MutatedSchema),
+      updateDimension: (id: string, body: UpdateDimension) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/dimensions/${encodeURIComponent(id)}`,
+          body,
+          MutatedSchema,
+        ),
+      deleteDimension: (id: string) =>
+        client.sendJson(
+          'DELETE',
+          `/api/admin/dimensions/${encodeURIComponent(id)}`,
+          undefined,
+          MutatedSchema,
+        ),
+      addLevel: (dimensionId: string, body: CreateLevel) =>
+        client.postJson(
+          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels`,
+          body,
+          MutatedSchema,
+        ),
+      renameLevel: (dimensionId: string, levelId: string, name: string) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels/${encodeURIComponent(levelId)}`,
+          { name },
+          MutatedSchema,
+        ),
+      deleteLevel: (dimensionId: string, levelId: string) =>
+        client.sendJson(
+          'DELETE',
+          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels/${encodeURIComponent(levelId)}`,
+          undefined,
+          MutatedSchema,
+        ),
+      createMember: (dimensionId: string, body: CreateMember) =>
+        client.postJson(
+          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members`,
+          body,
+          MutatedSchema,
+        ),
+      updateMember: (dimensionId: string, memberId: string, body: UpdateMember) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members/${encodeURIComponent(memberId)}`,
+          body,
+          MutatedSchema,
+        ),
+      deleteMember: (dimensionId: string, memberId: string, cascade: boolean) =>
+        client.sendJson(
+          'DELETE',
+          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members/${encodeURIComponent(memberId)}?cascade=${cascade}`,
+          undefined,
+          MutatedSchema,
+        ),
+      reorderMembers: (dimensionId: string, body: ReorderMembers) =>
+        client.postJson(
+          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members::reorder`,
+          body,
+          MutatedSchema,
+        ),
+      /** `POST /admin/imports` (§8.1): creates the job and a presigned upload target. */
+      createImport: (body: CreateImportBody) =>
+        client.postJson('/api/admin/imports', body, UploadTargetSchema),
+      /** `GET /admin/imports/:id`: status and validation report. */
+      importJob: (id: string, signal?: AbortSignal) =>
+        client.get(`/api/admin/imports/${encodeURIComponent(id)}`, ImportJobSchema, signal),
+      /** PUTs the CSV to the presigned URL; the upload itself starts the import. */
+      uploadImport: (uploadUrl: string, file: Blob) => client.putRaw(uploadUrl, file),
+    },
     /** `GET /versions` (§8.1), for staleness checks. */
     versions: (scenarioId: string, signal?: AbortSignal) =>
       client.get(
