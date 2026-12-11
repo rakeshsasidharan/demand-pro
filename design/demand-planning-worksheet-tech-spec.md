@@ -1257,8 +1257,9 @@ exists, so no stub handlers are ever deployed:
    - Invalidate `/index.html` in CloudFront.
    - Smoke test `GET /api/health` through CloudFront.
 3. **Prod:** the same build artefacts (by git SHA) are promoted from dev
-   through a manual approval on the `prod` GitHub Environment. There is no
-   staging environment (#83).
+   automatically, as soon as the dev deploy, migration and smoke test have
+   passed. There is no manual approval (#90) and no staging environment
+   (#83).
 4. **Zero downtime:**
    - Alias shifts are atomic. Old Lambda instances drain on their own.
    - Old and new instances can safely run side by side, because cubes are
@@ -1287,8 +1288,9 @@ exists, so no stub handlers are ever deployed:
   repository's `pull_request` subject. It is limited to the CDK bootstrap
   lookup role and CloudFormation read actions, so pull requests can run
   `cdk diff` but can never deploy.
-- Promotion to prod is gated by required reviewers on the `prod` GitHub
-  Environment.
+- Promotion to prod has no required reviewers (#90). It is gated by a
+  successful dev deploy of the same artefacts, and the `prod` GitHub
+  Environment accepts deployments from `main` only.
 - **Configuration:** workflows read the account ID, role ARNs, region and
   hosted zone ID from GitHub repository variables. The account ID is never
   hard-coded.
@@ -1526,6 +1528,6 @@ before anything is deployed to prod.
 | Cube outgrows Lambda memory (3,008 MB account limit, #84) | About 5–6 times headroom over the scale target. Next step: ask AWS Support to raise the limit to 10,240 MB, about 20 times headroom. Beyond that, move the cube to a container service, accepting that it bills while idle. |
 | Aurora writer instance failure | Aurora replaces the instance within minutes. Storage is replicated across 3 AZs, so no data is lost. |
 | Runaway traffic drives up the bill | Reserved concurrency, API Gateway throttling, Budgets alerts, and WAF available behind a flag |
-| One account for all environments: a dev mistake could reach prod | Environment-scoped IAM on resource ARNs, `demandpro-<env>-` prefixes, no shared data resources, prod termination and deletion protection, and required reviewers before any prod deploy (§15.8, §15.9). Splitting into separate accounts later is possible, because stacks are already parameterized by environment. |
+| One account for all environments: a dev mistake could reach prod | Environment-scoped IAM on resource ARNs, `demandpro-<env>-` prefixes, no shared data resources, prod termination and deletion protection, and prod deploys only from `main` after the same build passed dev (§15.8, §15.9). Splitting into separate accounts later is possible, because stacks are already parameterized by environment. |
 | CDK changes break other records in the shared `rpillai.dev` zone | The zone is referenced, never owned. The deploy role can only change records under `demandpro.rpillai.dev`. |
 | Import Lambda hits its 15-minute limit | The importer checks file size up front and asks for the file to be split |

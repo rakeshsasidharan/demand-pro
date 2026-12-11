@@ -102,7 +102,7 @@ Synthetic test and benchmark data (deterministic, seeded; 1k, 10k and 50k inters
 CI (`.github/workflows/ci.yml`) runs typecheck, lint, format check and tests on every pull
 request and on pushes to `main`. It also builds the Lambda bundles, runs `cdk synth`, lints the
 workflows with actionlint and, on pull requests, shows a `cdk diff` against dev. Merging to `main`
-deploys dev through `.github/workflows/deploy.yml`; prod follows after approval. See
+deploys dev through `.github/workflows/deploy.yml`; prod follows automatically once dev succeeds. See
 [infra/README.md](infra/README.md).
 
 ## Imports

@@ -4,20 +4,20 @@
 #
 #   - repository variables AWS_ACCOUNT_ID, AWS_DEPLOY_ROLE_ARN, AWS_DIFF_ROLE_ARN, AWS_REGION
 #     and HOSTED_ZONE_ID (ALERT_EMAIL is set separately by the owner and left untouched)
-#   - GitHub Environment `prod`, requiring the reviewer to approve a deploy
+#   - GitHub Environment `prod`, deployable from `main` only and without a required reviewer,
+#     so a release that passed dev goes on to prod automatically (#90)
 #
-# Usage: setup_github.sh <aws account id> <hosted zone id> <reviewer github login> [owner/repo]
+# Usage: setup_github.sh <aws account id> <hosted zone id> [owner/repo]
 # The role ARNs are derived from the account ID, so nothing account-specific lives in the repo.
 set -euo pipefail
 
 GH="${GH:-gh}"
 account_id="${1:-}"
 hosted_zone_id="${2:-}"
-reviewer="${3:-}"
-repository="${4:-rakeshsasidharan/demand-pro}"
+repository="${3:-rakeshsasidharan/demand-pro}"
 
-if [ -z "$account_id" ] || [ -z "$hosted_zone_id" ] || [ -z "$reviewer" ]; then
-  echo "usage: setup_github.sh <aws account id> <hosted zone id> <reviewer github login> [owner/repo]" >&2
+if [ -z "$account_id" ] || [ -z "$hosted_zone_id" ]; then
+  echo "usage: setup_github.sh <aws account id> <hosted zone id> [owner/repo]" >&2
   exit 2
 fi
 if ! [[ "$account_id" =~ ^[0-9]{12}$ ]]; then
@@ -36,19 +36,18 @@ set_variable HOSTED_ZONE_ID "$hosted_zone_id"
 set_variable AWS_DEPLOY_ROLE_ARN "arn:aws:iam::${account_id}:role/demandpro-github-deploy"
 set_variable AWS_DIFF_ROLE_ARN "arn:aws:iam::${account_id}:role/demandpro-github-diff"
 
-reviewer_id="$("$GH" api "users/${reviewer}" --jq .id)"
 for environment in prod; do
-  # prevent_self_review stays off: the owner is the only reviewer and approves their own merge.
+  # No reviewers and no wait timer: an empty list also clears a reviewer set up earlier.
   "$GH" api -X PUT "repos/${repository}/environments/${environment}" \
     --input - >/dev/null <<JSON
 {
-  "reviewers": [{ "type": "User", "id": ${reviewer_id} }],
-  "prevent_self_review": false,
+  "reviewers": [],
+  "wait_timer": 0,
   "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true }
 }
 JSON
   # Only main may deploy to an environment (the deploy role's trust policy agrees).
   "$GH" api -X POST "repos/${repository}/environments/${environment}/deployment-branch-policies" \
     -f name=main -f type=branch >/dev/null 2>&1 || true
-  echo "configured environment ${environment} (reviewer ${reviewer})"
+  echo "configured environment ${environment} (main only, no reviewer)"
 done
