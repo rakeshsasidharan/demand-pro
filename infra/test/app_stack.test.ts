@@ -23,7 +23,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines only the api, auth, migrate and snapshot Lambdas, with no stub handlers or import', () => {
+  it('defines the api, auth, import, migrate and snapshot Lambdas, with no stub handlers', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
@@ -31,10 +31,55 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     expect(names).toEqual([
       `demandpro-${env}-api`,
       `demandpro-${env}-auth`,
+      `demandpro-${env}-import`,
       `demandpro-${env}-migrate`,
       `demandpro-${env}-snapshot`,
     ]);
-    expect(JSON.stringify(app.toJSON())).not.toMatch(/-import"/);
+  });
+
+  it('starts the import Lambda from S3 ObjectCreated on imports/ and nothing else', () => {
+    // The notification lives in this stack, on the re-imported imports bucket. The snapshots
+    // bucket has its own notification (#43).
+    const notifications = Object.values(app.findResources('Custom::S3BucketNotifications')).filter(
+      (resource) => JSON.stringify(resource.Properties).includes('"imports/"'),
+    );
+    expect(notifications).toHaveLength(1);
+    const configuration = notifications[0]?.Properties.NotificationConfiguration as {
+      LambdaFunctionConfigurations: Array<Record<string, unknown>>;
+    };
+    const [target] = configuration.LambdaFunctionConfigurations;
+    expect(JSON.stringify(target?.['LambdaFunctionArn'])).toMatch(/ImportLiveAlias/);
+    expect(configuration.LambdaFunctionConfigurations).toMatchObject([
+      {
+        Events: ['s3:ObjectCreated:*'],
+        Filter: { Key: { FilterRules: [{ Name: 'prefix', Value: 'imports/' }] } },
+      },
+    ]);
+    // S3 may invoke the live alias of the import function, from the imports bucket only.
+    app.hasResourceProperties('AWS::Lambda::Permission', {
+      Action: 'lambda:InvokeFunction',
+      Principal: 's3.amazonaws.com',
+      SourceArn: Match.anyValue(),
+    });
+    expect(JSON.stringify(configuration)).not.toContain('snapshot');
+  });
+
+  it('runs the import Lambda in the VPC for up to 15 minutes, one at a time, as app_user', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `demandpro-${env}-import`,
+      Timeout: 900,
+      MemorySize: environmentConfig(env).import.memoryMb,
+      ReservedConcurrentExecutions: 1,
+      Handler: 'index.handler',
+      Environment: {
+        Variables: Match.objectLike({
+          DB_USER: 'app_user',
+          DB_NAME: 'demandpro',
+          IMPORTS_BUCKET: Match.anyValue(),
+        }),
+      },
+      VpcConfig: Match.objectLike({ SubnetIds: Match.anyValue() }),
+    });
   });
 
   it('sizes the api Lambda from tech spec §15.5 and gives it a live alias', () => {
@@ -50,7 +95,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(4);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(5);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {

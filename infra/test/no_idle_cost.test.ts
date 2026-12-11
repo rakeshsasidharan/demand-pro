@@ -73,14 +73,14 @@ describe('no idle compute charges', () => {
     (env) => {
       const app = templateFor(stacks, env, 'app');
       const aliases = app.findResources('AWS::Lambda::Alias');
-      expect(Object.keys(aliases)).toHaveLength(4);
+      expect(Object.keys(aliases)).toHaveLength(5);
       for (const alias of Object.values(aliases)) {
         expect(alias.Properties).not.toHaveProperty('ProvisionedConcurrencyConfig');
       }
       const functions = Object.values(app.findResources('AWS::Lambda::Function')).filter((fn) =>
         String(fn.Properties.FunctionName).startsWith(`demandpro-${env}-`),
       );
-      expect(functions).toHaveLength(4);
+      expect(functions).toHaveLength(5);
       for (const fn of functions) {
         expect(fn.Properties).toMatchObject({ Architectures: ['arm64'], Runtime: 'nodejs22.x' });
       }

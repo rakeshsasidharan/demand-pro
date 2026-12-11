@@ -5,12 +5,15 @@ import { environmentTemplates, iamStatements, synthesise, templateFor } from './
 
 const { stacks } = synthesise();
 
-/** Statements of the api, snapshot and migrate execution roles (not CDK's custom resource helpers). */
+/** Statements of the api, import, snapshot and migrate execution roles (not CDK's custom resource helpers). */
 function lambdaStatements(template: Template): Array<Record<string, unknown>> {
   return Object.entries(template.findResources('AWS::IAM::Policy'))
     .filter(
       ([id]) =>
-        id.startsWith('ApiRole') || id.startsWith('SnapshotRole') || id.startsWith('MigrateRole'),
+        id.startsWith('ApiRole') ||
+        id.startsWith('ImportRole') ||
+        id.startsWith('SnapshotRole') ||
+        id.startsWith('MigrateRole'),
     )
     .flatMap(([, policy]) => {
       const raw = (
@@ -67,6 +70,14 @@ describe('least privilege for the api Lambda (tech spec §15.8)', () => {
       // rds-db:connect as app_user and migrator, each in its own statement.
       const connects = bySid('DatabaseConnect');
       expect(connects).toHaveLength(3);
+      // The import role connects as app_user too, and may only read uploaded files.
+      expect(bySid('ImportDatabaseConnect')).toHaveLength(1);
+      expect(JSON.stringify(bySid('ImportDatabaseConnect')[0]?.['Resource'])).toContain(
+        '/app_user"',
+      );
+      expect(bySid('ReadImportFiles')).toHaveLength(1);
+      expect(bySid('ReadImportFiles')[0]?.['Action']).toBe('s3:GetObject');
+      expect(JSON.stringify(bySid('ReadImportFiles')[0]?.['Resource'])).toContain('/imports/*');
       const connectResources = connects.map((s) => JSON.stringify(s['Resource']));
       expect(connectResources.some((r) => r.includes('/app_user"'))).toBe(true);
       expect(connectResources.some((r) => r.includes('/migrator"'))).toBe(true);

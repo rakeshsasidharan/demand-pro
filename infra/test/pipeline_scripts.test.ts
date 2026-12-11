@@ -68,6 +68,7 @@ function freshState(): FakeState {
     functions: {
       'demandpro-dev-api': fn(),
       'demandpro-dev-auth': fn(),
+      'demandpro-dev-import': fn(),
       'demandpro-dev-migrate': fn(),
       'demandpro-dev-snapshot': fn(),
     },
@@ -171,7 +172,13 @@ describe('live_versions.sh', () => {
     writeState(state);
     const result = run('live_versions.sh', ['dev']);
     expect(result.status, result.output).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ api: '7', auth: '1', migrate: '1', snapshot: '1' });
+    expect(JSON.parse(result.stdout)).toEqual({
+      api: '7',
+      auth: '1',
+      import: '1',
+      migrate: '1',
+      snapshot: '1',
+    });
   });
 
   it('leaves out functions that have no alias yet, as on a first deploy', () => {
@@ -221,7 +228,7 @@ describe('release_lambdas.sh', () => {
     expect(result.status, result.output).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       sha: SHA_A,
-      versions: { api: '2', auth: '2', migrate: '2', snapshot: '2' },
+      versions: { api: '2', auth: '2', import: '2', migrate: '2', snapshot: '2' },
     });
     const state = readState();
     expect(state.functions['demandpro-dev-api']?.alias).toBe('2');
@@ -266,7 +273,7 @@ describe('upload_web.sh', () => {
     });
     expect(JSON.parse(objectText(`releases/${SHA_A}/manifest.json`))).toEqual({
       sha: SHA_A,
-      versions: { api: '2', auth: '2', migrate: '2', snapshot: '2' },
+      versions: { api: '2', auth: '2', import: '2', migrate: '2', snapshot: '2' },
     });
   });
 
@@ -449,7 +456,9 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8');
     expect(cdk).toContain('cdk deploy DemandPro-dev-*');
     expect(cdk).toContain('--require-approval never');
-    expect(cdk).toContain('liveVersions={"api":"1","auth":"1","migrate":"1","snapshot":"1"}');
+    expect(cdk).toContain(
+      'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1"}',
+    );
   });
 
   it('stops before the alias shift when the migration fails', () => {
