@@ -12,6 +12,7 @@ import { createIamPool, readIamDatabaseConfig } from './db/iam_pool';
 import { ImportJobRepository } from './import_jobs/import_job_repository';
 import type { Authorize, ImportRoutesOptions } from './import_jobs/import_routes';
 import { S3ImportObjectStore } from './import_jobs/s3_object_store';
+import { createSnapshotStore, type SnapshotStore } from './snapshot';
 import { RESUMING_HEADER, recordRequestDuration, reportColdStart } from './telemetry/emf_metrics';
 
 export const ORIGIN_VERIFY_HEADER = 'x-origin-verify';
@@ -85,11 +86,14 @@ export function buildLambdaApp(
   sessionAuth?: SessionAuthOptions,
   pool?: pg.Pool,
   imports: ImportRoutesOptions | undefined = importsFromEnvironment(pool),
+  snapshotStore?: SnapshotStore,
 ): FastifyInstance {
   const app = buildApp(
     { logger: { level: process.env['LOG_LEVEL'] ?? 'info' } },
     {
-      ...(pool === undefined ? {} : { pool }),
+      ...(pool === undefined
+        ? {}
+        : { pool, ...(snapshotStore === undefined ? {} : { snapshotStore }) }),
       ...(imports === undefined ? {} : { imports }),
     },
   );
@@ -127,11 +131,14 @@ export function createHandler(app: FastifyInstance) {
 }
 
 /** Entry point of the `api` Lambda behind API Gateway HTTP API (payload format 2.0). */
+const lambdaPool = createPoolFromEnvironment();
 export const handler = createHandler(
   buildLambdaApp(
     process.env['ORIGIN_VERIFY_SECRET'],
     undefined,
     loadSessionAuthOptions(process.env),
-    createPoolFromEnvironment(),
+    lambdaPool,
+    undefined,
+    lambdaPool === undefined ? undefined : createSnapshotStore(),
   ),
 );

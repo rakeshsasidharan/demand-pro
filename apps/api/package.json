@@ -7,10 +7,10 @@
   "exports": {
     ".": "./src/app.ts",
     "./cube": "./src/cube/index.ts",
+    "./snapshot": "./src/snapshot/index.ts",
     "./spread": "./src/spread/index.ts",
     "./import": "./src/import/index.ts",
-    "./db": "./src/db/local_database.ts",
-    "./snapshot": "./src/snapshot/index.ts"
+    "./db": "./src/db/local_database.ts"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",

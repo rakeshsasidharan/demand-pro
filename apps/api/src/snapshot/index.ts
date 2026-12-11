@@ -32,6 +32,7 @@ export {
 } from './snapshot_service';
 export {
   createSnapshotStore,
+  InMemorySnapshotStore,
   LocalDiskSnapshotStore,
   S3SnapshotStore,
   type SnapshotStore,

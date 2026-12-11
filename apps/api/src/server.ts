@@ -8,6 +8,7 @@ import { ImportService } from './import';
 import { ImportJobRepository } from './import_jobs/import_job_repository';
 import { ImportRunner } from './import_jobs/import_runner';
 import { LocalDiskObjectStore } from './import_jobs/object_store';
+import { createSnapshotStore } from './snapshot';
 
 const DEFAULT_PORT = 3000;
 const DEFAULT_HOST = '127.0.0.1';
@@ -38,6 +39,7 @@ const app = buildApp(
   { logger: true },
   {
     pool,
+    snapshotStore: createSnapshotStore(),
     imports: {
       jobs,
       store: importStore,

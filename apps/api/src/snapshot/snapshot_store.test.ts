@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createSnapshotStore,
+  InMemorySnapshotStore,
   LocalDiskSnapshotStore,
   S3SnapshotStore,
   type S3Like,
@@ -184,5 +185,36 @@ describe('createSnapshotStore', () => {
 
   it('refuses the local disk in production, where a missing bucket is a misconfiguration', () => {
     expect(() => createSnapshotStore({ NODE_ENV: 'production' })).toThrow(/SNAPSHOTS_BUCKET/);
+  });
+});
+
+describe('InMemorySnapshotStore', () => {
+  it('stores objects and returns them with a changing tag', async () => {
+    const store = new InMemorySnapshotStore();
+    expect(await store.get('a/b')).toBeUndefined();
+    expect(await store.put('a/b', 'one')).toBe(true);
+    const first = await store.get('a/b');
+    expect(first?.body.toString()).toBe('one');
+    expect(await store.put('a/b', Buffer.from('two'))).toBe(true);
+    const second = await store.get('a/b');
+    expect(second?.body.toString()).toBe('two');
+    expect(second?.etag).not.toBe(first?.etag);
+  });
+
+  it('honours the conditional writes like S3', async () => {
+    const store = new InMemorySnapshotStore();
+    expect(await store.put('k', 'x', { ifAbsent: true })).toBe(true);
+    expect(await store.put('k', 'y', { ifAbsent: true })).toBe(false);
+    const tag = (await store.get('k'))?.etag as string;
+    expect(await store.put('k', 'z', { ifMatch: 'stale' })).toBe(false);
+    expect(await store.put('k', 'z', { ifMatch: tag })).toBe(true);
+    expect((await store.get('k'))?.body.toString()).toBe('z');
+    expect(await store.put('missing', 'z', { ifMatch: tag })).toBe(false);
+  });
+
+  it('refuses keys that could leave the store', () => {
+    const store = new InMemorySnapshotStore();
+    expect(() => store.put('../x', 'y')).toThrow(RangeError);
+    expect(() => store.get('a//b')).toThrow(RangeError);
   });
 });
