@@ -1,12 +1,12 @@
 import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type { CellMeta, CellQuery, CellQueryResult } from '@demandpro/domain';
-import type { DimensionIndex } from '@demandpro/hierarchy';
 import type pg from 'pg';
 import type { LoadedCube } from '../cube';
 import { describeEditability } from '../spread';
+import { allowedLevelsOf, closedPrefix, tupleFor } from './cell_scope';
+import type { CubeProvider } from './cube_provider';
 import { CellRequestError } from './errors';
-import { CubeRegistry } from './cube_registry';
-import { loadQueryContext, type QueryContext, type QueryMeasure } from './query_context';
+import { ModelContextCache, type QueryContext, type QueryMeasure } from './query_context';
 
 interface Versions {
   readonly model: number;
@@ -20,17 +20,19 @@ interface Versions {
  * is the one at the member tuple of the dimensions it has.
  */
 export class CellQueryService {
-  private context: QueryContext | undefined;
-  private contextLoading: Promise<QueryContext> | undefined;
+  private readonly contexts: ModelContextCache;
 
-  private readonly cubes: CubeRegistry;
-
-  /** `registry` holds the custom aggregators the model's measures may name. */
+  /**
+   * `cubes` is shared with the edit service, so an edit committed on this instance is visible to
+   * the next query at once. `registry` holds the custom aggregators the measures may name.
+   */
   constructor(
     private readonly pool: pg.Pool,
+    private readonly cubes: CubeProvider,
     private readonly registry?: AggregatorRegistry,
+    contexts?: ModelContextCache,
   ) {
-    this.cubes = new CubeRegistry(pool, registry);
+    this.contexts = contexts ?? new ModelContextCache(pool);
   }
 
   private async currentVersions(scenarioId: string): Promise<Versions | undefined> {
@@ -46,21 +48,6 @@ export class CellQueryService {
     return { model: Number(row.model), scenario: Number(row.scenario) };
   }
 
-  private async contextFor(modelVersion: number): Promise<QueryContext> {
-    if (this.context?.modelVersion === modelVersion) {
-      return this.context;
-    }
-    this.contextLoading ??= loadQueryContext(this.pool)
-      .then((context) => {
-        this.context = context;
-        return context;
-      })
-      .finally(() => {
-        this.contextLoading = undefined;
-      });
-    return this.contextLoading;
-  }
-
   async query(query: CellQuery): Promise<CellQueryResult> {
     if (!/^[1-9]\d{0,17}$/.test(query.scenarioId)) {
       throw new CellRequestError(404, 'not_found', `Scenario "${query.scenarioId}" does not exist`);
@@ -69,7 +56,7 @@ export class CellQueryService {
     if (versions === undefined) {
       throw new CellRequestError(404, 'not_found', `Scenario "${query.scenarioId}" does not exist`);
     }
-    const context = await this.contextFor(versions.model);
+    const context = await this.contexts.get(versions.model);
     const worksheet = context.worksheets.get(query.worksheetId);
     if (worksheet === undefined) {
       throw new CellRequestError(
@@ -83,7 +70,10 @@ export class CellQueryService {
     const measures = query.measureIds.map((id) => context.measures.get(id) as QueryMeasure);
     const loadedByCube = new Map<string, LoadedCube>();
     for (const cubeId of new Set(measures.map((measure) => measure.cubeId))) {
-      loadedByCube.set(cubeId, await this.cubes.get(cubeId, query.scenarioId, versions));
+      loadedByCube.set(
+        cubeId,
+        (await this.cubes.acquire({ cubeId, scenarioId: query.scenarioId })).loaded,
+      );
     }
     const first = loadedByCube.values().next().value as LoadedCube | undefined;
     if (first === undefined) {
@@ -178,63 +168,4 @@ export class CellQueryService {
       }
     });
   }
-}
-
-/** The number of leading weeks that are closed (D13: closed weeks always form a prefix). */
-function closedPrefix(time: DimensionIndex, closedWeekIds: ReadonlySet<string>): number {
-  const weekIdAt: string[] = [];
-  for (let member = 0; member < time.size; member++) {
-    if (time.isLeaf[member] === 1) {
-      weekIdAt[time.leafLo[member] as number] = time.ids[member] as string;
-    }
-  }
-  let count = 0;
-  while (count < weekIdAt.length && closedWeekIds.has(weekIdAt[count] as string)) {
-    count += 1;
-  }
-  return count;
-}
-
-/** One member index per cube dimension: the row member, else the slicer, else the root "All". */
-function tupleFor(
-  loaded: LoadedCube,
-  rowMembers: Readonly<Record<string, string>>,
-  slicers: Readonly<Record<string, string>>,
-): number[] {
-  return loaded.structure.dimensionIds.map((dimensionId, d) => {
-    const index = loaded.structure.dimensions[d] as DimensionIndex;
-    const memberId = rowMembers[dimensionId] ?? slicers[dimensionId];
-    if (memberId === undefined) {
-      return index.roots[0] as number;
-    }
-    const member = index.idToIndex.get(memberId);
-    if (member === undefined) {
-      throw new CellRequestError(
-        400,
-        'validation_error',
-        `Member "${memberId}" does not belong to dimension "${dimensionId}"`,
-      );
-    }
-    return member;
-  });
-}
-
-/** `editableLevels` resolved from level ids to the level indexes the cube uses. */
-function allowedLevelsOf(
-  measure: QueryMeasure,
-  context: QueryContext,
-): Record<string, ReadonlySet<number>> | undefined {
-  if (measure.editableLevels === undefined) {
-    return undefined;
-  }
-  return Object.fromEntries(
-    Object.entries(measure.editableLevels).map(([dimensionId, levelIds]) => [
-      dimensionId,
-      new Set(
-        levelIds
-          .map((id) => context.levelIndexById.get(id))
-          .filter((level): level is number => level !== undefined),
-      ),
-    ]),
-  );
 }

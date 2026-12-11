@@ -102,7 +102,7 @@ describe.each(ENVIRONMENT_NAMES)('%s resource naming and tags', (env) => {
   it('tags the Lambda functions, the Aurora cluster, the buckets and the VPC', () => {
     const tag = Match.arrayWith([{ Key: ENVIRONMENT_TAG, Value: env }]);
     const app = templateFor(stacks, env, 'app');
-    for (const name of ['api', 'migrate']) {
+    for (const name of ['api', 'auth', 'import', 'migrate', 'snapshot']) {
       app.hasResourceProperties('AWS::Lambda::Function', {
         FunctionName: `demandpro-${env}-${name}`,
         Tags: tag,

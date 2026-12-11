@@ -7,7 +7,7 @@
 
 # Short names of every Lambda that has a `live` alias. A test fails when this list and the
 # CDK app disagree, so a function added in a later issue cannot silently skip the alias shift.
-DEMANDPRO_FUNCTIONS=(api auth migrate)
+DEMANDPRO_FUNCTIONS=(api auth import migrate snapshot)
 
 AWS="${AWS:-aws}"
 APP_REGION="${AWS_REGION:-us-west-2}"

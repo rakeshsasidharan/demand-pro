@@ -105,6 +105,21 @@ workflows with actionlint and, on pull requests, shows a `cdk diff` against dev.
 deploys dev through `.github/workflows/deploy.yml`; prod follows after approval. See
 [infra/README.md](infra/README.md).
 
+## Imports
+
+Admins upload CSV files for the importer (`members`, `intersections`, `values`) without sending
+them through API Gateway:
+
+1. `POST /api/admin/imports` with `{ type, fileName, sizeBytes }` (plus `cubeCode` for
+   `intersections` and `values`) creates an `import_job` and returns `{ importId, uploadUrl }`.
+   Files over 500 MiB are refused up front with guidance to split them.
+2. The browser `PUT`s the file to `uploadUrl`. In AWS this is a presigned S3 URL (15 minutes);
+   S3 then starts the `import` Lambda. Locally it is `PUT /api/admin/imports/:id/upload` on the
+   API, which writes the file to `.local/imports` (`IMPORTS_DIR` overrides) and runs the same
+   service in the background.
+3. Poll `GET /api/admin/imports/:id` for `status` (`pending`, `running`, `succeeded`, `failed`)
+   and the report with row-numbered problems.
+
 ## Repository layout
 
 ```

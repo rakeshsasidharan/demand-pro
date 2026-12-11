@@ -16,6 +16,16 @@ const functions = [
   },
   { name: 'auth', entry: '../auth/src/lambda_entry.ts', extraFiles: [] },
   {
+    name: 'import',
+    entry: 'src/import_lambda.ts',
+    extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
+  },
+  {
+    name: 'snapshot',
+    entry: 'src/snapshot_lambda.ts',
+    extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
+  },
+  {
     name: 'migrate',
     entry: 'src/migrate.ts',
     extraFiles: [
