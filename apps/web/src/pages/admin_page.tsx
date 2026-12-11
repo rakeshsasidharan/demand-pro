@@ -1,29 +1,23 @@
 import { Link } from 'react-router';
 
-const COMING_SOON = ['Time', 'Cubes and intersections', 'Worksheets', 'Scenarios'] as const;
+const AREAS = [
+  { to: '/admin/dimensions', label: 'Dimensions and members' },
+  { to: '/admin/time', label: 'Time' },
+  { to: '/admin/cubes', label: 'Cubes and intersections' },
+  { to: '/admin/measures', label: 'Measures' },
+  { to: '/admin/worksheets', label: 'Worksheets' },
+  { to: '/admin/scenarios', label: 'Scenarios' },
+] as const;
 
 export function AdminPage() {
   return (
     <section aria-labelledby="admin-heading">
       <h2 id="admin-heading">Model administration</h2>
       <ul aria-label="Admin areas">
-        <li>
-          <Link to="/admin/dimensions">Dimensions and members</Link>
-        </li>
-        <li>
-          <Link to="/admin/time">Time</Link>
-        </li>
-        <li>
-          <Link to="/admin/cubes">Cubes and intersections</Link>
-        </li>
-        <li>
-          <Link to="/admin/measures">Measures</Link>
-        </li>
-      </ul>
-      <p role="note">The other admin screens are coming soon. They will cover:</p>
-      <ul>
-        {COMING_SOON.map((area) => (
-          <li key={area}>{area}</li>
+        {AREAS.map((area) => (
+          <li key={area.to}>
+            <Link to={area.to}>{area.label}</Link>
+          </li>
         ))}
       </ul>
     </section>

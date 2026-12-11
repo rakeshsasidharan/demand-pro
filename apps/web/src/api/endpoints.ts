@@ -8,7 +8,12 @@ import {
   WorksheetSchema,
   type CellQuery,
   type CreateCube,
+  type CopyScenario,
   type CreateDimension,
+  type CreateScenario,
+  type CreateWorksheet,
+  type UpdateScenario,
+  type UpdateWorksheet,
   type CreateMeasure,
   type UpdateMeasure,
   type GenerateIntersections,
@@ -86,6 +91,38 @@ export function createEndpoints(client: ApiClient) {
         signal,
       ),
     admin: {
+      createWorksheet: (body: CreateWorksheet) =>
+        client.postJson('/api/admin/worksheets', body, MutatedSchema),
+      updateWorksheet: (id: string, body: UpdateWorksheet) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/worksheets/${encodeURIComponent(id)}`,
+          body,
+          MutatedSchema,
+        ),
+      deleteWorksheet: (id: string) =>
+        client.sendJson(
+          'DELETE',
+          `/api/admin/worksheets/${encodeURIComponent(id)}`,
+          undefined,
+          MutatedSchema,
+        ),
+      createScenario: (body: CreateScenario) =>
+        client.postJson('/api/admin/scenarios', body, MutatedSchema),
+      updateScenario: (id: string, body: UpdateScenario) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/scenarios/${encodeURIComponent(id)}`,
+          body,
+          MutatedSchema,
+        ),
+      /** `POST /admin/scenarios/:id:copy`: a new scenario holding the source's values. */
+      copyScenario: (id: string, body: CopyScenario) =>
+        client.postJson(
+          `/api/admin/scenarios/${encodeURIComponent(id)}::copy`,
+          body,
+          MutatedSchema,
+        ),
       createMeasure: (body: CreateMeasure) =>
         client.postJson('/api/admin/measures', body, MutatedSchema),
       updateMeasure: (id: string, body: UpdateMeasure) =>
