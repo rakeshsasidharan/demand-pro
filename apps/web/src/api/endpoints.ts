@@ -10,6 +10,7 @@ import {
   type CreateLevel,
   type CreateMember,
   type ReorderMembers,
+  type TimeConfiguration,
   type UpdateDimension,
   type UpdateMember,
 } from '@demandpro/domain';
@@ -63,6 +64,9 @@ export function createEndpoints(client: ApiClient) {
         signal,
       ),
     admin: {
+      /** `PUT /admin/time-configuration` (§8.1): configuration, horizon and closed-through date. */
+      updateTimeConfiguration: (config: TimeConfiguration) =>
+        client.sendJson('PUT', '/api/admin/time-configuration', config, MutatedSchema),
       createDimension: (body: CreateDimension) =>
         client.postJson('/api/admin/dimensions', body, MutatedSchema),
       updateDimension: (id: string, body: UpdateDimension) =>
