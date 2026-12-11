@@ -1,12 +1,21 @@
 import { Match } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
-import { ENVIRONMENT_NAMES, environmentConfig } from '../lib/config';
-import { synthesise, TEST_HOSTED_ZONE_ID, templateFor } from './test_app';
+import { Duration, Stack } from 'aws-cdk-lib';
+import { RetentionDays } from 'aws-cdk-lib/aws-logs';
+import { ENVIRONMENT_NAMES, environmentConfig, LAMBDA_MAX_MEMORY_MB } from '../lib/config';
+import { DemandProFunction } from '../lib/constructs/demandpro_function';
+import {
+  allTemplates,
+  createBundleDirectory,
+  synthesise,
+  TEST_HOSTED_ZONE_ID,
+  templateFor,
+} from './test_app';
 
 const { stacks } = synthesise();
+const SNAPSHOT_MEMORY = { prod: 3008, dev: 2048 } as const;
 const SIZES = {
-  prod: { memory: 4096, concurrency: 10, rate: 50, burst: 100, retention: 30 },
-  staging: { memory: 4096, concurrency: 5, rate: 20, burst: 40, retention: 14 },
+  prod: { memory: 3008, concurrency: 10, rate: 50, burst: 100, retention: 30 },
   dev: { memory: 2048, concurrency: 3, rate: 20, burst: 40, retention: 7 },
 } as const;
 
@@ -14,22 +23,26 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines the api, import and migrate Lambdas, with no stub handlers, auth or snapshot', () => {
+  it('defines the api, auth, import, migrate and snapshot Lambdas, with no stub handlers', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
       .sort();
     expect(names).toEqual([
       `demandpro-${env}-api`,
+      `demandpro-${env}-auth`,
       `demandpro-${env}-import`,
       `demandpro-${env}-migrate`,
+      `demandpro-${env}-snapshot`,
     ]);
-    expect(JSON.stringify(app.toJSON())).not.toMatch(/-(auth|snapshot)"/);
   });
 
   it('starts the import Lambda from S3 ObjectCreated on imports/ and nothing else', () => {
-    // The notification lives in this stack, on the re-imported imports bucket.
-    const notifications = Object.values(app.findResources('Custom::S3BucketNotifications'));
+    // The notification lives in this stack, on the re-imported imports bucket. The snapshots
+    // bucket has its own notification (#43).
+    const notifications = Object.values(app.findResources('Custom::S3BucketNotifications')).filter(
+      (resource) => JSON.stringify(resource.Properties).includes('"imports/"'),
+    );
     expect(notifications).toHaveLength(1);
     const configuration = notifications[0]?.Properties.NotificationConfiguration as {
       LambdaFunctionConfigurations: Array<Record<string, unknown>>;
@@ -82,7 +95,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(3);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(5);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
@@ -108,6 +121,102 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     });
   });
 
+  it('sizes the snapshot Lambda from tech spec §15.5, in the VPC, two at a time', () => {
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `demandpro-${env}-snapshot`,
+      MemorySize: SNAPSHOT_MEMORY[env],
+      Timeout: 300,
+      ReservedConcurrentExecutions: 2,
+      Handler: 'index.handler',
+      Environment: {
+        Variables: Match.objectLike({
+          DB_USER: 'app_user',
+          DB_NAME: 'demandpro',
+          SNAPSHOTS_BUCKET: Match.anyValue(),
+        }),
+      },
+      VpcConfig: Match.objectLike({ SubnetIds: Match.anyValue() }),
+    });
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `demandpro-${env}-api`,
+      Environment: { Variables: Match.objectLike({ SNAPSHOTS_BUCKET: Match.anyValue() }) },
+    });
+  });
+
+  it('starts the snapshot Lambda from objects created under snapshot-requests/ only', () => {
+    app.hasResourceProperties('Custom::S3BucketNotifications', {
+      NotificationConfiguration: {
+        LambdaFunctionConfigurations: [
+          Match.objectLike({
+            Events: ['s3:ObjectCreated:*'],
+            Filter: {
+              Key: { FilterRules: [{ Name: 'prefix', Value: 'snapshot-requests/' }] },
+            },
+            // The live alias, so the pipeline's alias shift controls which code runs.
+            LambdaFunctionArn: Match.objectLike({
+              Ref: Match.stringLikeRegexp('SnapshotLiveAlias'),
+            }),
+          }),
+        ],
+      },
+    });
+    app.hasResourceProperties('AWS::Lambda::Permission', {
+      Action: 'lambda:InvokeFunction',
+      Principal: 's3.amazonaws.com',
+    });
+    // The bucket itself stays in DataStack: no second stack ever depends on this one.
+    expect(Object.keys(app.findResources('AWS::S3::Bucket'))).toHaveLength(0);
+  });
+
+  it('runs the auth Lambda outside the VPC with the spec sizing and its own configuration', () => {
+    const auth = Object.values(app.findResources('AWS::Lambda::Function')).find(
+      (fn) => fn.Properties.FunctionName === `demandpro-${env}-auth`,
+    );
+    expect(auth?.Properties).toMatchObject({
+      MemorySize: 256,
+      Timeout: 10,
+      ReservedConcurrentExecutions: env === 'prod' ? 5 : 2,
+      Architectures: ['arm64'],
+      Environment: {
+        Variables: {
+          AUTH_MODE: 'session',
+          APP_ORIGIN: `https://${environmentConfig(env).hostname}`,
+          ACCESS_PARAMETER_PATH: `/demandpro/${env}/access`,
+        },
+      },
+    });
+    const variables = auth?.Properties.Environment.Variables as Record<string, unknown>;
+    for (const name of ['GOOGLE_SECRET_ARN', 'SESSION_KEY_SECRET_ARN', 'ORIGIN_VERIFY_SECRET']) {
+      expect(variables[name]).toBeDefined();
+    }
+    expect(auth?.Properties).not.toHaveProperty('VpcConfig');
+  });
+
+  it('gives the api Lambda the public session key and app origin, never the secrets', () => {
+    const api = Object.values(app.findResources('AWS::Lambda::Function')).find(
+      (fn) => fn.Properties.FunctionName === `demandpro-${env}-api`,
+    );
+    const variables = api?.Properties.Environment.Variables as Record<string, unknown>;
+    expect(variables['APP_ORIGIN']).toBe(`https://${environmentConfig(env).hostname}`);
+    // A dynamic reference to the parameter, resolved at deploy time.
+    expect(JSON.stringify(variables['SESSION_PUBLIC_KEY'])).toContain('{{resolve:ssm:');
+    expect(
+      Object.keys(variables).filter((name) => /GOOGLE|SIGNING|SESSION_KEY/.test(name)),
+    ).toEqual([]);
+  });
+
+  it('creates the session public key parameter empty and retained', () => {
+    app.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: `/demandpro/${env}/session-public-key`,
+      Type: 'String',
+      Value: 'UNSET',
+    });
+    const parameter = Object.values(app.findResources('AWS::SSM::Parameter')).find(
+      (resource) => resource.Properties.Name === `/demandpro/${env}/session-public-key`,
+    );
+    expect(parameter?.DeletionPolicy).toBe('Retain');
+  });
+
   it('retains log groups with the environment retention', () => {
     app.hasResourceProperties('AWS::Logs::LogGroup', {
       LogGroupName: `/aws/lambda/demandpro-${env}-api`,
@@ -115,13 +224,14 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     });
   });
 
-  it('throttles the HTTP API and routes only /api/{proxy+}', () => {
+  it('throttles the HTTP API and routes only /api/{proxy+} and /auth/{proxy+}', () => {
     app.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       StageName: '$default',
       DefaultRouteSettings: { ThrottlingRateLimit: size.rate, ThrottlingBurstLimit: size.burst },
     });
-    app.resourceCountIs('AWS::ApiGatewayV2::Route', 1);
+    app.resourceCountIs('AWS::ApiGatewayV2::Route', 2);
     app.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: 'ANY /api/{proxy+}' });
+    app.hasResourceProperties('AWS::ApiGatewayV2::Route', { RouteKey: 'ANY /auth/{proxy+}' });
   });
 
   it('serves the web bucket through OAC and /api/* through the origin-verify header', () => {
@@ -134,6 +244,11 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
         CacheBehaviors: [
           Match.objectLike({
             PathPattern: '/api/*',
+            ViewerProtocolPolicy: 'https-only',
+            AllowedMethods: ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'],
+          }),
+          Match.objectLike({
+            PathPattern: '/auth/*',
             ViewerProtocolPolicy: 'https-only',
             AllowedMethods: ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'POST', 'DELETE'],
           }),
@@ -255,5 +370,58 @@ describe('ObservabilityStack', () => {
       { Protocol: 'email', Endpoint: 'alerts@example.com' },
     );
     templateFor(stacks, 'prod', 'observability').resourceCountIs('AWS::SNS::Subscription', 0);
+  });
+});
+
+describe('Lambda memory limit (#84)', () => {
+  it('is the account limit of 3008 MB', () => {
+    expect(LAMBDA_MAX_MEMORY_MB).toBe(3008);
+  });
+
+  it('keeps every Lambda in every stack at or below the limit', () => {
+    const sizes: number[] = [];
+    for (const template of allTemplates(stacks)) {
+      for (const fn of Object.values(template.findResources('AWS::Lambda::Function'))) {
+        sizes.push(Number(fn.Properties.MemorySize ?? 128));
+      }
+    }
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const size of sizes) {
+      expect(size).toBeLessThanOrEqual(LAMBDA_MAX_MEMORY_MB);
+    }
+  });
+
+  it('configures every environment within the limit', () => {
+    for (const env of ENVIRONMENT_NAMES) {
+      const config = environmentConfig(env);
+      expect(config.api.memoryMb).toBeLessThanOrEqual(LAMBDA_MAX_MEMORY_MB);
+      expect(config.migrate.memoryMb).toBeLessThanOrEqual(LAMBDA_MAX_MEMORY_MB);
+    }
+  });
+
+  describe('DemandProFunction', () => {
+    const codeDirectory = `${createBundleDirectory()}/api`;
+    const build = (memoryMb: number): DemandProFunction =>
+      new DemandProFunction(new Stack(), 'Fn', {
+        environmentName: 'dev',
+        functionName: 'api',
+        codeDirectory,
+        memoryMb,
+        timeout: Duration.seconds(29),
+        reservedConcurrency: 1,
+        logRetention: RetentionDays.ONE_WEEK,
+      });
+
+    it('accepts the limit itself', () => {
+      expect(() => build(LAMBDA_MAX_MEMORY_MB)).not.toThrow();
+    });
+
+    it.each([3009, 4096, 10240])('rejects %i MB at synth, before any deploy', (memoryMb) => {
+      expect(() => build(memoryMb)).toThrow(/demandpro-dev-api: memoryMb .* 128 to 3008/);
+    });
+
+    it.each([0, 127, 1024.5])('rejects %s MB as an invalid Lambda size', (memoryMb) => {
+      expect(() => build(memoryMb)).toThrow(/must be a whole number/);
+    });
   });
 });

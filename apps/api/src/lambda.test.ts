@@ -169,10 +169,20 @@ describe('admin import endpoints in the api Lambda', () => {
   const body = JSON.stringify({ type: 'members', fileName: 'm.csv', sizeBytes: 1 });
 
   it('are not registered without an imports bucket', async () => {
-    const app = buildLambdaApp(undefined, () => undefined, {});
-    const response = await app.inject({ method: 'POST', url: '/api/admin/imports', payload: body });
-    expect(response.statusCode).toBe(404);
-    await app.close();
+    const previous = process.env['IMPORTS_BUCKET'];
+    delete process.env['IMPORTS_BUCKET'];
+    try {
+      const app = buildLambdaApp(undefined, () => undefined);
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/admin/imports',
+        payload: body,
+      });
+      expect(response.statusCode).toBe(404);
+      await app.close();
+    } finally {
+      if (previous !== undefined) process.env['IMPORTS_BUCKET'] = previous;
+    }
   });
 
   it('stay closed until admin authorization exists', async () => {

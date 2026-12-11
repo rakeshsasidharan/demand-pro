@@ -1,5 +1,8 @@
+import { createAuthHandlerFromEnv } from '@demandpro/auth/handler';
 import { join } from 'node:path';
 import { buildApp } from './app';
+import { registerAuthRoutes } from './auth/auth_routes';
+import { loadSessionAuthOptions, registerSessionAuth } from './auth/session_auth';
 import { createLocalPool } from './db/local_database';
 import { ImportService } from './import';
 import { ImportJobRepository } from './import_jobs/import_job_repository';
@@ -29,11 +32,12 @@ const importStore = new LocalDiskObjectStore(importsDirectory, (key) => {
   return `/api/admin/imports/${jobId}/upload`;
 });
 
-// Local mode: no sign-in exists, so every caller is the local admin. The server listens on
-// 127.0.0.1 by default; never expose it elsewhere.
+// Local mode: the admin role check (#19) does not exist yet, so every caller may import, as
+// the local admin. The server listens on 127.0.0.1 by default; never expose it elsewhere.
 const app = buildApp(
   { logger: true },
   {
+    pool,
     imports: {
       jobs,
       store: importStore,
@@ -51,6 +55,17 @@ const app = buildApp(
     },
   },
 );
+
+// Local development signs in a fixed dev user (AUTH_MODE=dev, refused in production). The same
+// auth handler the Lambda runs serves /auth/*, and Vite proxies /api and /auth here.
+const authEnv = {
+  AUTH_MODE: 'dev',
+  APP_ORIGIN: 'http://localhost:5173',
+  ...process.env,
+};
+const sessionAuth = loadSessionAuthOptions(authEnv);
+if (sessionAuth !== undefined) registerSessionAuth(app, sessionAuth);
+registerAuthRoutes(app, createAuthHandlerFromEnv(authEnv));
 
 try {
   await app.listen({

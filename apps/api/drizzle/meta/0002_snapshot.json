@@ -1,5 +1,5 @@
 {
-  "id": "3908f4c3-926a-4798-846f-a2bc17b04e71",
+  "id": "a9119990-dca4-45dc-8d90-262632338428",
   "prevId": "1dc2678b-9847-44ef-bbfd-4c3e2b77eecb",
   "version": "7",
   "dialect": "postgresql",
@@ -964,12 +964,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "params": {
-          "name": "params",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "status": {
           "name": "status",
           "type": "text",
@@ -1045,13 +1039,117 @@
           "name": "import_job_status_check",
           "value": "\"import_job\".\"status\" IN ('pending', 'running', 'succeeded', 'failed')"
         },
-        "import_job_params_object": {
-          "name": "import_job_params_object",
-          "value": "\"import_job\".\"params\" IS NULL OR jsonb_typeof(\"import_job\".\"params\") = 'object'"
-        },
         "import_job_report_object": {
           "name": "import_job_report_object",
           "value": "\"import_job\".\"report\" IS NULL OR jsonb_typeof(\"import_job\".\"report\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.model_change": {
+      "name": "model_change",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "model_version": {
+          "name": "model_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "user": {
+          "name": "user",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entity": {
+          "name": "entity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summary": {
+          "name": "summary",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "model_change_version_idx": {
+          "name": "model_change_version_idx",
+          "columns": [
+            {
+              "expression": "model_version",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "model_change_entity_idx": {
+          "name": "model_change_entity_idx",
+          "columns": [
+            {
+              "expression": "entity",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "model_change_action_check": {
+          "name": "model_change_action_check",
+          "value": "\"model_change\".\"action\" IN ('create', 'update', 'delete', 'copy', 'generate')"
+        },
+        "model_change_summary_object": {
+          "name": "model_change_summary_object",
+          "value": "jsonb_typeof(\"model_change\".\"summary\") = 'object'"
         }
       },
       "isRLSEnabled": false

@@ -28,6 +28,7 @@ describe('schema definition', () => {
       'intersection',
       'measure',
       'member',
+      'model_change',
       'model_version',
       'planning_value',
       'scenario',
@@ -42,7 +43,9 @@ describe('schema definition', () => {
   });
 
   it('is fully described by the committed migrations (run `pnpm --filter @demandpro/api db:generate` after a schema change)', () => {
-    const sql = readFileSync(join(MIGRATIONS_FOLDER, '0000_schema.sql'), 'utf8');
+    const sql = ['0000_schema.sql', '0002_model_change_log.sql']
+      .map((file) => readFileSync(join(MIGRATIONS_FOLDER, file), 'utf8'))
+      .join('\n');
     const created = [...sql.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1]).sort();
     expect(created).toEqual(tables.map((table) => getTableConfig(table).name).sort());
   });
@@ -56,7 +59,8 @@ describe('schema definition', () => {
     expect(journal.entries.map((entry) => entry.tag)).toEqual([
       '0000_schema',
       '0001_integrity_triggers',
-      '0002_import_job_params',
+      '0002_model_change_log',
+      '0003_import_job_params',
     ]);
     for (const entry of journal.entries) {
       expect(() => readFileSync(join(MIGRATIONS_FOLDER, `${entry.tag}.sql`), 'utf8')).not.toThrow();
