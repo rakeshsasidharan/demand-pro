@@ -23,6 +23,8 @@ export const CellEditRequestSchema = z.strictObject({
     .max(MAX_EDITS_PER_REQUEST, `at most ${MAX_EDITS_PER_REQUEST} edits per request`),
   /** Optional dry run: validate and report without committing (spec §8.4 consumers). */
   dryRun: z.boolean().optional(),
+  /** Where the batch came from, recorded in the audit trail. Default `ui`. */
+  source: z.enum(['ui', 'paste']).optional(),
 });
 export type CellEditRequest = z.infer<typeof CellEditRequestSchema>;
 

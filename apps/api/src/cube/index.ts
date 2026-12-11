@@ -1,4 +1,15 @@
-export { loadScenarioCube, normalizeAggregation, type LoadedCube } from './load_from_db';
+export {
+  inSnapshotTransaction,
+  loadScenarioCube,
+  loadScenarioCubeFromSnapshot,
+  normalizeAggregation,
+  readCubeShape,
+  weekIndexByPeriod,
+  type CubeShape,
+  type CubeTarget,
+  type LoadedCube,
+  type SnapshotValues,
+} from './load_from_db';
 export { LruCache } from './lru';
 export {
   ScenarioCube,

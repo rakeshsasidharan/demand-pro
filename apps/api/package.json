@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/app.ts",
     "./cube": "./src/cube/index.ts",
+    "./snapshot": "./src/snapshot/index.ts",
     "./spread": "./src/spread/index.ts",
     "./import": "./src/import/index.ts",
     "./db": "./src/db/local_database.ts"
@@ -19,7 +20,9 @@
     "db:seed": "tsx src/db/seed/seed_cli.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1187.0",
     "@aws-sdk/rds-signer": "^3.1182.0",
+    "@aws-sdk/s3-request-presigner": "^3.1187.0",
     "@demandpro/aggregation": "workspace:*",
     "@demandpro/auth": "workspace:*",
     "@demandpro/calendar": "workspace:*",
@@ -39,6 +42,7 @@
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
     "@types/pg-copy-streams": "^1.2.5",
+    "aws-sdk-client-mock": "^4.1.0",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15"

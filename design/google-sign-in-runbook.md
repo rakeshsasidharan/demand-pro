@@ -1,11 +1,11 @@
 # Google sign-in setup runbook
 
 Per-environment setup for the auth Lambda (tech spec §15.4 and §15.13). Run it once for each of
-`dev`, `staging` and `prod`. Nothing here is committed: the Google client secret, the session
+`dev` and `prod`. Nothing here is committed: the Google client secret, the session
 signing key and the email lists live in AWS only.
 
-Replace `<env>` with `dev`, `staging` or `prod`, and `<host>` with the environment hostname
-(`demandpro.rpillai.dev` for prod, `<env>.demandpro.rpillai.dev` otherwise). Use the AWS region
+Replace `<env>` with `dev` or `prod`, and `<host>` with the environment hostname
+(`demandpro.rpillai.dev` for prod, `dev.demandpro.rpillai.dev` for dev). Use the AWS region
 the stacks are deployed to (`us-west-2`).
 
 ## 1. Deploy the stacks once

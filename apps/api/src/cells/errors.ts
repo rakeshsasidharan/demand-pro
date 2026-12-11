@@ -1,8 +1,8 @@
 /** A cell request the API rejects, mapped to `{ error: { code, message } }`. */
 export class CellRequestError extends Error {
   constructor(
-    readonly statusCode: 400 | 404,
-    readonly code: 'validation_error' | 'not_found',
+    readonly statusCode: 400 | 404 | 409,
+    readonly code: 'validation_error' | 'not_found' | 'model_changed',
     message: string,
   ) {
     super(message);

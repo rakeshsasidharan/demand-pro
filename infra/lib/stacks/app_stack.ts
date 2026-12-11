@@ -31,7 +31,8 @@ import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk
 import type { IDatabaseCluster } from 'aws-cdk-lib/aws-rds';
 import { AaaaRecord, ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
 import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
-import { Bucket, BucketPolicy, type IBucket } from 'aws-cdk-lib/aws-s3';
+import { Bucket, BucketPolicy, EventType, type IBucket } from 'aws-cdk-lib/aws-s3';
+import { LambdaDestination } from 'aws-cdk-lib/aws-s3-notifications';
 import { CfnSecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { StringListParameter, StringParameter } from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
@@ -43,6 +44,9 @@ import { DATABASE_NAME } from './data_stack';
 /** Database users the Lambdas connect as through IAM authentication (tech spec §15.8). */
 export const API_DB_USER = 'app_user';
 export const MIGRATE_DB_USER = 'migrator';
+
+/** Uploads under this prefix start the import Lambda. */
+export const IMPORTS_PREFIX = 'imports/';
 
 /** Placeholder stored in the access allowlists until the owner edits them (fails closed). */
 export const ALLOWLIST_PLACEHOLDER = 'UNSET';
@@ -83,6 +87,8 @@ export class AppStack extends Stack {
   public readonly apiFunction: DemandProFunction;
   public readonly authFunction: DemandProFunction;
   public readonly migrateFunction: DemandProFunction;
+  public readonly importFunction: DemandProFunction;
+  public readonly snapshotFunction: DemandProFunction;
   public readonly originVerifySecret: Secret;
 
   public constructor(scope: Construct, id: string, props: AppStackProps) {
@@ -144,6 +150,14 @@ export class AppStack extends Stack {
       DB_NAME: DATABASE_NAME,
     };
     const vpcPlacement = { vpc: props.vpc, securityGroup: props.lambdaSecurityGroup };
+    // Without s3:ListBucket, S3 answers 403 instead of 404 for a missing key, so a cold start
+    // could not tell "no snapshot yet" from "access denied". Limited to the snapshots prefix.
+    const listSnapshots = new PolicyStatement({
+      sid: 'ListSnapshots',
+      actions: ['s3:ListBucket'],
+      resources: [props.snapshotsBucket.bucketArn],
+      conditions: { StringLike: { 's3:prefix': ['snapshots/*'] } },
+    });
 
     this.apiFunction = new DemandProFunction(this, 'Api', {
       environmentName: envName,
@@ -187,6 +201,7 @@ export class AppStack extends Stack {
           actions: ['s3:GetObject'],
           resources: [props.snapshotsBucket.arnForObjects('snapshots/*')],
         }),
+        listSnapshots,
         new PolicyStatement({
           sid: 'RequestSnapshots',
           actions: ['s3:PutObject'],
@@ -203,11 +218,11 @@ export class AppStack extends Stack {
     this.authFunction = new DemandProFunction(this, 'Auth', {
       environmentName: envName,
       functionName: 'auth',
+      pinnedLiveVersion: settings.liveVersions['auth'],
       codeDirectory: join(settings.lambdaBundleDir, 'auth'),
       memoryMb: environment.auth.memoryMb,
       timeout: environment.auth.timeout,
       reservedConcurrency: environment.auth.reservedConcurrency,
-      pinnedLiveVersion: settings.liveVersions['auth'],
       logRetention: environment.logRetention,
       retainLogs: retain,
       environment: {
@@ -232,6 +247,52 @@ export class AppStack extends Stack {
       ],
     });
 
+    // Started by S3 events on `snapshot-requests/` (below). Reads the cube from Postgres as
+    // app_user and writes snapshots (tech spec §15.2, §15.8). Two at a time at most, which also
+    // bounds the Aurora connections it adds.
+    this.snapshotFunction = new DemandProFunction(this, 'Snapshot', {
+      environmentName: envName,
+      functionName: 'snapshot',
+      codeDirectory: join(settings.lambdaBundleDir, 'snapshot'),
+      memoryMb: environment.snapshot.memoryMb,
+      timeout: environment.snapshot.timeout,
+      reservedConcurrency: environment.snapshot.reservedConcurrency,
+      pinnedLiveVersion: settings.liveVersions['snapshot'],
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      vpc: vpcPlacement,
+      environment: {
+        ...databaseEnvironment,
+        DB_USER: API_DB_USER,
+        SNAPSHOTS_BUCKET: props.snapshotsBucket.bucketName,
+      },
+      policyStatements: [
+        new PolicyStatement({
+          sid: 'DatabaseConnect',
+          actions: ['rds-db:connect'],
+          resources: [dbConnectArn(API_DB_USER)],
+        }),
+        listSnapshots,
+        new PolicyStatement({
+          sid: 'ReadWriteSnapshots',
+          actions: ['s3:GetObject', 's3:PutObject'],
+          resources: [props.snapshotsBucket.arnForObjects('snapshots/*')],
+        }),
+      ],
+    });
+    // The notification is attached to a re-imported bucket, so its configuration lives in
+    // this stack and DataStack never depends on AppStack. The `live` alias is the target, so
+    // the pipeline's alias shift also controls which snapshot code runs.
+    const snapshotsBucket = Bucket.fromBucketAttributes(this, 'SnapshotsBucketRef', {
+      bucketArn: props.snapshotsBucket.bucketArn,
+      bucketName: props.snapshotsBucket.bucketName,
+    });
+    snapshotsBucket.addEventNotification(
+      EventType.OBJECT_CREATED,
+      new LambdaDestination(this.snapshotFunction.alias),
+      { prefix: 'snapshot-requests/' },
+    );
+
     this.migrateFunction = new DemandProFunction(this, 'Migrate', {
       environmentName: envName,
       functionName: 'migrate',
@@ -253,6 +314,52 @@ export class AppStack extends Stack {
         }),
       ],
     });
+
+    // Runs the #13 import service when a file lands in imports/ (§15.2). One import at a
+    // time: imports take the model lock and must not multiply Aurora connections.
+    this.importFunction = new DemandProFunction(this, 'Import', {
+      environmentName: envName,
+      functionName: 'import',
+      pinnedLiveVersion: settings.liveVersions['import'],
+      codeDirectory: join(settings.lambdaBundleDir, 'import'),
+      memoryMb: environment.import.memoryMb,
+      timeout: environment.import.timeout,
+      reservedConcurrency: 1,
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      vpc: vpcPlacement,
+      environment: {
+        ...databaseEnvironment,
+        DB_USER: API_DB_USER,
+        IMPORTS_BUCKET: props.importsBucket.bucketName,
+      },
+      policyStatements: [
+        new PolicyStatement({
+          sid: 'ImportDatabaseConnect',
+          actions: ['rds-db:connect'],
+          resources: [dbConnectArn(API_DB_USER)],
+        }),
+        // The import Lambda only reads the uploaded files; the API creates them through
+        // presigned URLs.
+        new PolicyStatement({
+          sid: 'ReadImportFiles',
+          actions: ['s3:GetObject'],
+          resources: [props.importsBucket.arnForObjects(`${IMPORTS_PREFIX}*`)],
+        }),
+      ],
+    });
+    // The bucket is re-imported here so the notification, its permission and the custom
+    // resource that registers it live in this stack, not in DataStack (which would make the
+    // stacks depend on each other).
+    const importsBucket = Bucket.fromBucketAttributes(this, 'ImportsBucketRef', {
+      bucketArn: props.importsBucket.bucketArn,
+      bucketName: props.importsBucket.bucketName,
+    });
+    importsBucket.addEventNotification(
+      EventType.OBJECT_CREATED,
+      new LambdaDestination(this.importFunction.alias),
+      { prefix: IMPORTS_PREFIX },
+    );
 
     // --- HTTP API -------------------------------------------------------------------------
     this.httpApi = new HttpApi(this, 'HttpApi', {
@@ -380,6 +487,12 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'WebBucketName', { value: props.webBucket.bucketName });
     new CfnOutput(this, 'ApiFunctionName', { value: this.apiFunction.function.functionName });
     new CfnOutput(this, 'AuthFunctionName', { value: this.authFunction.function.functionName });
+    new CfnOutput(this, 'SnapshotFunctionName', {
+      value: this.snapshotFunction.function.functionName,
+    });
+    new CfnOutput(this, 'ImportFunctionName', {
+      value: this.importFunction.function.functionName,
+    });
     new CfnOutput(this, 'MigrateFunctionName', {
       value: this.migrateFunction.function.functionName,
     });
