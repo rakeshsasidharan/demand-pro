@@ -25,3 +25,6 @@ cdk.out/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Local mode import uploads
+.local/

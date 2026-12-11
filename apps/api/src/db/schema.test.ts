@@ -60,6 +60,7 @@ describe('schema definition', () => {
       '0000_schema',
       '0001_integrity_triggers',
       '0002_model_change_log',
+      '0003_import_job_params',
     ]);
     for (const entry of journal.entries) {
       expect(() => readFileSync(join(MIGRATIONS_FOLDER, `${entry.tag}.sql`), 'utf8')).not.toThrow();

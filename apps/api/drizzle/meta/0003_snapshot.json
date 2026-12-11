@@ -1,0 +1,1611 @@
+{
+  "id": "7e680464-13f7-4f77-a642-e5f69584c532",
+  "prevId": "a9119990-dca4-45dc-8d90-262632338428",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.cube": {
+      "name": "cube",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cube_name_key": {
+          "name": "cube_name_key",
+          "nullsNotDistinct": false,
+          "columns": ["name"]
+        },
+        "cube_code_key": {
+          "name": "cube_code_key",
+          "nullsNotDistinct": false,
+          "columns": ["code"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "cube_name_not_empty": {
+          "name": "cube_name_not_empty",
+          "value": "length(trim(\"cube\".\"name\")) > 0"
+        },
+        "cube_code_not_empty": {
+          "name": "cube_code_not_empty",
+          "value": "length(trim(\"cube\".\"code\")) > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.cube_dimension": {
+      "name": "cube_dimension",
+      "schema": "",
+      "columns": {
+        "cube_id": {
+          "name": "cube_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dimension_id": {
+          "name": "dimension_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "cube_dimension_dimension_idx": {
+          "name": "cube_dimension_dimension_idx",
+          "columns": [
+            {
+              "expression": "dimension_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "cube_dimension_cube_id_cube_id_fk": {
+          "name": "cube_dimension_cube_id_cube_id_fk",
+          "tableFrom": "cube_dimension",
+          "tableTo": "cube",
+          "columnsFrom": ["cube_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "cube_dimension_dimension_id_dimension_id_fk": {
+          "name": "cube_dimension_dimension_id_dimension_id_fk",
+          "tableFrom": "cube_dimension",
+          "tableTo": "dimension",
+          "columnsFrom": ["dimension_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "cube_dimension_pkey": {
+          "name": "cube_dimension_pkey",
+          "columns": ["cube_id", "dimension_id"]
+        }
+      },
+      "uniqueConstraints": {
+        "cube_dimension_position_key": {
+          "name": "cube_dimension_position_key",
+          "nullsNotDistinct": false,
+          "columns": ["cube_id", "position"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "cube_dimension_position_check": {
+          "name": "cube_dimension_position_check",
+          "value": "\"cube_dimension\".\"position\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.intersection": {
+      "name": "intersection",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "cube_id": {
+          "name": "cube_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "member_ids": {
+          "name": "member_ids",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "intersection_member_ids_idx": {
+          "name": "intersection_member_ids_idx",
+          "columns": [
+            {
+              "expression": "member_ids",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "intersection_cube_id_cube_id_fk": {
+          "name": "intersection_cube_id_cube_id_fk",
+          "tableFrom": "intersection",
+          "tableTo": "cube",
+          "columnsFrom": ["cube_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "intersection_cube_members_key": {
+          "name": "intersection_cube_members_key",
+          "nullsNotDistinct": false,
+          "columns": ["cube_id", "member_ids"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "intersection_member_ids_check": {
+          "name": "intersection_member_ids_check",
+          "value": "cardinality(\"intersection\".\"member_ids\") >= 1 AND array_position(\"intersection\".\"member_ids\", NULL) IS NULL"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.measure": {
+      "name": "measure",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cube_id": {
+          "name": "cube_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "display_order": {
+          "name": "display_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "aggregation": {
+          "name": "aggregation",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "editable": {
+          "name": "editable",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "editable_levels": {
+          "name": "editable_levels",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "spread_fallback": {
+          "name": "spread_fallback",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'equal'"
+        },
+        "validation": {
+          "name": "validation",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "number_format": {
+          "name": "number_format",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "measure_cube_idx": {
+          "name": "measure_cube_idx",
+          "columns": [
+            {
+              "expression": "cube_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "measure_cube_id_cube_id_fk": {
+          "name": "measure_cube_id_cube_id_fk",
+          "tableFrom": "measure",
+          "tableTo": "cube",
+          "columnsFrom": ["cube_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "measure_code_key": {
+          "name": "measure_code_key",
+          "nullsNotDistinct": false,
+          "columns": ["code"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "measure_code_not_empty": {
+          "name": "measure_code_not_empty",
+          "value": "length(trim(\"measure\".\"code\")) > 0"
+        },
+        "measure_name_not_empty": {
+          "name": "measure_name_not_empty",
+          "value": "length(trim(\"measure\".\"name\")) > 0"
+        },
+        "measure_aggregation_object": {
+          "name": "measure_aggregation_object",
+          "value": "jsonb_typeof(\"measure\".\"aggregation\") = 'object' AND \"measure\".\"aggregation\" ? 'default'"
+        },
+        "measure_number_format_object": {
+          "name": "measure_number_format_object",
+          "value": "jsonb_typeof(\"measure\".\"number_format\") = 'object'"
+        },
+        "measure_editable_levels_object": {
+          "name": "measure_editable_levels_object",
+          "value": "\"measure\".\"editable_levels\" IS NULL OR jsonb_typeof(\"measure\".\"editable_levels\") = 'object'"
+        },
+        "measure_validation_object": {
+          "name": "measure_validation_object",
+          "value": "\"measure\".\"validation\" IS NULL OR jsonb_typeof(\"measure\".\"validation\") = 'object'"
+        },
+        "measure_spread_fallback_check": {
+          "name": "measure_spread_fallback_check",
+          "value": "\"measure\".\"spread_fallback\" IN ('equal', 'reject')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.dimension": {
+      "name": "dimension",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'standard'"
+        }
+      },
+      "indexes": {
+        "dimension_single_time_idx": {
+          "name": "dimension_single_time_idx",
+          "columns": [
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"dimension\".\"kind\" = 'time'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dimension_code_key": {
+          "name": "dimension_code_key",
+          "nullsNotDistinct": false,
+          "columns": ["code"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "dimension_code_not_empty": {
+          "name": "dimension_code_not_empty",
+          "value": "length(trim(\"dimension\".\"code\")) > 0"
+        },
+        "dimension_name_not_empty": {
+          "name": "dimension_name_not_empty",
+          "value": "length(trim(\"dimension\".\"name\")) > 0"
+        },
+        "dimension_kind_check": {
+          "name": "dimension_kind_check",
+          "value": "\"dimension\".\"kind\" IN ('standard', 'time')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.dimension_level": {
+      "name": "dimension_level",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "dimension_id": {
+          "name": "dimension_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "depth": {
+          "name": "depth",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "dimension_level_dimension_id_dimension_id_fk": {
+          "name": "dimension_level_dimension_id_dimension_id_fk",
+          "tableFrom": "dimension_level",
+          "tableTo": "dimension",
+          "columnsFrom": ["dimension_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dimension_level_depth_key": {
+          "name": "dimension_level_depth_key",
+          "nullsNotDistinct": false,
+          "columns": ["dimension_id", "depth"]
+        },
+        "dimension_level_name_key": {
+          "name": "dimension_level_name_key",
+          "nullsNotDistinct": false,
+          "columns": ["dimension_id", "name"]
+        },
+        "dimension_level_id_dimension_key": {
+          "name": "dimension_level_id_dimension_key",
+          "nullsNotDistinct": false,
+          "columns": ["id", "dimension_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "dimension_level_name_not_empty": {
+          "name": "dimension_level_name_not_empty",
+          "value": "length(trim(\"dimension_level\".\"name\")) > 0"
+        },
+        "dimension_level_depth_check": {
+          "name": "dimension_level_depth_check",
+          "value": "\"dimension_level\".\"depth\" BETWEEN 0 AND 9"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.member": {
+      "name": "member",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "dimension_id": {
+          "name": "dimension_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "level_id": {
+          "name": "level_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sort_order": {
+          "name": "sort_order",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "is_leaf": {
+          "name": "is_leaf",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "attributes": {
+          "name": "attributes",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "start_date": {
+          "name": "start_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "member_parent_idx": {
+          "name": "member_parent_idx",
+          "columns": [
+            {
+              "expression": "parent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "member_level_idx": {
+          "name": "member_level_idx",
+          "columns": [
+            {
+              "expression": "level_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "member_single_root_idx": {
+          "name": "member_single_root_idx",
+          "columns": [
+            {
+              "expression": "dimension_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"member\".\"parent_id\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "member_dimension_id_dimension_id_fk": {
+          "name": "member_dimension_id_dimension_id_fk",
+          "tableFrom": "member",
+          "tableTo": "dimension",
+          "columnsFrom": ["dimension_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "member_parent_fkey": {
+          "name": "member_parent_fkey",
+          "tableFrom": "member",
+          "tableTo": "member",
+          "columnsFrom": ["parent_id", "dimension_id"],
+          "columnsTo": ["id", "dimension_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "member_level_fkey": {
+          "name": "member_level_fkey",
+          "tableFrom": "member",
+          "tableTo": "dimension_level",
+          "columnsFrom": ["level_id", "dimension_id"],
+          "columnsTo": ["id", "dimension_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "member_dimension_code_key": {
+          "name": "member_dimension_code_key",
+          "nullsNotDistinct": false,
+          "columns": ["dimension_id", "code"]
+        },
+        "member_id_dimension_key": {
+          "name": "member_id_dimension_key",
+          "nullsNotDistinct": false,
+          "columns": ["id", "dimension_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "member_code_not_empty": {
+          "name": "member_code_not_empty",
+          "value": "length(trim(\"member\".\"code\")) > 0"
+        },
+        "member_name_not_empty": {
+          "name": "member_name_not_empty",
+          "value": "length(trim(\"member\".\"name\")) > 0"
+        },
+        "member_root_level_check": {
+          "name": "member_root_level_check",
+          "value": "(\"member\".\"parent_id\" IS NULL) = (\"member\".\"level_id\" IS NULL)"
+        },
+        "member_attributes_object": {
+          "name": "member_attributes_object",
+          "value": "\"member\".\"attributes\" IS NULL OR jsonb_typeof(\"member\".\"attributes\") = 'object'"
+        },
+        "member_period_dates_check": {
+          "name": "member_period_dates_check",
+          "value": "(\"member\".\"start_date\" IS NULL) = (\"member\".\"end_date\" IS NULL) AND (\"member\".\"start_date\" IS NULL OR \"member\".\"start_date\" <= \"member\".\"end_date\")"
+        },
+        "member_status_check": {
+          "name": "member_status_check",
+          "value": "\"member\".\"status\" IS NULL OR \"member\".\"status\" IN ('open', 'closed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.time_configuration": {
+      "name": "time_configuration",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fiscal_year_start_month": {
+          "name": "fiscal_year_start_month",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fiscal_year_start_weekday": {
+          "name": "fiscal_year_start_weekday",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "week_start_day": {
+          "name": "week_start_day",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "horizon_start_year": {
+          "name": "horizon_start_year",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "horizon_end_year": {
+          "name": "horizon_end_year",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "closed_through": {
+          "name": "closed_through",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "time_configuration_single_row": {
+          "name": "time_configuration_single_row",
+          "value": "\"time_configuration\".\"id\" = 1"
+        },
+        "time_configuration_type_check": {
+          "name": "time_configuration_type_check",
+          "value": "\"time_configuration\".\"type\" IN ('gregorian_iso', 'fiscal_445', 'fiscal_454', 'fiscal_544')"
+        },
+        "time_configuration_week_start_check": {
+          "name": "time_configuration_week_start_check",
+          "value": "\"time_configuration\".\"week_start_day\" IN (1, 7)"
+        },
+        "time_configuration_horizon_check": {
+          "name": "time_configuration_horizon_check",
+          "value": "\"time_configuration\".\"horizon_start_year\" BETWEEN 1900 AND 2200 AND \"time_configuration\".\"horizon_end_year\" BETWEEN 1900 AND 2200 AND \"time_configuration\".\"horizon_end_year\" >= \"time_configuration\".\"horizon_start_year\""
+        },
+        "time_configuration_fiscal_check": {
+          "name": "time_configuration_fiscal_check",
+          "value": "(\"time_configuration\".\"type\" = 'gregorian_iso' AND \"time_configuration\".\"fiscal_year_start_month\" IS NULL AND \"time_configuration\".\"fiscal_year_start_weekday\" IS NULL)\n        OR (\"time_configuration\".\"type\" <> 'gregorian_iso' AND \"time_configuration\".\"fiscal_year_start_month\" IS NOT NULL AND \"time_configuration\".\"fiscal_year_start_weekday\" IS NOT NULL\n            AND \"time_configuration\".\"fiscal_year_start_month\" BETWEEN 1 AND 12 AND \"time_configuration\".\"fiscal_year_start_weekday\" BETWEEN 1 AND 7)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.edit_operation": {
+      "name": "edit_operation",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "scenario_id": {
+          "name": "scenario_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "measure_id": {
+          "name": "measure_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "old_aggregate": {
+          "name": "old_aggregate",
+          "type": "numeric(18, 6)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "new_aggregate": {
+          "name": "new_aggregate",
+          "type": "numeric(18, 6)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "method": {
+          "name": "method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "factor": {
+          "name": "factor",
+          "type": "numeric",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "leaf_count": {
+          "name": "leaf_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user": {
+          "name": "user",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "edit_operation_scenario_at_idx": {
+          "name": "edit_operation_scenario_at_idx",
+          "columns": [
+            {
+              "expression": "scenario_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "edit_operation_measure_idx": {
+          "name": "edit_operation_measure_idx",
+          "columns": [
+            {
+              "expression": "measure_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "edit_operation_scenario_id_scenario_id_fk": {
+          "name": "edit_operation_scenario_id_scenario_id_fk",
+          "tableFrom": "edit_operation",
+          "tableTo": "scenario",
+          "columnsFrom": ["scenario_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "edit_operation_measure_id_measure_id_fk": {
+          "name": "edit_operation_measure_id_measure_id_fk",
+          "tableFrom": "edit_operation",
+          "tableTo": "measure",
+          "columnsFrom": ["measure_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "edit_operation_scope_object": {
+          "name": "edit_operation_scope_object",
+          "value": "jsonb_typeof(\"edit_operation\".\"scope\") = 'object'"
+        },
+        "edit_operation_method_check": {
+          "name": "edit_operation_method_check",
+          "value": "\"edit_operation\".\"method\" IN ('set', 'proportional', 'equal')"
+        },
+        "edit_operation_source_check": {
+          "name": "edit_operation_source_check",
+          "value": "\"edit_operation\".\"source\" IN ('ui', 'paste', 'import')"
+        },
+        "edit_operation_leaf_count_check": {
+          "name": "edit_operation_leaf_count_check",
+          "value": "\"edit_operation\".\"leaf_count\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.import_job": {
+      "name": "import_job",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "s3_key": {
+          "name": "s3_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "params": {
+          "name": "params",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "report": {
+          "name": "report",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "import_job_status_idx": {
+          "name": "import_job_status_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "import_job_type_check": {
+          "name": "import_job_type_check",
+          "value": "\"import_job\".\"type\" IN ('members', 'intersections', 'values')"
+        },
+        "import_job_status_check": {
+          "name": "import_job_status_check",
+          "value": "\"import_job\".\"status\" IN ('pending', 'running', 'succeeded', 'failed')"
+        },
+        "import_job_params_object": {
+          "name": "import_job_params_object",
+          "value": "\"import_job\".\"params\" IS NULL OR jsonb_typeof(\"import_job\".\"params\") = 'object'"
+        },
+        "import_job_report_object": {
+          "name": "import_job_report_object",
+          "value": "\"import_job\".\"report\" IS NULL OR jsonb_typeof(\"import_job\".\"report\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.model_change": {
+      "name": "model_change",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "model_version": {
+          "name": "model_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "user": {
+          "name": "user",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entity": {
+          "name": "entity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entity_id": {
+          "name": "entity_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summary": {
+          "name": "summary",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "model_change_version_idx": {
+          "name": "model_change_version_idx",
+          "columns": [
+            {
+              "expression": "model_version",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "model_change_entity_idx": {
+          "name": "model_change_entity_idx",
+          "columns": [
+            {
+              "expression": "entity",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "entity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "model_change_action_check": {
+          "name": "model_change_action_check",
+          "value": "\"model_change\".\"action\" IN ('create', 'update', 'delete', 'copy', 'generate')"
+        },
+        "model_change_summary_object": {
+          "name": "model_change_summary_object",
+          "value": "jsonb_typeof(\"model_change\".\"summary\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.model_version": {
+      "name": "model_version",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "model_version_single_row": {
+          "name": "model_version_single_row",
+          "value": "\"model_version\".\"id\" = 1"
+        },
+        "model_version_check": {
+          "name": "model_version_check",
+          "value": "\"model_version\".\"version\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.planning_value": {
+      "name": "planning_value",
+      "schema": "",
+      "columns": {
+        "scenario_id": {
+          "name": "scenario_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "measure_id": {
+          "name": "measure_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "intersection_id": {
+          "name": "intersection_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period_id": {
+          "name": "period_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "numeric(18, 6)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "planning_value_scenario_version_idx": {
+          "name": "planning_value_scenario_version_idx",
+          "columns": [
+            {
+              "expression": "scenario_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "version",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "planning_value_intersection_idx": {
+          "name": "planning_value_intersection_idx",
+          "columns": [
+            {
+              "expression": "intersection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "planning_value_period_idx": {
+          "name": "planning_value_period_idx",
+          "columns": [
+            {
+              "expression": "period_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "planning_value_scenario_id_scenario_id_fk": {
+          "name": "planning_value_scenario_id_scenario_id_fk",
+          "tableFrom": "planning_value",
+          "tableTo": "scenario",
+          "columnsFrom": ["scenario_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "planning_value_measure_id_measure_id_fk": {
+          "name": "planning_value_measure_id_measure_id_fk",
+          "tableFrom": "planning_value",
+          "tableTo": "measure",
+          "columnsFrom": ["measure_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "planning_value_intersection_id_intersection_id_fk": {
+          "name": "planning_value_intersection_id_intersection_id_fk",
+          "tableFrom": "planning_value",
+          "tableTo": "intersection",
+          "columnsFrom": ["intersection_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "planning_value_period_id_member_id_fk": {
+          "name": "planning_value_period_id_member_id_fk",
+          "tableFrom": "planning_value",
+          "tableTo": "member",
+          "columnsFrom": ["period_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "planning_value_pkey": {
+          "name": "planning_value_pkey",
+          "columns": ["scenario_id", "measure_id", "intersection_id", "period_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "planning_value_version_check": {
+          "name": "planning_value_version_check",
+          "value": "\"planning_value\".\"version\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.scenario": {
+      "name": "scenario",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_default": {
+          "name": "is_default",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        }
+      },
+      "indexes": {
+        "scenario_single_default_idx": {
+          "name": "scenario_single_default_idx",
+          "columns": [
+            {
+              "expression": "is_default",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"scenario\".\"is_default\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "scenario_code_key": {
+          "name": "scenario_code_key",
+          "nullsNotDistinct": false,
+          "columns": ["code"]
+        },
+        "scenario_name_key": {
+          "name": "scenario_name_key",
+          "nullsNotDistinct": false,
+          "columns": ["name"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "scenario_status_check": {
+          "name": "scenario_status_check",
+          "value": "\"scenario\".\"status\" IN ('active', 'archived')"
+        },
+        "scenario_default_active_check": {
+          "name": "scenario_default_active_check",
+          "value": "NOT \"scenario\".\"is_default\" OR \"scenario\".\"status\" = 'active'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.scenario_version": {
+      "name": "scenario_version",
+      "schema": "",
+      "columns": {
+        "scenario_id": {
+          "name": "scenario_id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "scenario_version_scenario_id_scenario_id_fk": {
+          "name": "scenario_version_scenario_id_scenario_id_fk",
+          "tableFrom": "scenario_version",
+          "tableTo": "scenario",
+          "columnsFrom": ["scenario_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "scenario_version_check": {
+          "name": "scenario_version_check",
+          "value": "\"scenario_version\".\"version\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.worksheet": {
+      "name": "worksheet",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "row_dimension_ids": {
+          "name": "row_dimension_ids",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slicer_dimension_ids": {
+          "name": "slicer_dimension_ids",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::bigint[]"
+        },
+        "measure_ids": {
+          "name": "measure_ids",
+          "type": "bigint[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::bigint[]"
+        },
+        "horizon_start_period_id": {
+          "name": "horizon_start_period_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "horizon_end_period_id": {
+          "name": "horizon_end_period_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "default_view": {
+          "name": "default_view",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hide_non_dimensioned_measures": {
+          "name": "hide_non_dimensioned_measures",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "worksheet_horizon_start_period_id_member_id_fk": {
+          "name": "worksheet_horizon_start_period_id_member_id_fk",
+          "tableFrom": "worksheet",
+          "tableTo": "member",
+          "columnsFrom": ["horizon_start_period_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "worksheet_horizon_end_period_id_member_id_fk": {
+          "name": "worksheet_horizon_end_period_id_member_id_fk",
+          "tableFrom": "worksheet",
+          "tableTo": "member",
+          "columnsFrom": ["horizon_end_period_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "worksheet_name_key": {
+          "name": "worksheet_name_key",
+          "nullsNotDistinct": false,
+          "columns": ["name"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "worksheet_name_not_empty": {
+          "name": "worksheet_name_not_empty",
+          "value": "length(trim(\"worksheet\".\"name\")) > 0"
+        },
+        "worksheet_row_dimensions_check": {
+          "name": "worksheet_row_dimensions_check",
+          "value": "cardinality(\"worksheet\".\"row_dimension_ids\") >= 1"
+        },
+        "worksheet_slicers_disjoint_check": {
+          "name": "worksheet_slicers_disjoint_check",
+          "value": "NOT (\"worksheet\".\"row_dimension_ids\" && \"worksheet\".\"slicer_dimension_ids\")"
+        },
+        "worksheet_default_view_object": {
+          "name": "worksheet_default_view_object",
+          "value": "jsonb_typeof(\"worksheet\".\"default_view\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

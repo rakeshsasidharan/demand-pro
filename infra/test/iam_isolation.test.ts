@@ -5,12 +5,15 @@ import { environmentTemplates, iamStatements, synthesise, templateFor } from './
 
 const { stacks } = synthesise();
 
-/** Statements of the api, snapshot and migrate execution roles (not CDK's custom resource helpers). */
+/** Statements of the api, import, snapshot and migrate execution roles (not CDK's custom resource helpers). */
 function lambdaStatements(template: Template): Array<Record<string, unknown>> {
   return Object.entries(template.findResources('AWS::IAM::Policy'))
     .filter(
       ([id]) =>
-        id.startsWith('ApiRole') || id.startsWith('SnapshotRole') || id.startsWith('MigrateRole'),
+        id.startsWith('ApiRole') ||
+        id.startsWith('ImportRole') ||
+        id.startsWith('SnapshotRole') ||
+        id.startsWith('MigrateRole'),
     )
     .flatMap(([, policy]) => {
       const raw = (
@@ -67,6 +70,14 @@ describe('least privilege for the api Lambda (tech spec §15.8)', () => {
       // rds-db:connect as app_user and migrator, each in its own statement.
       const connects = bySid('DatabaseConnect');
       expect(connects).toHaveLength(3);
+      // The import role connects as app_user too, and may only read uploaded files.
+      expect(bySid('ImportDatabaseConnect')).toHaveLength(1);
+      expect(JSON.stringify(bySid('ImportDatabaseConnect')[0]?.['Resource'])).toContain(
+        '/app_user"',
+      );
+      expect(bySid('ReadImportFiles')).toHaveLength(1);
+      expect(bySid('ReadImportFiles')[0]?.['Action']).toBe('s3:GetObject');
+      expect(JSON.stringify(bySid('ReadImportFiles')[0]?.['Resource'])).toContain('/imports/*');
       const connectResources = connects.map((s) => JSON.stringify(s['Resource']));
       expect(connectResources.some((r) => r.includes('/app_user"'))).toBe(true);
       expect(connectResources.some((r) => r.includes('/migrator"'))).toBe(true);
@@ -111,6 +122,34 @@ describe('least privilege for the api Lambda (tech spec §15.8)', () => {
       const serialised = JSON.stringify(lambdaStatements(templateFor(stacks, env, 'app')));
       expect(serialised).not.toContain('secretsmanager:');
       expect(serialised).not.toContain('ssm:');
+    },
+  );
+
+  it.each(ENVIRONMENT_NAMES)(
+    '%s auth role reads only this environment access lists and auth secrets',
+    (env) => {
+      const app = templateFor(stacks, env, 'app');
+      const statements = Object.entries(app.findResources('AWS::IAM::Policy'))
+        .filter(([id]) => id.startsWith('AuthRole'))
+        .flatMap(
+          ([, policy]) =>
+            (policy.Properties.PolicyDocument as { Statement: Array<Record<string, unknown>> })
+              .Statement,
+        );
+      const bySid = (sid: string) => statements.filter((statement) => statement['Sid'] === sid);
+      expect(bySid('ReadAccessLists')[0]?.['Action']).toBe('ssm:GetParameter');
+      expect(bySid('ReadAuthSecrets')[0]?.['Action']).toBe('secretsmanager:GetSecretValue');
+      const resources = bySid('ReadAccessLists')[0]?.['Resource'] as unknown[];
+      expect(resources).toHaveLength(2);
+      // Exactly the two access-list parameters of this stack, referenced by logical id.
+      expect(JSON.stringify(resources)).toContain('AllowedEmailsParameter');
+      expect(JSON.stringify(resources)).toContain('AdminEmailsParameter');
+      expect(bySid('ReadAuthSecrets')[0]?.['Resource']).toHaveLength(2);
+      // No other statement reaches the database, S3 or any wildcard resource.
+      const serialised = JSON.stringify(statements);
+      expect(serialised).not.toContain('rds-db:');
+      expect(serialised).not.toContain('s3:');
+      expect(serialised).not.toMatch(/"Resource":"\*"/);
     },
   );
 

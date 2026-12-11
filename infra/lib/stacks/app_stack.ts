@@ -1,4 +1,13 @@
-import { Annotations, CfnOutput, Fn, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import {
+  Annotations,
+  CfnDynamicReference,
+  CfnDynamicReferenceService,
+  CfnOutput,
+  Fn,
+  RemovalPolicy,
+  Stack,
+  type StackProps,
+} from 'aws-cdk-lib';
 import { HttpApi, HttpMethod, HttpStage } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import type { ICertificate } from 'aws-cdk-lib/aws-certificatemanager';
@@ -25,7 +34,7 @@ import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
 import { Bucket, BucketPolicy, EventType, type IBucket } from 'aws-cdk-lib/aws-s3';
 import { LambdaDestination } from 'aws-cdk-lib/aws-s3-notifications';
 import { CfnSecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
-import { StringListParameter } from 'aws-cdk-lib/aws-ssm';
+import { StringListParameter, StringParameter } from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 import { join } from 'node:path';
 import { parameterPath, secretName, type EnvironmentConfig, type InfraSettings } from '../config';
@@ -35,6 +44,9 @@ import { DATABASE_NAME } from './data_stack';
 /** Database users the Lambdas connect as through IAM authentication (tech spec §15.8). */
 export const API_DB_USER = 'app_user';
 export const MIGRATE_DB_USER = 'migrator';
+
+/** Uploads under this prefix start the import Lambda. */
+export const IMPORTS_PREFIX = 'imports/';
 
 /** Placeholder stored in the access allowlists until the owner edits them (fails closed). */
 export const ALLOWLIST_PLACEHOLDER = 'UNSET';
@@ -73,7 +85,9 @@ export class AppStack extends Stack {
   public readonly distribution: Distribution;
   public readonly httpApi: HttpApi;
   public readonly apiFunction: DemandProFunction;
+  public readonly authFunction: DemandProFunction;
   public readonly migrateFunction: DemandProFunction;
+  public readonly importFunction: DemandProFunction;
   public readonly snapshotFunction: DemandProFunction;
   public readonly originVerifySecret: Secret;
 
@@ -95,20 +109,17 @@ export class AppStack extends Stack {
       generateSecretString: { passwordLength: 48, excludePunctuation: true },
       removalPolicy: retain ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
     });
-    for (const [logicalId, name, description] of [
-      ['GoogleOAuthSecret', 'google-oauth', 'Google OAuth client ID and secret (set by the owner)'],
-      [
-        'SessionSigningKeySecret',
-        'session-signing-key',
-        'ES256 session signing key (set by the owner)',
-      ],
-    ] as const) {
-      const secret = new CfnSecret(this, logicalId, {
-        name: secretName(envName, name),
-        description,
-      });
-      secret.applyRemovalPolicy(RemovalPolicy.RETAIN);
-    }
+    const googleSecret = new CfnSecret(this, 'GoogleOAuthSecret', {
+      name: secretName(envName, 'google-oauth'),
+      description: 'Google OAuth client as JSON {client_id, client_secret} (set by the owner)',
+    });
+    googleSecret.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    const signingKeySecret = new CfnSecret(this, 'SessionSigningKeySecret', {
+      name: secretName(envName, 'session-signing-key'),
+      description: 'ES256 session signing key, PKCS#8 PEM (set by the owner)',
+    });
+    signingKeySecret.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    const accessParameters: StringListParameter[] = [];
     for (const [logicalId, name, description] of [
       ['AllowedEmailsParameter', 'allowed-emails', 'Planners who can view and edit values'],
       ['AdminEmailsParameter', 'admin-emails', 'Admins who can also change the model'],
@@ -119,7 +130,18 @@ export class AppStack extends Stack {
         stringListValue: [ALLOWLIST_PLACEHOLDER],
       });
       parameter.applyRemovalPolicy(RemovalPolicy.RETAIN);
+      accessParameters.push(parameter);
     }
+    // The public half of the session key is not secret. The api Lambda runs in the VPC with
+    // no SSM endpoint, so the value is resolved at deploy time into its environment. It stays
+    // `UNSET` (every session is rejected) until the owner stores the key; see the runbook.
+    const publicKeyParameter = new StringParameter(this, 'SessionPublicKeyParameter', {
+      parameterName: parameterPath(envName, 'session-public-key'),
+      description: 'PEM public key that verifies session JWTs (set by the owner)',
+      stringValue: ALLOWLIST_PLACEHOLDER,
+    });
+    publicKeyParameter.applyRemovalPolicy(RemovalPolicy.RETAIN);
+    const appOrigin = `https://${environment.hostname}`;
 
     // --- Lambdas ------------------------------------------------------------------------
     const databaseEnvironment = {
@@ -156,6 +178,11 @@ export class AppStack extends Stack {
         // CloudFront and the Lambdas share this value. In-VPC functions cannot call Secrets
         // Manager (there is no endpoint), so it is resolved at deploy time.
         ORIGIN_VERIFY_SECRET: this.originVerifySecret.secretValue.unsafeUnwrap(),
+        APP_ORIGIN: appOrigin,
+        SESSION_PUBLIC_KEY: new CfnDynamicReference(
+          CfnDynamicReferenceService.SSM,
+          publicKeyParameter.parameterName,
+        ).toString(),
       },
       policyStatements: [
         new PolicyStatement({
@@ -179,6 +206,43 @@ export class AppStack extends Stack {
           sid: 'RequestSnapshots',
           actions: ['s3:PutObject'],
           resources: [props.snapshotsBucket.arnForObjects('snapshot-requests/*')],
+        }),
+      ],
+    });
+
+    this.apiFunction.node.addDependency(publicKeyParameter);
+
+    // The auth Lambda runs outside the VPC so it can reach Google, SSM and Secrets Manager
+    // without paid endpoints (§15.1). It is the only function allowed to read the access
+    // lists and the Google and signing-key secrets (§15.8).
+    this.authFunction = new DemandProFunction(this, 'Auth', {
+      environmentName: envName,
+      functionName: 'auth',
+      pinnedLiveVersion: settings.liveVersions['auth'],
+      codeDirectory: join(settings.lambdaBundleDir, 'auth'),
+      memoryMb: environment.auth.memoryMb,
+      timeout: environment.auth.timeout,
+      reservedConcurrency: environment.auth.reservedConcurrency,
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      environment: {
+        APP_ORIGIN: appOrigin,
+        AUTH_MODE: 'session',
+        GOOGLE_SECRET_ARN: googleSecret.ref,
+        SESSION_KEY_SECRET_ARN: signingKeySecret.ref,
+        ACCESS_PARAMETER_PATH: parameterPath(envName, 'access'),
+        ORIGIN_VERIFY_SECRET: this.originVerifySecret.secretValue.unsafeUnwrap(),
+      },
+      policyStatements: [
+        new PolicyStatement({
+          sid: 'ReadAccessLists',
+          actions: ['ssm:GetParameter'],
+          resources: accessParameters.map((parameter) => parameter.parameterArn),
+        }),
+        new PolicyStatement({
+          sid: 'ReadAuthSecrets',
+          actions: ['secretsmanager:GetSecretValue'],
+          resources: [googleSecret.ref, signingKeySecret.ref],
         }),
       ],
     });
@@ -251,6 +315,52 @@ export class AppStack extends Stack {
       ],
     });
 
+    // Runs the #13 import service when a file lands in imports/ (§15.2). One import at a
+    // time: imports take the model lock and must not multiply Aurora connections.
+    this.importFunction = new DemandProFunction(this, 'Import', {
+      environmentName: envName,
+      functionName: 'import',
+      pinnedLiveVersion: settings.liveVersions['import'],
+      codeDirectory: join(settings.lambdaBundleDir, 'import'),
+      memoryMb: environment.import.memoryMb,
+      timeout: environment.import.timeout,
+      reservedConcurrency: 1,
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      vpc: vpcPlacement,
+      environment: {
+        ...databaseEnvironment,
+        DB_USER: API_DB_USER,
+        IMPORTS_BUCKET: props.importsBucket.bucketName,
+      },
+      policyStatements: [
+        new PolicyStatement({
+          sid: 'ImportDatabaseConnect',
+          actions: ['rds-db:connect'],
+          resources: [dbConnectArn(API_DB_USER)],
+        }),
+        // The import Lambda only reads the uploaded files; the API creates them through
+        // presigned URLs.
+        new PolicyStatement({
+          sid: 'ReadImportFiles',
+          actions: ['s3:GetObject'],
+          resources: [props.importsBucket.arnForObjects(`${IMPORTS_PREFIX}*`)],
+        }),
+      ],
+    });
+    // The bucket is re-imported here so the notification, its permission and the custom
+    // resource that registers it live in this stack, not in DataStack (which would make the
+    // stacks depend on each other).
+    const importsBucket = Bucket.fromBucketAttributes(this, 'ImportsBucketRef', {
+      bucketArn: props.importsBucket.bucketArn,
+      bucketName: props.importsBucket.bucketName,
+    });
+    importsBucket.addEventNotification(
+      EventType.OBJECT_CREATED,
+      new LambdaDestination(this.importFunction.alias),
+      { prefix: IMPORTS_PREFIX },
+    );
+
     // --- HTTP API -------------------------------------------------------------------------
     this.httpApi = new HttpApi(this, 'HttpApi', {
       apiName: `demandpro-${envName}-api`,
@@ -261,6 +371,11 @@ export class AppStack extends Stack {
       path: '/api/{proxy+}',
       methods: [HttpMethod.ANY],
       integration: new HttpLambdaIntegration('ApiIntegration', this.apiFunction.alias),
+    });
+    this.httpApi.addRoutes({
+      path: '/auth/{proxy+}',
+      methods: [HttpMethod.ANY],
+      integration: new HttpLambdaIntegration('AuthIntegration', this.authFunction.alias),
     });
     new HttpStage(this, 'DefaultStage', {
       httpApi: this.httpApi,
@@ -326,6 +441,15 @@ export class AppStack extends Stack {
           cachePolicy: CachePolicy.CACHING_DISABLED,
           originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
         },
+        // Sign-in, refresh and sign-out. Never cached; cookies and the Origin header are
+        // forwarded so the Lambda can set and check them.
+        '/auth/*': {
+          origin: apiOrigin,
+          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+          allowedMethods: AllowedMethods.ALLOW_ALL,
+          cachePolicy: CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+        },
       },
     });
 
@@ -362,8 +486,12 @@ export class AppStack extends Stack {
     new CfnOutput(this, 'DistributionId', { value: this.distribution.distributionId });
     new CfnOutput(this, 'WebBucketName', { value: props.webBucket.bucketName });
     new CfnOutput(this, 'ApiFunctionName', { value: this.apiFunction.function.functionName });
+    new CfnOutput(this, 'AuthFunctionName', { value: this.authFunction.function.functionName });
     new CfnOutput(this, 'SnapshotFunctionName', {
       value: this.snapshotFunction.function.functionName,
+    });
+    new CfnOutput(this, 'ImportFunctionName', {
+      value: this.importFunction.function.functionName,
     });
     new CfnOutput(this, 'MigrateFunctionName', {
       value: this.migrateFunction.function.functionName,
