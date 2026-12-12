@@ -120,7 +120,10 @@ Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
 2. `cdk deploy 'DemandPro-<env>-*' -c liveVersions=...` updates the code but **pins every alias to
    its current version** (`DemandProFunction.pinnedLiveVersion`), so traffic does not move yet.
    A function with no alias yet (first deploy, or a Lambda added by a later issue) gets the version
-   CDK publishes.
+   CDK publishes. It also passes `-c sessionKeyVersions={"<env>":N}`, the current version of
+   `/demandpro/<env>/session-public-key`. The api Lambda's dynamic reference is pinned to that
+   version, because CloudFormation resolves an unversioned reference only when the function
+   changes for another reason; a newly stored key would otherwise never reach it (#99).
 3. `invoke_migrate.sh` runs the `migrate` Lambda on the new code, retrying up to 3 times for an
    Aurora cluster that is still resuming. **A failed migration stops the pipeline here**, before any
    alias moves. Migrations must be backward compatible (expand/contract), because old code can run

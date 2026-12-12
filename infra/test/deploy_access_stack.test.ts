@@ -181,6 +181,14 @@ describe('demandpro-github-deploy permissions', () => {
     });
   });
 
+  it('may read only the session public key parameters, to pin their version (#99)', () => {
+    const statement = sid('ReadSessionPublicKeyVersion');
+    expect(statement['Action']).toBe('ssm:GetParameter');
+    const resource = JSON.stringify(statement['Resource']);
+    expect(resource).toContain('parameter/demandpro/*/session-public-key');
+    expect(resource).not.toMatch(/access|google|signing/);
+  });
+
   it('does not grant IAM, wildcard actions or any statement without resource scoping', () => {
     for (const statement of statements) {
       const actions = ([] as string[]).concat(statement['Action'] as string | string[]);

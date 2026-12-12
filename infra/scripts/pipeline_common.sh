@@ -62,6 +62,22 @@ alias_version() {
   fi
 }
 
+# session_key_version <env>: the version of the session public key parameter, or nothing when
+# it does not exist yet (before the first deploy). Any other failure stops the caller (#99).
+session_key_version() {
+  local output status=0
+  output="$("$AWS" ssm get-parameter --region "$APP_REGION" \
+    --name "/demandpro/$1/session-public-key" --query Parameter.Version --output text 2>&1)" || status=$?
+  if [ "$status" -eq 0 ]; then
+    echo "$output"
+  elif [[ "$output" == *ParameterNotFound* ]]; then
+    return 0
+  else
+    echo "$output" >&2
+    return "$status"
+  fi
+}
+
 # read_release_json <env> <key>: prints the object, or nothing when it does not exist.
 read_release_json() {
   local bucket output status=0

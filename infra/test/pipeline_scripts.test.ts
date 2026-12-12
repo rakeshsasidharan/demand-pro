@@ -31,6 +31,7 @@ interface FunctionState {
 interface FakeState {
   functions: Record<string, FunctionState>;
   outputs: Record<string, string>;
+  parameters?: Record<string, { version: number }>;
   invoke: { count: number };
 }
 
@@ -459,6 +460,40 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(cdk).toContain(
       'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1"}',
     );
+  });
+
+  it('pins the session public key to its current SSM version (#99)', () => {
+    const state = freshState();
+    state.parameters = { '/demandpro/dev/session-public-key': { version: 3 } };
+    writeState(state);
+    const result = run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
+    expect(result.status, result.output).toBe(0);
+    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8');
+    expect(cdk).toContain('sessionKeyVersions={"dev":"3"}');
+    expect(result.output).toContain('Session public key: version 3');
+  });
+
+  it('deploys without a key version when the parameter does not exist yet', () => {
+    const result = run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
+    expect(result.status, result.output).toBe(0);
+    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8');
+    expect(cdk).toContain('cdk deploy DemandPro-dev-*');
+    expect(cdk).not.toContain('sessionKeyVersions');
+  });
+
+  it('stops before cdk deploy when the key version cannot be read', () => {
+    writeFileSync(
+      join(binDir, 'aws-denied'),
+      `#!/usr/bin/env bash\nif [ "$1" = ssm ]; then echo 'An error occurred (AccessDeniedException) when calling the GetParameter operation' >&2; exit 254; fi\nexec "${join(binDir, 'aws')}" "$@"\n`,
+    );
+    chmodSync(join(binDir, 'aws-denied'), 0o755);
+    const result = run('deploy_environment.sh', ['dev', SHA_A], {
+      ...baseEnv(),
+      AWS: join(binDir, 'aws-denied'),
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('AccessDeniedException');
+    expect(existsSync(join(stateDir, 'cdk.log'))).toBe(false);
   });
 
   it('stops before the alias shift when the migration fails', () => {

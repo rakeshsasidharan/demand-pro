@@ -81,6 +81,22 @@ const SPA_REWRITE_FUNCTION = `function handler(event) {
   return request;
 }`;
 
+/**
+ * `{{resolve:ssm:<name>:<version>}}` when the deploy pipeline passed the parameter's current
+ * version, otherwise the unversioned form. CloudFormation resolves a dynamic reference only when
+ * the resource changes, so pinning the version is what makes a newly stored key reach the
+ * function on the next deploy (#99).
+ */
+export function sessionPublicKeyReference(
+  parameterName: string,
+  version: string | undefined,
+): string {
+  return new CfnDynamicReference(
+    CfnDynamicReferenceService.SSM,
+    version === undefined ? parameterName : `${parameterName}:${version}`,
+  ).toString();
+}
+
 export class AppStack extends Stack {
   public readonly distribution: Distribution;
   public readonly httpApi: HttpApi;
@@ -134,7 +150,8 @@ export class AppStack extends Stack {
     }
     // The public half of the session key is not secret. The api Lambda runs in the VPC with
     // no SSM endpoint, so the value is resolved at deploy time into its environment. It stays
-    // `UNSET` (every session is rejected) until the owner stores the key; see the runbook.
+    // `UNSET` (every session is rejected) until the owner stores the key and the pipeline deploys
+    // again; see the runbook and sessionPublicKeyReference.
     const publicKeyParameter = new StringParameter(this, 'SessionPublicKeyParameter', {
       parameterName: parameterPath(envName, 'session-public-key'),
       description: 'PEM public key that verifies session JWTs (set by the owner)',
@@ -179,10 +196,10 @@ export class AppStack extends Stack {
         // Manager (there is no endpoint), so it is resolved at deploy time.
         ORIGIN_VERIFY_SECRET: this.originVerifySecret.secretValue.unsafeUnwrap(),
         APP_ORIGIN: appOrigin,
-        SESSION_PUBLIC_KEY: new CfnDynamicReference(
-          CfnDynamicReferenceService.SSM,
+        SESSION_PUBLIC_KEY: sessionPublicKeyReference(
           publicKeyParameter.parameterName,
-        ).toString(),
+          settings.sessionKeyVersions[envName],
+        ),
       },
       policyStatements: [
         new PolicyStatement({

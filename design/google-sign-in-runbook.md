@@ -50,7 +50,11 @@ shred -u session-key.pem session-key.pub.pem   # or delete them securely
 
 The public key reaches the API Lambda when the stack is deployed (the value is resolved at
 deploy time, because the API runs in the VPC and cannot call SSM). **Run a deploy after storing
-the key** so the API picks it up. Until then the API rejects every session with `401`.
+the key** so the API picks it up: re-run the latest Deploy workflow run, or merge anything to
+`main`. The pipeline reads the parameter's version and pins the API's reference to it, so a newly
+stored key changes the template and reaches the function even when no code changed (#99). Until
+then the API rejects every session with `401` (`reason: signature` in its log), and sign-in
+loops back to Google.
 
 To rotate the key, repeat this step and deploy again. Everyone is signed out (their session
 fails verification and their refresh token no longer validates), and signs in again.

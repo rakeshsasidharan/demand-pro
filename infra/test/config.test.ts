@@ -6,6 +6,7 @@ import {
   resolveGithubSubjectPrefix,
   namePrefix,
   parameterPath,
+  parseSessionKeyVersions,
   secretName,
   stackName,
 } from '../lib/config';
@@ -88,6 +89,37 @@ describe('loadSettings', () => {
     expect(
       settingsFor({ account: '123456789012', hostedZoneId: 'Z1', enableWaf: 'false' }).enableWaf,
     ).toBe(false);
+  });
+});
+
+describe('parseSessionKeyVersions', () => {
+  it('is empty without context', () => {
+    expect(parseSessionKeyVersions(undefined)).toEqual({});
+    expect(parseSessionKeyVersions('')).toEqual({});
+  });
+
+  it('reads versions by environment from JSON or an object', () => {
+    expect(parseSessionKeyVersions('{"prod":"2"}')).toEqual({ prod: '2' });
+    expect(parseSessionKeyVersions({ dev: 3 })).toEqual({ dev: '3' });
+  });
+
+  it('reaches the settings from the sessionKeyVersions context', () => {
+    const settings = settingsFor({
+      account: '123456789012',
+      hostedZoneId: 'Z123',
+      sessionKeyVersions: '{"dev":"4"}',
+    });
+    expect(settings.sessionKeyVersions).toEqual({ dev: '4' });
+  });
+
+  it.each([
+    ['{"prod":', /valid JSON/],
+    ['["2"]', /keyed by environment/],
+    ['{"staging":"2"}', /not an environment/],
+    ['{"prod":"0"}', /version number/],
+    ['{"prod":"2a"}', /version number/],
+  ])('rejects %s', (raw, message) => {
+    expect(() => parseSessionKeyVersions(raw)).toThrow(message);
   });
 });
 
