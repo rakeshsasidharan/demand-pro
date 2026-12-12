@@ -63,19 +63,25 @@ describe('routing', () => {
     expect(
       await screen.findByRole('heading', { name: 'Model administration' }),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole('link', { name: 'Worksheets' }));
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', {
+        name: 'Worksheets',
+      }),
+    );
     expect(await screen.findByRole('link', { name: 'Demand review' })).toBeInTheDocument();
   });
 });
 
 describe('admin routes', () => {
-  it('shows the Admin link and page to admins, with the coming-soon notice', async () => {
+  it('shows the Admin link and the admin areas to admins', async () => {
     renderApp({ route: '/admin', routes: SESSION(ADMIN) });
     expect(
       await screen.findByRole('heading', { name: 'Model administration' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Admin' })).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('coming soon');
+    expect(
+      within(screen.getByRole('list', { name: 'Admin areas' })).getAllByRole('link'),
+    ).toHaveLength(6);
   });
 
   it('hides the Admin link from planners', async () => {

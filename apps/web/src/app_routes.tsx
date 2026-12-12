@@ -3,8 +3,11 @@ import { CubeDetailPage } from './admin/cube_detail_page';
 import { CubesPage } from './admin/cubes_page';
 import { DimensionDetailPage } from './admin/dimension_detail_page';
 import { DimensionsPage } from './admin/dimensions_page';
+import { WorksheetFormPage } from './admin/worksheet_form_page';
+import { WorksheetsAdminPage } from './admin/worksheets_page';
 import { MeasureFormPage } from './admin/measure_form_page';
 import { MeasuresPage } from './admin/measures_page';
+import { ScenariosPage } from './admin/scenarios_page';
 import { TimePage } from './admin/time_page';
 import { AdminGuard } from './components/admin_guard';
 import { AppShell } from './components/app_shell';
@@ -26,6 +29,10 @@ export function AppRoutes() {
           <Route path="measures" element={<MeasuresPage />} />
           <Route path="measures/new" element={<MeasureFormPage />} />
           <Route path="measures/:measureId" element={<MeasureFormPage />} />
+          <Route path="worksheets" element={<WorksheetsAdminPage />} />
+          <Route path="worksheets/new" element={<WorksheetFormPage />} />
+          <Route path="worksheets/:worksheetId" element={<WorksheetFormPage />} />
+          <Route path="scenarios" element={<ScenariosPage />} />
           <Route path="time" element={<TimePage />} />
           <Route path="dimensions" element={<DimensionsPage />} />
           <Route path="dimensions/:dimensionId" element={<DimensionDetailPage />} />
