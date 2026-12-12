@@ -271,6 +271,19 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     expect(config).not.toHaveProperty('CustomErrorResponses');
   });
 
+  it('serves the public legal pages as the app, with status 200 (no rewrite to an error)', () => {
+    const functions = Object.values(app.findResources('AWS::CloudFront::Function'));
+    const code = functions[0]?.Properties.FunctionCode as string;
+    const rewrite = new Function(`${code}; return handler;`)() as (event: {
+      request: { uri: string };
+    }) => { uri: string };
+    for (const path of ['/terms', '/privacy', '/signed-out']) {
+      expect(rewrite({ request: { uri: path } }).uri).toBe('/index.html');
+    }
+    // Files and API calls are left alone.
+    expect(rewrite({ request: { uri: '/assets/app.js' } }).uri).toBe('/assets/app.js');
+  });
+
   it('allows only this distribution to read the private web bucket, over TLS', () => {
     app.hasResourceProperties('AWS::S3::BucketPolicy', {
       PolicyDocument: {
