@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { browserNavigation } from '../shell/browser_navigation';
 import { MAX_RECENT_WORKSHEETS } from '../shell/recent_worksheets';
 import { THEME_STORAGE_KEY } from '../theme/use_theme';
+import { initialsOf } from './nav_user';
 import { ADMIN, json, PLANNER, renderApp, WORKSHEET } from '../test_utils';
 
 const SESSION = (user: typeof ADMIN | typeof PLANNER) => ({ 'GET /api/me': json(user) });
@@ -184,6 +185,45 @@ describe('sidebar collapse', () => {
       'data-state',
       'collapsed',
     );
+  });
+
+  it('keeps the logo and the account avatar as 32 px tiles that fill the icon rail', async () => {
+    document.cookie = 'sidebar_state=false; path=/';
+    renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
+    await screen.findByText(/No worksheets/);
+    expect(document.querySelector('[data-slot="sidebar"][data-state]')).toHaveAttribute(
+      'data-state',
+      'collapsed',
+    );
+
+    // In icon mode a size="lg" menu button shrinks to 32 x 32 px with no padding, so the first
+    // child must itself be a 32 px square or it ends up off-centre and clipped (#112).
+    for (const testId of ['sidebar-logo', 'user-avatar']) {
+      const tile = screen.getByTestId(testId);
+      expect(tile).toHaveClass('size-8', 'aspect-square', 'shrink-0', 'justify-center');
+      const button = tile.closest('[data-sidebar="menu-button"]');
+      expect(button).toHaveAttribute('data-size', 'lg');
+      expect(button?.firstElementChild).toBe(tile);
+    }
+    expect(screen.getByTestId('user-avatar')).toHaveTextContent(/^A$/);
+    expect(
+      screen.getByRole('button', { name: 'Account menu for ada@example.test' }),
+    ).toBeInTheDocument();
+    document.cookie = 'sidebar_state=true; path=/';
+  });
+});
+
+describe('initialsOf', () => {
+  it('takes the first letters of up to two words before the @', () => {
+    expect(initialsOf('ada.lovelace@example.test')).toBe('AL');
+    expect(initialsOf('grace_brewster-hopper@example.test')).toBe('GB');
+    expect(initialsOf('pat+plans@example.test')).toBe('PP');
+    expect(initialsOf('ada@example.test')).toBe('A');
+  });
+
+  it('falls back to ? when there is nothing to take', () => {
+    expect(initialsOf('@example.test')).toBe('?');
+    expect(initialsOf('')).toBe('?');
   });
 });
 

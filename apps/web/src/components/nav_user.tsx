@@ -1,4 +1,4 @@
-import { ChevronsUpDown, LogOut, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { ChevronsUpDown, LogOut, Monitor, Moon, Sun } from 'lucide-react';
 import { Link } from 'react-router';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -33,6 +33,20 @@ const THEME_OPTIONS: ReadonlyArray<{ value: ThemeChoice; label: string; icon: ty
   { value: 'system', label: 'System', icon: Monitor },
 ];
 
+/**
+ * Up to two initials from the part of an email before the @: the first letters of its first two
+ * words (split on `.`, `_`, `-` and `+`), or the first letter when there is one word.
+ */
+export function initialsOf(email: string): string {
+  const local = email.split('@')[0] ?? '';
+  const words = local.split(/[._+-]+/).filter((word) => word.length > 0);
+  const initials = words
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase() ?? '')
+    .join('');
+  return initials.length > 0 ? initials : '?';
+}
+
 /** The sidebar footer: who is signed in, theme choice, legal links and Sign out (UI spec 3.1). */
 export function NavUser({ email, role, onSignOut }: NavUserProps) {
   const { isMobile } = useSidebar();
@@ -46,10 +60,17 @@ export function NavUser({ email, role, onSignOut }: NavUserProps) {
             <SidebarMenuButton
               size="lg"
               aria-label={`Account menu for ${email}`}
+              tooltip={`${email} (${roleLabel})`}
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
-              <ShieldCheck aria-hidden="true" className="size-4" />
-              <span className="grid flex-1 text-left leading-tight">
+              <span
+                aria-hidden="true"
+                data-testid="user-avatar"
+                className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground"
+              >
+                {initialsOf(email)}
+              </span>
+              <span className="grid min-w-0 flex-1 text-left leading-tight">
                 <span className="truncate text-sm font-medium">{email}</span>
                 <span className="truncate text-xs text-sidebar-foreground/70">{roleLabel}</span>
               </span>
