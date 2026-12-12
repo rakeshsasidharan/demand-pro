@@ -193,7 +193,7 @@ describe('user menu', () => {
     document.documentElement.classList.remove('dark');
   });
 
-  it('shows the email and role, opens from the keyboard, and has no legal links yet', async () => {
+  it('shows the email and role, opens from the keyboard, and links to the legal pages', async () => {
     const user = userEvent.setup();
     renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
     const trigger = await screen.findByRole('button', {
@@ -204,8 +204,14 @@ describe('user menu', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByText('Admin')).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument();
-    expect(within(menu).queryByText('Terms of Service')).not.toBeInTheDocument();
-    expect(within(menu).queryByText('Privacy Policy')).not.toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Terms of Service' })).toHaveAttribute(
+      'href',
+      '/terms',
+    );
+    expect(within(menu).getByRole('menuitem', { name: 'Privacy Policy' })).toHaveAttribute(
+      'href',
+      '/privacy',
+    );
   });
 
   it('shows Planner for a planner', async () => {
