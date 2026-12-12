@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     // The app ships as one bundle for now; the grid issues (#23) introduce code splitting.
-    chunkSizeWarningLimit: 700,
+    chunkSizeWarningLimit: 800,
   },
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

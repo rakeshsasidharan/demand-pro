@@ -61,7 +61,9 @@ describe('dimension list', () => {
       '/admin/dimensions/1',
     );
     expect(screen.getByText('Category › Item')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Time' }).closest('th')).toHaveTextContent('(time)');
+    expect(
+      within(screen.getByRole('main')).getByRole('link', { name: 'Time' }).closest('th'),
+    ).toHaveTextContent('(time)');
   });
 
   it('is not available to planners', async () => {
@@ -69,7 +71,9 @@ describe('dimension list', () => {
       route: '/admin/dimensions',
       routes: { 'GET /api/me': json(PLANNER), 'GET /api/worksheets': json([]) },
     });
-    expect(await screen.findByText(/No worksheets/)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Administrator access required' }),
+    ).toBeInTheDocument();
   });
 
   it('shows a retryable error when the model cannot be loaded', async () => {

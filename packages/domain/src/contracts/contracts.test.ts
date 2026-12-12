@@ -8,6 +8,7 @@ import {
   CompactIntersectionsSchema,
   CompactMembersSchema,
   EditRejectionReasonSchema,
+  HealthResponseSchema,
   ErrorEnvelopeSchema,
   MAX_EDITS_PER_REQUEST,
   MAX_QUERY_MEASURES,
@@ -335,5 +336,21 @@ describe('compact intersections', () => {
     );
     expect(firstPath(CompactIntersectionsSchema, { stride: 0, count: 0, data: '' })).toBe('stride');
     expect(() => decodeIntersections({ stride: 2, count: 1, data: 'AQAAAA==' })).toThrow();
+  });
+});
+
+describe('HealthResponseSchema', () => {
+  it('accepts a bare status and a status with the environment name', () => {
+    expect(HealthResponseSchema.parse({ status: 'ok' })).toEqual({ status: 'ok' });
+    expect(HealthResponseSchema.parse({ status: 'ok', environment: 'dev' })).toEqual({
+      status: 'ok',
+      environment: 'dev',
+    });
+  });
+
+  it('rejects an empty environment, an unknown status and extra fields', () => {
+    expect(HealthResponseSchema.safeParse({ status: 'ok', environment: '' }).success).toBe(false);
+    expect(HealthResponseSchema.safeParse({ status: 'fine' }).success).toBe(false);
+    expect(HealthResponseSchema.safeParse({ status: 'ok', extra: 1 }).success).toBe(false);
   });
 });

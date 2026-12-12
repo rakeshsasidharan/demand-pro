@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Info } from 'lucide-react';
+import { useEffect } from 'react';
 import { Link, useParams } from 'react-router';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ApiError } from '../api/api_error';
 import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
+import { recordWorksheetOpened } from '../shell/recent_worksheets';
 
 export function WorksheetPage() {
   const { worksheetId = '' } = useParams();
@@ -14,6 +16,12 @@ export function WorksheetPage() {
     queryKey: ['worksheet', worksheetId],
     queryFn: ({ signal }) => endpoints.worksheet(worksheetId, signal),
   });
+  const loaded = query.isSuccess;
+  useEffect(() => {
+    if (loaded && worksheetId !== '') {
+      recordWorksheetOpened(worksheetId);
+    }
+  }, [loaded, worksheetId]);
   if (query.isPending) {
     return <PageSkeleton label="Loading worksheet" />;
   }
