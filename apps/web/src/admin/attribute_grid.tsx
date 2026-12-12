@@ -3,6 +3,17 @@ import { useEndpoints } from '../api/api_context';
 import { MutationError } from './blocking_errors';
 import type { TreeMember } from './member_tree';
 import { useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native_select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 type AttributeType = 'text' | 'number' | 'yes_no';
 type Attributes = TreeMember['attributes'];
@@ -89,29 +100,29 @@ export function AttributeGrid({
     <section aria-label={`Attributes of ${member.name}`}>
       <h3>Attributes of {member.name}</h3>
       {rows.length === 0 ? <p>No attributes yet.</p> : null}
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Type</th>
-            <th scope="col">Value</th>
-            <th scope="col">
-              <span className="visually-hidden">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Name</TableHead>
+            <TableHead scope="col">Type</TableHead>
+            <TableHead scope="col">Value</TableHead>
+            <TableHead scope="col">
+              <span className="sr-only">Actions</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((row) => (
-            <tr key={row.key}>
-              <td>
-                <input
+            <TableRow key={row.key}>
+              <TableCell>
+                <Input
                   aria-label="Attribute name"
                   value={row.name}
                   onChange={(event) => update(row.key, { name: event.target.value })}
                 />
-              </td>
-              <td>
-                <select
+              </TableCell>
+              <TableCell>
+                <NativeSelect
                   aria-label={`Type of ${row.name || 'attribute'}`}
                   value={row.type}
                   onChange={(event) =>
@@ -121,40 +132,42 @@ export function AttributeGrid({
                   <option value="text">Text</option>
                   <option value="number">Number</option>
                   <option value="yes_no">Yes / no</option>
-                </select>
-              </td>
-              <td>
+                </NativeSelect>
+              </TableCell>
+              <TableCell>
                 {row.type === 'yes_no' ? (
-                  <select
+                  <NativeSelect
                     aria-label={`Value of ${row.name || 'attribute'}`}
                     value={row.value === 'yes' ? 'yes' : 'no'}
                     onChange={(event) => update(row.key, { value: event.target.value })}
                   >
                     <option value="yes">Yes</option>
                     <option value="no">No</option>
-                  </select>
+                  </NativeSelect>
                 ) : (
-                  <input
+                  <Input
                     aria-label={`Value of ${row.name || 'attribute'}`}
                     value={row.value}
                     onChange={(event) => update(row.key, { value: event.target.value })}
                   />
                 )}
-              </td>
-              <td>
-                <button
+              </TableCell>
+              <TableCell>
+                <Button
+                  variant="destructive"
                   type="button"
                   onClick={() => setRows(rows.filter((r) => r.key !== row.key))}
                 >
                   Remove {row.name || 'attribute'}
-                </button>
-              </td>
-            </tr>
+                </Button>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
-      <div className="admin-row">
-        <button
+        </TableBody>
+      </Table>
+      <div className="row-inline">
+        <Button
+          variant="outline"
           type="button"
           onClick={() => {
             setRows([...rows, { key: nextKey, name: '', type: 'text', value: '' }]);
@@ -162,10 +175,10 @@ export function AttributeGrid({
           }}
         >
           Add attribute
-        </button>
-        <button type="button" onClick={submit} disabled={save.isPending}>
+        </Button>
+        <Button type="button" onClick={submit} disabled={save.isPending}>
           Save attributes
-        </button>
+        </Button>
       </div>
       {problem === undefined ? null : <p role="alert">{problem}</p>}
       <MutationError error={save.error} />

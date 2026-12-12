@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import type { TreeMember, MemberTree } from './member_tree';
 import { pathOf } from './member_tree';
+import { Button } from '@/components/ui/button';
+import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { Input } from '@/components/ui/input';
 
 /** At most this many matches are drawn; refine the search to see others. */
 export const PICKER_LIMIT = 100;
@@ -45,14 +48,15 @@ export function MemberPicker({
   }
 
   return (
-    <fieldset className="member-picker">
-      <legend>{label}</legend>
+    <Fieldset className="my-2">
+      <Legend>{label}</Legend>
       <label>
         Search {label}
-        <input value={search} onChange={(event) => setSearch(event.target.value)} />
+        <Input value={search} onChange={(event) => setSearch(event.target.value)} />
       </label>
-      <div className="admin-row">
-        <button
+      <div className="row-inline">
+        <Button
+          variant="outline"
           type="button"
           onClick={() =>
             onChange([...new Set([...selected, ...matches.map((member) => member.id)])])
@@ -60,15 +64,23 @@ export function MemberPicker({
           disabled={matches.length === 0}
         >
           Select all matching ({matches.length}) in {label}
-        </button>
-        <button type="button" onClick={() => onChange([])} disabled={selected.length === 0}>
+        </Button>
+        <Button
+          variant="outline"
+          type="button"
+          onClick={() => onChange([])}
+          disabled={selected.length === 0}
+        >
           Clear {label}
-        </button>
+        </Button>
         <span role="status">
           {selected.length} selected in {label}
         </span>
       </div>
-      <ul aria-label={`${label} members`} className="picker-list">
+      <ul
+        aria-label={`${label} members`}
+        className="my-2 max-h-56 list-none overflow-y-auto rounded-md border px-2 py-1"
+      >
         {shown.map((member) => (
           <li key={member.id}>
             <label>
@@ -78,7 +90,7 @@ export function MemberPicker({
                 onChange={() => toggle(member)}
               />
               {pathOf(tree, member.id)}
-              <span className="member-code"> {member.code}</span>
+              <span className="text-xs text-muted-foreground"> {member.code}</span>
             </label>
           </li>
         ))}
@@ -88,6 +100,6 @@ export function MemberPicker({
           Showing the first {shown.length} of {matches.length}. Type in the search box to narrow it.
         </p>
       ) : null}
-    </fieldset>
+    </Fieldset>
   );
 }

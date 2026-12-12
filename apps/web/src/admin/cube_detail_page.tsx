@@ -15,6 +15,8 @@ import { ImportPanel } from './import_panel';
 import { buildMemberTree, type MemberTree } from './member_tree';
 import { MemberPicker } from './member_picker';
 import { MODEL_KEY, membersKey, useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 export const intersectionsKey = (cubeId: string) => ['intersections', cubeId] as const;
 
@@ -112,7 +114,7 @@ function CubeDetails({ cube }: { cube: ReadCube }) {
     <section aria-labelledby="cube-details-heading">
       <h3 id="cube-details-heading">Details</h3>
       <form
-        className="admin-form"
+        className="form-stack"
         onSubmit={(event) => {
           event.preventDefault();
           update.mutate({ name: name.trim(), code: code.trim() });
@@ -120,34 +122,38 @@ function CubeDetails({ cube }: { cube: ReadCube }) {
       >
         <label>
           Cube name
-          <input value={name} onChange={(event) => setName(event.target.value)} />
+          <Input value={name} onChange={(event) => setName(event.target.value)} />
         </label>
         <label>
           Cube code
-          <input value={code} onChange={(event) => setCode(event.target.value)} />
+          <Input value={code} onChange={(event) => setCode(event.target.value)} />
         </label>
-        <button type="submit" disabled={update.isPending}>
+        <Button type="submit" disabled={update.isPending}>
           Save details
-        </button>
+        </Button>
       </form>
       <MutationError error={update.error} />
-      <button type="button" onClick={() => setConfirmDelete(true)}>
+      <Button variant="destructive" type="button" onClick={() => setConfirmDelete(true)}>
         Delete cube
-      </button>
+      </Button>
       {confirmDelete ? (
-        <div role="alertdialog" aria-labelledby="delete-cube-heading" className="admin-dialog">
+        <div
+          role="alertdialog"
+          aria-labelledby="delete-cube-heading"
+          className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
+        >
           <h4 id="delete-cube-heading">Delete {cube.name}?</h4>
           <p>The cube is removed unless measures or values still use it.</p>
-          <button
+          <Button
             type="button"
             disabled={remove.isPending}
             onClick={() => remove.mutate(undefined)}
           >
             Confirm delete cube
-          </button>
-          <button type="button" onClick={() => setConfirmDelete(false)}>
+          </Button>
+          <Button variant="outline" type="button" onClick={() => setConfirmDelete(false)}>
             Cancel
-          </button>
+          </Button>
           <MutationError error={remove.error} />
         </div>
       ) : null}
@@ -231,30 +237,34 @@ function GeneratePanel({
               steps.
             </p>
           ) : null}
-          <button
+          <Button
             type="submit"
             disabled={empty || preview.tooMany || preview.combinations === 0 || generate.isPending}
           >
             Review and generate
-          </button>
+          </Button>
         </form>
       ) : null}
       {confirming ? (
-        <div role="alertdialog" aria-labelledby="generate-confirm-heading" className="admin-dialog">
+        <div
+          role="alertdialog"
+          aria-labelledby="generate-confirm-heading"
+          className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
+        >
           <h4 id="generate-confirm-heading">
             Create {format(preview.combinations)} intersections?
           </h4>
           <p>Combinations that already exist are kept and not duplicated.</p>
-          <button
+          <Button
             type="button"
             disabled={generate.isPending}
             onClick={() => generate.mutate(selections)}
           >
             Confirm generate
-          </button>
-          <button type="button" onClick={() => setConfirming(false)}>
+          </Button>
+          <Button variant="outline" type="button" onClick={() => setConfirming(false)}>
             Cancel generate
-          </button>
+          </Button>
         </div>
       ) : null}
       <MutationError error={generate.error} />

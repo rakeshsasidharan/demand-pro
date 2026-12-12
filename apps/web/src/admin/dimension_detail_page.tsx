@@ -9,6 +9,8 @@ import { ImportPanel } from './import_panel';
 import { LevelEditor } from './level_editor';
 import { MemberTreeEditor } from './member_tree_editor';
 import { MODEL_KEY, membersKey, useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 /** `/admin/dimensions/:dimensionId`: rename, levels, member tree and CSV import. */
 export function DimensionDetailPage() {
@@ -113,37 +115,41 @@ function DimensionDetails({
   return (
     <section aria-labelledby="details-heading">
       <h3 id="details-heading">Details</h3>
-      <form onSubmit={submit} className="admin-form">
+      <form onSubmit={submit} className="form-stack">
         <label>
           Dimension name
-          <input value={name} onChange={(event) => setName(event.target.value)} />
+          <Input value={name} onChange={(event) => setName(event.target.value)} />
         </label>
         <label>
           Dimension code
-          <input value={code} onChange={(event) => setCode(event.target.value)} />
+          <Input value={code} onChange={(event) => setCode(event.target.value)} />
         </label>
-        <button type="submit" disabled={update.isPending}>
+        <Button type="submit" disabled={update.isPending}>
           Save details
-        </button>
+        </Button>
       </form>
       <MutationError error={update.error} />
-      <button type="button" onClick={() => setConfirmDelete(true)}>
+      <Button variant="destructive" type="button" onClick={() => setConfirmDelete(true)}>
         Delete dimension
-      </button>
+      </Button>
       {confirmDelete ? (
-        <div role="alertdialog" aria-labelledby="delete-dim-heading" className="admin-dialog">
+        <div
+          role="alertdialog"
+          aria-labelledby="delete-dim-heading"
+          className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
+        >
           <h4 id="delete-dim-heading">Delete {dimension.name}?</h4>
           <p>The dimension and its members are removed unless cubes or values still use them.</p>
-          <button
+          <Button
             type="button"
             disabled={remove.isPending}
             onClick={() => remove.mutate(undefined)}
           >
             Confirm delete dimension
-          </button>
-          <button type="button" onClick={() => setConfirmDelete(false)}>
+          </Button>
+          <Button variant="outline" type="button" onClick={() => setConfirmDelete(false)}>
             Cancel
-          </button>
+          </Button>
           <MutationError error={remove.error} />
         </div>
       ) : null}

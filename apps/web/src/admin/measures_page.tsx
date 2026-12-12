@@ -6,6 +6,14 @@ import { PageSkeleton } from '../components/page_skeleton';
 import { formatMeasureValue } from '../format/number_format';
 import { RULES } from './measure_rules';
 import { MODEL_KEY } from './use_admin_mutation';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 const ruleLabel = (rule: string): string =>
   RULES.find((entry) => entry.rule === rule)?.label ?? rule;
@@ -51,37 +59,37 @@ export function MeasuresPage() {
       {measures.length === 0 ? (
         <p>No measures yet.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Code</th>
-              <th scope="col">Cube</th>
-              <th scope="col">Rule</th>
-              <th scope="col">Editable</th>
-              <th scope="col">Example</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Name</TableHead>
+              <TableHead scope="col">Code</TableHead>
+              <TableHead scope="col">Cube</TableHead>
+              <TableHead scope="col">Rule</TableHead>
+              <TableHead scope="col">Editable</TableHead>
+              <TableHead scope="col">Example</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {measures.map((measure) => (
-              <tr key={measure.id}>
-                <th scope="row">
+              <TableRow key={measure.id}>
+                <TableHead scope="row">
                   <Link to={`/admin/measures/${encodeURIComponent(measure.id)}`}>
                     {measure.name}
                   </Link>
-                </th>
-                <td>{measure.code}</td>
-                <td>{cubes.get(measure.cubeId) ?? measure.cubeId}</td>
-                <td>
+                </TableHead>
+                <TableCell>{measure.code}</TableCell>
+                <TableCell>{cubes.get(measure.cubeId) ?? measure.cubeId}</TableCell>
+                <TableCell>
                   {ruleLabel(measure.aggregation.default)}
                   {(measure.aggregation.overrides?.length ?? 0) > 0 ? ' with overrides' : ''}
-                </td>
-                <td>{measure.editable ? 'Yes' : 'No'}</td>
-                <td>{formatMeasureValue(-1234.5, measure.numberFormat)}</td>
-              </tr>
+                </TableCell>
+                <TableCell>{measure.editable ? 'Yes' : 'No'}</TableCell>
+                <TableCell>{formatMeasureValue(-1234.5, measure.numberFormat)}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </section>
   );

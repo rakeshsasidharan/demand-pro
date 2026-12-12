@@ -1,0 +1,153 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './theme.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-dim-1: var(--dim-1);
+  --color-dim-2: var(--dim-2);
+  --color-dim-3: var(--dim-3);
+  --color-dim-4: var(--dim-4);
+  --color-dim-5: var(--dim-5);
+  --color-cell-override: var(--cell-override);
+  --color-cell-hold: var(--cell-hold);
+  --color-cell-locked: var(--cell-locked-bg);
+  --color-cell-aggregate: var(--cell-aggregate-bg);
+  --color-cell-edited-ring: var(--cell-edited-ring);
+  --color-row-measure: var(--row-measure-fg);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+/* App tokens (UI design spec 2.1). They derive from the theme, so a theme swap carries them. */
+:root {
+  --dim-1: var(--chart-1);
+  --dim-2: var(--chart-2);
+  --dim-3: var(--chart-3);
+  --dim-4: var(--chart-4);
+  --dim-5: var(--chart-5);
+  --cell-override: var(--chart-2);
+  --cell-hold: var(--chart-4);
+  --cell-locked-bg: color-mix(in oklch, var(--muted) 60%, transparent);
+  --cell-aggregate-bg: color-mix(in oklch, var(--muted) 35%, transparent);
+  --cell-edited-ring: var(--ring);
+  --row-measure-fg: var(--muted-foreground);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans text-sm antialiased;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--primary);
+  }
+  input[type='file'] {
+    @apply text-sm;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Form layout shared by the admin pages. */
+@utility form-stack {
+  display: grid;
+  gap: --spacing(3);
+  max-width: 32rem;
+  margin-block: --spacing(4);
+  & label {
+    display: grid;
+    gap: --spacing(1);
+    font-weight: 500;
+  }
+  & label:has(> input[type='checkbox']),
+  & label:has(> input[type='radio']) {
+    display: flex;
+    align-items: center;
+    gap: --spacing(2);
+    font-weight: 400;
+  }
+}
+
+@utility row-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: --spacing(2);
+}
+
+/* Prose defaults for page content, since Tailwind's reset removes them. */
+@layer base {
+  .page-content :where(h2) {
+    @apply mt-2 mb-3 text-xl font-semibold tracking-tight;
+  }
+  .page-content :where(h3) {
+    @apply mt-4 mb-2 text-base font-semibold;
+  }
+  .page-content :where(h4) {
+    @apply mt-3 mb-1 text-sm font-semibold;
+  }
+  .page-content :where(p) {
+    @apply my-2;
+  }
+  .page-content :where(ul, ol) {
+    @apply my-2 list-outside pl-5;
+  }
+  .page-content :where(ul) {
+    @apply list-disc;
+  }
+  .page-content :where(ol) {
+    @apply list-decimal;
+  }
+  .page-content :where(a) {
+    @apply text-primary underline underline-offset-4 hover:text-primary/80;
+  }
+  .page-content :where(table) {
+    @apply my-3;
+  }
+}

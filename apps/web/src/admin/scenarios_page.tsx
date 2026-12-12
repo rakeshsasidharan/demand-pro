@@ -7,6 +7,16 @@ import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
 import { MutationError } from './blocking_errors';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 /** `/admin/scenarios`: create, copy from another scenario, archive and restore. */
 export function ScenariosPage() {
@@ -42,26 +52,26 @@ export function ScenariosPage() {
         Every value belongs to a scenario. The selector on a worksheet appears once there is more
         than one active scenario.
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Code</th>
-            <th scope="col">Status</th>
-            <th scope="col">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Name</TableHead>
+            <TableHead scope="col">Code</TableHead>
+            <TableHead scope="col">Status</TableHead>
+            <TableHead scope="col">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {scenarios.map((scenario) => (
-            <tr key={scenario.id}>
-              <th scope="row">
+            <TableRow key={scenario.id}>
+              <TableHead scope="row">
                 {scenario.name}
                 {scenario.isDefault ? ' (default)' : ''}
-              </th>
-              <td>{scenario.code}</td>
-              <td>{scenario.status === 'archived' ? 'Archived' : 'Active'}</td>
-              <td className="admin-row">
-                <button
+              </TableHead>
+              <TableCell>{scenario.code}</TableCell>
+              <TableCell>{scenario.status === 'archived' ? 'Archived' : 'Active'}</TableCell>
+              <TableCell className="row-inline">
+                <Button
                   type="button"
                   onClick={() => {
                     update.reset();
@@ -69,9 +79,9 @@ export function ScenariosPage() {
                   }}
                 >
                   Copy {scenario.name}
-                </button>
+                </Button>
                 {scenario.status === 'active' ? (
-                  <button
+                  <Button
                     type="button"
                     disabled={update.isPending || scenario.isDefault}
                     title={
@@ -80,30 +90,30 @@ export function ScenariosPage() {
                     onClick={() => update.mutate({ id: scenario.id, body: { status: 'archived' } })}
                   >
                     Archive {scenario.name}
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
                     disabled={update.isPending}
                     onClick={() => update.mutate({ id: scenario.id, body: { status: 'active' } })}
                   >
                     Restore {scenario.name}
-                  </button>
+                  </Button>
                 )}
                 {scenario.isDefault || scenario.status === 'archived' ? null : (
-                  <button
+                  <Button
                     type="button"
                     disabled={update.isPending}
                     onClick={() => update.mutate({ id: scenario.id, body: { isDefault: true } })}
                   >
                     Make {scenario.name} the default
-                  </button>
+                  </Button>
                 )}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       <MutationError error={update.error} />
       <ScenarioForm
         key={copying?.id ?? 'new'}
@@ -162,7 +172,7 @@ function ScenarioForm({
   }
 
   return (
-    <form onSubmit={submit} className="admin-form" aria-label={heading}>
+    <form onSubmit={submit} className="form-stack" aria-label={heading}>
       <h3>{heading}</h3>
       {source === undefined ? null : (
         <p>
@@ -172,11 +182,11 @@ function ScenarioForm({
       )}
       <label>
         Scenario code
-        <input value={code} onChange={(event) => setCode(event.target.value)} />
+        <Input value={code} onChange={(event) => setCode(event.target.value)} />
       </label>
       <label>
         Scenario name
-        <input value={name} onChange={(event) => setName(event.target.value)} />
+        <Input value={name} onChange={(event) => setName(event.target.value)} />
       </label>
       {problems.length > 0 ? (
         <ul role="alert" aria-label="Form problems">
@@ -186,14 +196,14 @@ function ScenarioForm({
         </ul>
       ) : null}
       <MutationError error={save.error} />
-      <div className="admin-row">
-        <button type="submit" disabled={save.isPending}>
+      <div className="row-inline">
+        <Button type="submit" disabled={save.isPending}>
           {source === undefined ? 'Create scenario' : 'Create copy'}
-        </button>
+        </Button>
         {source === undefined ? null : (
-          <button type="button" onClick={onCancel}>
+          <Button variant="outline" type="button" onClick={onCancel}>
             Cancel copy
-          </button>
+          </Button>
         )}
       </div>
     </form>

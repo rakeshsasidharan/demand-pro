@@ -46,11 +46,11 @@ describe('time page', () => {
     const y2026 = within(table)
       .getByRole('rowheader', { name: '2026' })
       .closest('tr') as HTMLElement;
-    expect(y2026).toHaveClass('long-year');
+    expect(y2026).toHaveAttribute('data-long-year', 'true');
     expect(y2026).toHaveTextContent('53 (53-week year)');
-    expect(within(table).getByRole('rowheader', { name: '2025' }).closest('tr')).not.toHaveClass(
-      'long-year',
-    );
+    expect(
+      within(table).getByRole('rowheader', { name: '2025' }).closest('tr'),
+    ).not.toHaveAttribute('data-long-year');
     expect(screen.getByRole('list', { name: 'First weeks' }).children).toHaveLength(4);
     expect(screen.getByRole('list', { name: 'Last weeks' }).children).toHaveLength(4);
     expect(screen.getByLabelText('First year of the horizon')).toHaveValue(2025);

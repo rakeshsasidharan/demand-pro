@@ -12,6 +12,18 @@ import { PageSkeleton } from '../components/page_skeleton';
 import { MutationError } from './blocking_errors';
 import { previewCalendar } from './calendar_preview';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native_select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 const TYPE_LABELS: Record<TimeConfigurationType, string> = {
   gregorian_iso: 'Gregorian (ISO weeks)',
@@ -138,11 +150,11 @@ function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
   }
 
   return (
-    <form onSubmit={submit} className="admin-form" aria-labelledby="config-heading">
+    <form onSubmit={submit} className="form-stack" aria-labelledby="config-heading">
       <h3 id="config-heading">Calendar configuration</h3>
       <label>
         Calendar type
-        <select
+        <NativeSelect
           value={form.type}
           onChange={(event) => set({ type: event.target.value as TimeConfigurationType })}
         >
@@ -151,14 +163,14 @@ function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
               {label}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </label>
       {fiscal ? (
-        <fieldset>
-          <legend>Fiscal year starts on the first…</legend>
+        <Fieldset>
+          <Legend>Fiscal year starts on the first…</Legend>
           <label>
             Weekday
-            <select
+            <NativeSelect
               value={form.fiscalWeekday}
               onChange={(event) => set({ fiscalWeekday: event.target.value })}
             >
@@ -167,11 +179,11 @@ function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
                   {day}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <label>
             on or after the 1st of
-            <select
+            <NativeSelect
               value={form.fiscalMonth}
               onChange={(event) => set({ fiscalMonth: event.target.value })}
             >
@@ -180,23 +192,23 @@ function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
                   {month}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
-        </fieldset>
+        </Fieldset>
       ) : null}
       <label>
         Week starts on
-        <select
+        <NativeSelect
           value={form.weekStartDay}
           onChange={(event) => set({ weekStartDay: event.target.value })}
         >
           <option value="1">Monday</option>
           <option value="7">Sunday</option>
-        </select>
+        </NativeSelect>
       </label>
       <label>
         First year of the horizon
-        <input
+        <Input
           type="number"
           value={form.startYear}
           onChange={(event) => set({ startYear: event.target.value })}
@@ -204,7 +216,7 @@ function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
       </label>
       <label>
         Last year of the horizon
-        <input
+        <Input
           type="number"
           value={form.endYear}
           onChange={(event) => set({ endYear: event.target.value })}
@@ -224,9 +236,9 @@ function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
           values or a worksheet uses the current calendar.
         </p>
       ) : null}
-      <button type="submit" disabled={!result.ok || save.isPending}>
+      <Button type="submit" disabled={!result.ok || save.isPending}>
         {save.isPending ? 'Saving…' : saved === null ? 'Generate calendar' : 'Save configuration'}
-      </button>
+      </Button>
       {save.isSuccess ? <p role="status">Configuration saved.</p> : null}
       {result.ok ? <PreviewView preview={result.preview} /> : null}
     </form>
@@ -245,29 +257,33 @@ function PreviewView({
         {preview.years.length} {preview.years.length === 1 ? 'year' : 'years'}, {preview.weekCount}{' '}
         weeks. 53-week years are highlighted.
       </p>
-      <table aria-label="Generated years">
-        <thead>
-          <tr>
-            <th scope="col">Year</th>
-            <th scope="col">Starts</th>
-            <th scope="col">Ends</th>
-            <th scope="col">Weeks</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table aria-label="Generated years">
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Year</TableHead>
+            <TableHead scope="col">Starts</TableHead>
+            <TableHead scope="col">Ends</TableHead>
+            <TableHead scope="col">Weeks</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {preview.years.map((year) => (
-            <tr key={year.id} className={year.longYear ? 'long-year' : undefined}>
-              <th scope="row">{year.name}</th>
-              <td>{year.startDate}</td>
-              <td>{year.endDate}</td>
-              <td>
+            <TableRow
+              key={year.id}
+              data-long-year={year.longYear ? 'true' : undefined}
+              className={year.longYear ? 'bg-chart-5/20 font-semibold' : undefined}
+            >
+              <TableHead scope="row">{year.name}</TableHead>
+              <TableCell>{year.startDate}</TableCell>
+              <TableCell>{year.endDate}</TableCell>
+              <TableCell>
                 {year.weeks}
                 {year.longYear ? ' (53-week year)' : ''}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       <WeekList title="First weeks" weeks={preview.firstWeeks} />
       <WeekList title="Last weeks" weeks={preview.lastWeeks} />
     </section>
@@ -319,7 +335,7 @@ function ExtendHorizonForm({ saved }: { saved: TimeConfiguration }) {
   }
 
   return (
-    <form onSubmit={submit} className="admin-form" aria-labelledby="extend-heading">
+    <form onSubmit={submit} className="form-stack" aria-labelledby="extend-heading">
       <h3 id="extend-heading">Extend the horizon</h3>
       <p>
         The horizon currently runs {saved.horizonStartYear}–{saved.horizonEndYear}. Extending adds
@@ -327,13 +343,13 @@ function ExtendHorizonForm({ saved }: { saved: TimeConfiguration }) {
       </p>
       <label>
         Extend through year
-        <input type="number" value={year} onChange={(event) => setYear(event.target.value)} />
+        <Input type="number" value={year} onChange={(event) => setYear(event.target.value)} />
       </label>
       {problem === undefined ? null : <p role="alert">{problem}</p>}
       <MutationError error={extend.error} />
-      <button type="submit" disabled={problem !== undefined || extend.isPending}>
+      <Button type="submit" disabled={problem !== undefined || extend.isPending}>
         Extend horizon
-      </button>
+      </Button>
     </form>
   );
 }
@@ -359,7 +375,7 @@ function ClosedThroughForm({ saved }: { saved: TimeConfiguration }) {
   }
 
   return (
-    <form onSubmit={submit} className="admin-form" aria-labelledby="closed-heading">
+    <form onSubmit={submit} className="form-stack" aria-labelledby="closed-heading">
       <h3 id="closed-heading">Closed through</h3>
       <p>
         Periods that end on or before this date are closed: worksheet edits to them are refused
@@ -370,15 +386,15 @@ function ClosedThroughForm({ saved }: { saved: TimeConfiguration }) {
       </p>
       <label>
         Closed-through date
-        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+        <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
       </label>
       <MutationError error={update.error} />
-      <div className="admin-row">
-        <button type="submit" disabled={!valid || update.isPending}>
+      <div className="row-inline">
+        <Button type="submit" disabled={!valid || update.isPending}>
           Set closed-through date
-        </button>
+        </Button>
         {saved.closedThrough === undefined ? null : (
-          <button
+          <Button
             type="button"
             disabled={update.isPending}
             onClick={() => {
@@ -387,7 +403,7 @@ function ClosedThroughForm({ saved }: { saved: TimeConfiguration }) {
             }}
           >
             Reopen all periods
-          </button>
+          </Button>
         )}
       </div>
     </form>

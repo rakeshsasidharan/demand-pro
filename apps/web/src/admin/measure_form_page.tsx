@@ -20,6 +20,18 @@ import {
   type MeasureDraft,
 } from './measure_rules';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native_select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 /** Rule choices come from this registry; the web app has no custom aggregators of its own. */
 const REGISTRY = createAggregatorRegistry();
@@ -161,10 +173,10 @@ function MeasureForm({
       <h2 id="measure-heading">
         {measureId === undefined ? 'New measure' : `Edit ${initial.name}`}
       </h2>
-      <form onSubmit={submit} className="admin-form" aria-label="Measure definition">
+      <form onSubmit={submit} className="form-stack" aria-label="Measure definition">
         <label>
           Cube
-          <select
+          <NativeSelect
             value={draft.cubeId}
             disabled={measureId !== undefined}
             onChange={(event) =>
@@ -183,32 +195,34 @@ function MeasureForm({
                 {candidate.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
         <label>
           Measure code
-          <input value={draft.code} onChange={(event) => set({ code: event.target.value })} />
+          <Input value={draft.code} onChange={(event) => set({ code: event.target.value })} />
         </label>
         <label>
           Measure name
-          <input value={draft.name} onChange={(event) => set({ name: event.target.value })} />
+          <Input value={draft.name} onChange={(event) => set({ name: event.target.value })} />
         </label>
 
-        <fieldset>
-          <legend>Aggregation</legend>
+        <Fieldset>
+          <Legend>Aggregation</Legend>
           <RuleSelect
             label="Default rule"
             value={draft.defaultRule}
             customAvailable={customKeys.length > 0}
             onChange={(rule) => set({ defaultRule: rule })}
           />
-          <p className="hint">{RULES.find((entry) => entry.rule === draft.defaultRule)?.help}</p>
+          <p className="text-xs text-muted-foreground">
+            {RULES.find((entry) => entry.rule === draft.defaultRule)?.help}
+          </p>
           <h4>Per-dimension overrides</h4>
           {draft.overrides.length === 0 ? (
             <p>No overrides: every dimension uses the default.</p>
           ) : null}
           {draft.overrides.map((override, index) => (
-            <div key={override.dimensionId} className="admin-row">
+            <div key={override.dimensionId} className="row-inline">
               <span>{nameOf(override.dimensionId)}</span>
               <RuleSelect
                 label={`Rule for ${nameOf(override.dimensionId)}`}
@@ -220,18 +234,19 @@ function MeasureForm({
                   })
                 }
               />
-              <button
+              <Button
+                variant="destructive"
                 type="button"
                 onClick={() => set({ overrides: draft.overrides.filter((_, i) => i !== index) })}
               >
                 Remove override for {nameOf(override.dimensionId)}
-              </button>
+              </Button>
             </div>
           ))}
           {freeDimensions.length > 0 ? (
             <label>
               Add an override for
-              <select
+              <NativeSelect
                 value=""
                 onChange={(event) => {
                   if (event.target.value !== '') {
@@ -250,7 +265,7 @@ function MeasureForm({
                     {nameOf(id)}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           ) : null}
           {time === undefined ? (
@@ -269,7 +284,7 @@ function MeasureForm({
                   <li
                     key={id}
                     draggable
-                    className="admin-row"
+                    className="row-inline"
                     onDragStart={(event) => event.dataTransfer.setData('text/plain', String(index))}
                     onDragOver={(event) => event.preventDefault()}
                     onDrop={(event) => {
@@ -278,27 +293,29 @@ function MeasureForm({
                     }}
                   >
                     {nameOf(id)}
-                    <button
+                    <Button
+                      variant="outline"
                       type="button"
                       disabled={index === 0}
                       onClick={() => moveInOrder(index, index - 1)}
                     >
                       Move {nameOf(id)} up
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant="outline"
                       type="button"
                       disabled={index === order.length - 1}
                       onClick={() => moveInOrder(index, index + 1)}
                     >
                       Move {nameOf(id)} down
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ol>
               {draft.order === undefined ? null : (
-                <button type="button" onClick={() => set({ order: undefined })}>
+                <Button type="button" onClick={() => set({ order: undefined })}>
                   Reset to the default order
-                </button>
+                </Button>
               )}
             </>
           ) : null}
@@ -313,7 +330,7 @@ function MeasureForm({
           {usesWeighted ? (
             <label>
               Weight measure
-              <select
+              <NativeSelect
                 value={draft.weightMeasureId}
                 onChange={(event) => set({ weightMeasureId: event.target.value })}
               >
@@ -323,13 +340,13 @@ function MeasureForm({
                     {measure.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           ) : null}
           {usesCustom ? (
             <label>
               Custom aggregator
-              <select
+              <NativeSelect
                 value={draft.customAggregator}
                 onChange={(event) => set({ customAggregator: event.target.value })}
               >
@@ -339,13 +356,13 @@ function MeasureForm({
                     {key}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           ) : null}
-        </fieldset>
+        </Fieldset>
 
-        <fieldset>
-          <legend>Editing</legend>
+        <Fieldset>
+          <Legend>Editing</Legend>
           <label>
             <input
               type="checkbox"
@@ -356,8 +373,8 @@ function MeasureForm({
           </label>
           {draft.editable ? (
             <>
-              <fieldset>
-                <legend>Spread fallback when the existing values are all zero or empty</legend>
+              <Fieldset>
+                <Legend>Spread fallback when the existing values are all zero or empty</Legend>
                 <label>
                   <input
                     type="radio"
@@ -376,7 +393,7 @@ function MeasureForm({
                   />
                   Reject the edit
                 </label>
-              </fieldset>
+              </Fieldset>
               <EditableLevels
                 dimensions={dimensionIds
                   .map((id) => context.dimensions.find((d) => d.id === id))
@@ -386,13 +403,13 @@ function MeasureForm({
               />
             </>
           ) : null}
-        </fieldset>
+        </Fieldset>
 
-        <fieldset>
-          <legend>Validation of entered values</legend>
+        <Fieldset>
+          <Legend>Validation of entered values</Legend>
           <label>
             Minimum
-            <input
+            <Input
               type="number"
               value={draft.min}
               onChange={(event) => set({ min: event.target.value })}
@@ -400,7 +417,7 @@ function MeasureForm({
           </label>
           <label>
             Maximum
-            <input
+            <Input
               type="number"
               value={draft.max}
               onChange={(event) => set({ max: event.target.value })}
@@ -414,13 +431,13 @@ function MeasureForm({
             />
             Whole numbers only
           </label>
-        </fieldset>
+        </Fieldset>
 
-        <fieldset>
-          <legend>Number format</legend>
+        <Fieldset>
+          <Legend>Number format</Legend>
           <label>
             Decimals
-            <input
+            <Input
               type="number"
               min={0}
               max={6}
@@ -438,15 +455,15 @@ function MeasureForm({
           </label>
           <label>
             Prefix
-            <input value={draft.prefix} onChange={(event) => set({ prefix: event.target.value })} />
+            <Input value={draft.prefix} onChange={(event) => set({ prefix: event.target.value })} />
           </label>
           <label>
             Suffix
-            <input value={draft.suffix} onChange={(event) => set({ suffix: event.target.value })} />
+            <Input value={draft.suffix} onChange={(event) => set({ suffix: event.target.value })} />
           </label>
           <label>
             Negative numbers
-            <select
+            <NativeSelect
               value={draft.negativeStyle}
               onChange={(event) =>
                 set({ negativeStyle: event.target.value as 'minus' | 'parentheses' })
@@ -454,32 +471,32 @@ function MeasureForm({
             >
               <option value="minus">-1,234</option>
               <option value="parentheses">(1,234)</option>
-            </select>
+            </NativeSelect>
           </label>
           <label>
             Shown for an empty value
-            <input
+            <Input
               value={draft.nullDisplay}
               onChange={(event) => set({ nullDisplay: event.target.value })}
             />
           </label>
-          <table aria-label="Format preview">
-            <thead>
-              <tr>
-                <th scope="col">Stored</th>
-                <th scope="col">Shown</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table aria-label="Format preview">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">Stored</TableHead>
+                <TableHead scope="col">Shown</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {PREVIEW_VALUES.map((value) => (
-                <tr key={String(value)}>
-                  <td>{value === null ? 'empty' : value}</td>
-                  <td>{formatMeasureValue(value, previewFormat)}</td>
-                </tr>
+                <TableRow key={String(value)}>
+                  <TableCell>{value === null ? 'empty' : value}</TableCell>
+                  <TableCell>{formatMeasureValue(value, previewFormat)}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </fieldset>
+            </TableBody>
+          </Table>
+        </Fieldset>
 
         {check.problems.length > 0 ? (
           <ul role="alert" aria-label="Problems with this measure">
@@ -489,34 +506,34 @@ function MeasureForm({
           </ul>
         ) : null}
         <MutationError error={save.error} />
-        <button type="submit" disabled={check.payload === undefined || save.isPending}>
+        <Button type="submit" disabled={check.payload === undefined || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save measure'}
-        </button>
+        </Button>
       </form>
 
       {measureId === undefined ? null : (
         <>
-          <button type="button" onClick={() => setConfirmDelete(true)}>
+          <Button variant="destructive" type="button" onClick={() => setConfirmDelete(true)}>
             Delete measure
-          </button>
+          </Button>
           {confirmDelete ? (
             <div
               role="alertdialog"
               aria-labelledby="delete-measure-heading"
-              className="admin-dialog"
+              className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
             >
               <h4 id="delete-measure-heading">Delete {initial.name}?</h4>
               <p>The measure is removed unless it has values or a worksheet uses it.</p>
-              <button
+              <Button
                 type="button"
                 disabled={remove.isPending}
                 onClick={() => remove.mutate(undefined)}
               >
                 Confirm delete measure
-              </button>
-              <button type="button" onClick={() => setConfirmDelete(false)}>
+              </Button>
+              <Button variant="outline" type="button" onClick={() => setConfirmDelete(false)}>
                 Cancel
-              </button>
+              </Button>
               <MutationError error={remove.error} />
             </div>
           ) : null}
@@ -540,7 +557,10 @@ function RuleSelect({
   return (
     <label>
       {label}
-      <select value={value} onChange={(event) => onChange(event.target.value as AggregationRule)}>
+      <NativeSelect
+        value={value}
+        onChange={(event) => onChange(event.target.value as AggregationRule)}
+      >
         {RULES.map((entry) => (
           <option
             key={entry.rule}
@@ -551,7 +571,7 @@ function RuleSelect({
             {entry.rule === 'custom' && !customAvailable ? ' (none registered)' : ''}
           </option>
         ))}
-      </select>
+      </NativeSelect>
     </label>
   );
 }
@@ -566,11 +586,11 @@ function EditableLevels({
   onChange: (next: Record<string, string[]>) => void;
 }) {
   return (
-    <fieldset>
-      <legend>Levels where editing is allowed (none ticked means every level)</legend>
+    <Fieldset>
+      <Legend>Levels where editing is allowed (none ticked means every level)</Legend>
       {dimensions.map((dimension) => (
-        <fieldset key={dimension.id}>
-          <legend>{dimension.name}</legend>
+        <Fieldset key={dimension.id}>
+          <Legend>{dimension.name}</Legend>
           {dimension.levels.map((level) => (
             <label key={level.id}>
               <input
@@ -589,8 +609,8 @@ function EditableLevels({
               {level.name}
             </label>
           ))}
-        </fieldset>
+        </Fieldset>
       ))}
-    </fieldset>
+    </Fieldset>
   );
 }
