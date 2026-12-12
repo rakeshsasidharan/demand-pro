@@ -6,6 +6,7 @@ import { createQueryClient } from './api/query_client';
 import { AppRoutes } from './app_routes';
 import { ErrorBoundary } from './components/error_boundary';
 import { HealthGate } from './health/health_gate';
+import { Toaster } from '@/components/ui/sonner';
 import { SessionProvider } from './session/session';
 
 export interface AppProps {
@@ -27,6 +28,7 @@ export function App({ client, queryClient }: AppProps) {
               <AppRoutes />
             </SessionProvider>
           </HealthGate>
+          <Toaster />
         </ApiProvider>
       </QueryClientProvider>
     </ErrorBoundary>

@@ -7,6 +7,17 @@ import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
 import { MutationError } from './blocking_errors';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 /** `/admin/dimensions`: the dimension list and the form to create one. */
 export function DimensionsPage() {
@@ -34,29 +45,29 @@ export function DimensionsPage() {
       <p>
         <Link to="/admin">Model administration</Link>
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Name</th>
-            <th scope="col">Code</th>
-            <th scope="col">Levels</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Name</TableHead>
+            <TableHead scope="col">Code</TableHead>
+            <TableHead scope="col">Levels</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {query.data.dimensions.map((dimension) => (
-            <tr key={dimension.id}>
-              <th scope="row">
+            <TableRow key={dimension.id}>
+              <TableHead scope="row">
                 <Link to={`/admin/dimensions/${encodeURIComponent(dimension.id)}`}>
                   {dimension.name}
                 </Link>
                 {dimension.kind === 'time' ? ' (time)' : ''}
-              </th>
-              <td>{dimension.code}</td>
-              <td>{dimension.levels.map((level) => level.name).join(' › ')}</td>
-            </tr>
+              </TableHead>
+              <TableCell>{dimension.code}</TableCell>
+              <TableCell>{dimension.levels.map((level) => level.name).join(' › ')}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
       <CreateDimensionForm />
     </section>
   );
@@ -99,23 +110,23 @@ function CreateDimensionForm() {
   }
 
   return (
-    <form onSubmit={submit} aria-labelledby="new-dimension-heading" className="admin-form">
+    <form onSubmit={submit} aria-labelledby="new-dimension-heading" className="form-stack">
       <h3 id="new-dimension-heading">New dimension</h3>
       <label>
         Code
-        <input value={code} onChange={(event) => setCode(event.target.value)} />
+        <Input value={code} onChange={(event) => setCode(event.target.value)} />
       </label>
       <label>
         Name
-        <input value={name} onChange={(event) => setName(event.target.value)} />
+        <Input value={name} onChange={(event) => setName(event.target.value)} />
       </label>
-      <fieldset>
-        <legend>Levels, top to leaf (the root “All” is added for you)</legend>
+      <Fieldset>
+        <Legend>Levels, top to leaf (the root “All” is added for you)</Legend>
         {levels.map((level, index) => (
-          <div key={index} className="admin-row">
+          <div key={index} className="row-inline">
             <label>
-              <span className="visually-hidden">Level {index + 1} name</span>
-              <input
+              <span className="sr-only">Level {index + 1} name</span>
+              <Input
                 aria-label={`Level ${index + 1}`}
                 value={level}
                 onChange={(event) =>
@@ -123,19 +134,20 @@ function CreateDimensionForm() {
                 }
               />
             </label>
-            <button
+            <Button
+              variant="destructive"
               type="button"
               disabled={levels.length === 1}
               onClick={() => setLevels(levels.filter((_, i) => i !== index))}
             >
               Remove level {index + 1}
-            </button>
+            </Button>
           </div>
         ))}
-        <button type="button" onClick={() => setLevels([...levels, ''])}>
+        <Button variant="outline" type="button" onClick={() => setLevels([...levels, ''])}>
           Add level
-        </button>
-      </fieldset>
+        </Button>
+      </Fieldset>
       {problems.length > 0 ? (
         <ul role="alert" aria-label="Form problems">
           {problems.map((problem) => (
@@ -144,9 +156,9 @@ function CreateDimensionForm() {
         </ul>
       ) : null}
       <MutationError error={create.error} />
-      <button type="submit" disabled={create.isPending}>
+      <Button type="submit" disabled={create.isPending}>
         {create.isPending ? 'Creating…' : 'Create dimension'}
-      </button>
+      </Button>
     </form>
   );
 }

@@ -4,6 +4,14 @@ import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
 import { MODEL_KEY } from './use_admin_mutation';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 export const WORKSHEETS_KEY = ['worksheets'] as const;
 
@@ -53,36 +61,38 @@ export function WorksheetsAdminPage() {
       {worksheets.data?.length === 0 ? (
         <p>No worksheets yet.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Rows</th>
-              <th scope="col">Measures</th>
-              <th scope="col">
-                <span className="visually-hidden">Open</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Name</TableHead>
+              <TableHead scope="col">Rows</TableHead>
+              <TableHead scope="col">Measures</TableHead>
+              <TableHead scope="col">
+                <span className="sr-only">Open</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {worksheets.data?.map((worksheet) => (
-              <tr key={worksheet.id}>
-                <th scope="row">
+              <TableRow key={worksheet.id}>
+                <TableHead scope="row">
                   <Link to={`/admin/worksheets/${encodeURIComponent(worksheet.id)}`}>
                     {worksheet.name}
                   </Link>
-                </th>
-                <td>{worksheet.rowDimensionIds.map((id) => names.get(id) ?? id).join(' › ')}</td>
-                <td>{worksheet.measureIds.length}</td>
-                <td>
+                </TableHead>
+                <TableCell>
+                  {worksheet.rowDimensionIds.map((id) => names.get(id) ?? id).join(' › ')}
+                </TableCell>
+                <TableCell>{worksheet.measureIds.length}</TableCell>
+                <TableCell>
                   <Link to={`/worksheets/${encodeURIComponent(worksheet.id)}`}>
                     Open {worksheet.name}
                   </Link>
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
     </section>
   );

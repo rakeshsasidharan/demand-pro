@@ -1,3 +1,4 @@
+import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
@@ -58,9 +59,17 @@ export function HealthGate({ children, timing }: HealthGateProps) {
       return <PageSkeleton label="Connecting to DemandPro" />;
     case 'waking':
       return (
-        <section role="status" aria-live="polite" className="waking-up">
-          <h2>Waking up DemandPro…</h2>
-          <p>
+        <section
+          role="status"
+          aria-live="polite"
+          className="mx-auto my-16 grid max-w-md gap-2 px-4 text-center"
+        >
+          <Loader2
+            className="mx-auto size-6 animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+          <h2 className="text-xl font-semibold">Waking up DemandPro…</h2>
+          <p className="text-muted-foreground">
             The database was asleep to save cost. This usually takes about 20 seconds; the page
             continues by itself.
           </p>

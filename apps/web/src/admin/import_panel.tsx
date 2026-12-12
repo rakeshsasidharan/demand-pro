@@ -5,6 +5,16 @@ import { useEndpoints } from '../api/api_context';
 import type { ImportReport } from '../api/import_contracts';
 import { MutationError } from './blocking_errors';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 export const IMPORT_POLL_MS = 1500;
 
@@ -29,26 +39,26 @@ export function ImportReportView({ report }: { report: ImportReport }) {
             {report.truncated ? `; the first ${report.issues.length} are listed` : ''}. Nothing was
             imported.
           </p>
-          <table aria-label="Import issues">
-            <thead>
-              <tr>
-                <th scope="col">File</th>
-                <th scope="col">Row</th>
-                <th scope="col">Column</th>
-                <th scope="col">Problem</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table aria-label="Import issues">
+            <TableHeader>
+              <TableRow>
+                <TableHead scope="col">File</TableHead>
+                <TableHead scope="col">Row</TableHead>
+                <TableHead scope="col">Column</TableHead>
+                <TableHead scope="col">Problem</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {report.issues.map((issue, index) => (
-                <tr key={index}>
-                  <td>{issue.file}</td>
-                  <td>{issue.row === 0 ? 'whole file' : issue.row}</td>
-                  <td>{issue.column ?? ''}</td>
-                  <td>{issue.reason}</td>
-                </tr>
+                <TableRow key={index}>
+                  <TableCell>{issue.file}</TableCell>
+                  <TableCell>{issue.row === 0 ? 'whole file' : issue.row}</TableCell>
+                  <TableCell>{issue.column ?? ''}</TableCell>
+                  <TableCell>{issue.reason}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </>
       ) : null}
     </section>
@@ -123,18 +133,18 @@ export function ImportPanel(props: ImportPanelProps) {
         Columns: {columns}. The whole file is validated first; if anything is wrong nothing is
         imported.
       </p>
-      <form onSubmit={submit} className="admin-row">
+      <form onSubmit={submit} className="row-inline">
         <label>
           {fileLabel}
-          <input
+          <Input
             type="file"
             accept=".csv,text/csv"
             onChange={(event) => setFile(event.target.files?.[0])}
           />
         </label>
-        <button type="submit" disabled={file === undefined || busy}>
+        <Button type="submit" disabled={file === undefined || busy}>
           Upload and import
-        </button>
+        </Button>
       </form>
       <MutationError error={start.error ?? job.error} />
       {busy ? <p role="status">Importing… this can take a moment.</p> : null}

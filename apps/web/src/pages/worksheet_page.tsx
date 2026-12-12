@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
+import { Info } from 'lucide-react';
 import { Link, useParams } from 'react-router';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ApiError } from '../api/api_error';
 import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
@@ -38,7 +40,10 @@ export function WorksheetPage() {
   return (
     <section aria-labelledby="worksheet-heading">
       <h2 id="worksheet-heading">{query.data.name}</h2>
-      <p role="note">The worksheet grid is coming soon.</p>
+      <Alert role="note">
+        <Info aria-hidden="true" />
+        <AlertDescription>The worksheet grid is coming soon.</AlertDescription>
+      </Alert>
     </section>
   );
 }
