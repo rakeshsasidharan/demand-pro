@@ -167,3 +167,8 @@ main {
   border-radius: 0.75rem;
   font-size: 0.75em;
 }
+
+.long-year {
+  background: color-mix(in srgb, gold 30%, transparent);
+  font-weight: 600;
+}

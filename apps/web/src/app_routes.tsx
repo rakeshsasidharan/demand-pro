@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router';
 import { DimensionDetailPage } from './admin/dimension_detail_page';
 import { DimensionsPage } from './admin/dimensions_page';
+import { TimePage } from './admin/time_page';
 import { AdminGuard } from './components/admin_guard';
 import { AppShell } from './components/app_shell';
 import { AdminPage } from './pages/admin_page';
@@ -16,6 +17,7 @@ export function AppRoutes() {
         <Route path="worksheets/:worksheetId" element={<WorksheetPage />} />
         <Route path="admin" element={<AdminGuard />}>
           <Route index element={<AdminPage />} />
+          <Route path="time" element={<TimePage />} />
           <Route path="dimensions" element={<DimensionsPage />} />
           <Route path="dimensions/:dimensionId" element={<DimensionDetailPage />} />
         </Route>

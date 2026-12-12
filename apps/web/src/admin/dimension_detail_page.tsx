@@ -56,7 +56,7 @@ export function DimensionDetailPage() {
       {isTime ? (
         <p role="note">
           The time dimension is generated from the time configuration. Its members cannot be edited
-          here.
+          here. Change the calendar in <Link to="/admin/time">Admin › Time</Link>.
         </p>
       ) : (
         <>
