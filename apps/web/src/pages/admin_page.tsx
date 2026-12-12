@@ -1,5 +1,6 @@
-const AREAS = [
-  'Dimensions and members',
+import { Link } from 'react-router';
+
+const COMING_SOON = [
   'Time',
   'Cubes and intersections',
   'Measures',
@@ -11,9 +12,14 @@ export function AdminPage() {
   return (
     <section aria-labelledby="admin-heading">
       <h2 id="admin-heading">Model administration</h2>
-      <p role="note">The admin screens are coming soon. They will cover:</p>
+      <ul aria-label="Admin areas">
+        <li>
+          <Link to="/admin/dimensions">Dimensions and members</Link>
+        </li>
+      </ul>
+      <p role="note">The other admin screens are coming soon. They will cover:</p>
       <ul>
-        {AREAS.map((area) => (
+        {COMING_SOON.map((area) => (
           <li key={area}>{area}</li>
         ))}
       </ul>

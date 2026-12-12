@@ -19,6 +19,8 @@ export interface ApiClientOptions {
 export interface RequestOptions {
   method?: string;
   body?: unknown;
+  /** A raw body (a file) sent as is instead of JSON. */
+  rawBody?: Blob;
   signal?: AbortSignal;
 }
 
@@ -76,6 +78,22 @@ export class ApiClient {
     return (await this.parse(response, schema)) as z.infer<S>;
   }
 
+  /** Any method with an optional JSON body; the JSON answer is validated with `schema`. */
+  async sendJson<S extends z.ZodType>(
+    method: string,
+    path: string,
+    body: unknown,
+    schema: S,
+  ): Promise<z.infer<S>> {
+    const response = await this.execute(path, { method, body });
+    return (await this.parse(response, schema)) as z.infer<S>;
+  }
+
+  /** `PUT` a file as the raw body, for presigned uploads. */
+  async putRaw(path: string, file: Blob): Promise<void> {
+    await this.execute(path, { method: 'PUT', rawBody: file });
+  }
+
   /** `POST` a JSON body to a call that answers with nothing we need. */
   async post(path: string, body?: unknown): Promise<void> {
     await this.execute(path, { method: 'POST', body });
@@ -88,7 +106,10 @@ export class ApiClient {
       headers[REQUEST_HEADER] = '1';
     }
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
-    if (options.body !== undefined) {
+    if (options.rawBody !== undefined) {
+      headers['Content-Type'] = 'text/csv';
+      init.body = options.rawBody;
+    } else if (options.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(options.body);
     }
