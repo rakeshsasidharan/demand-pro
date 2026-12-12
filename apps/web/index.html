@@ -4,6 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>DemandPro</title>
+    <script>
+      // Applies the saved theme before first paint so the page never flashes the wrong one.
+      // Keep the storage key in sync with src/theme/use_theme.ts.
+      (function () {
+        var dark = false;
+        try {
+          var choice = window.localStorage.getItem('demandpro-theme');
+          dark =
+            choice === 'dark' ||
+            (choice !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        } catch (error) {
+          dark = false;
+        }
+        document.documentElement.classList.toggle('dark', dark);
+        document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

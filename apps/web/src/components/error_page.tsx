@@ -1,4 +1,7 @@
+import { CircleAlert } from 'lucide-react';
 import { ApiError } from '../api/api_error';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 
 export interface ErrorPageProps {
   title?: string;
@@ -23,12 +26,19 @@ export function ErrorPage({
   retrying = false,
 }: ErrorPageProps) {
   return (
-    <div role="alert" className="error-page">
-      <h2>{title}</h2>
-      <p>{describeError(error)}</p>
-      <button type="button" onClick={onRetry} disabled={retrying}>
-        {retrying ? 'Retrying…' : 'Retry'}
-      </button>
+    <div className="mx-auto my-12 max-w-xl px-4">
+      <Alert variant="destructive">
+        <CircleAlert aria-hidden="true" />
+        <AlertTitle>
+          <h2 className="m-0 text-base">{title}</h2>
+        </AlertTitle>
+        <AlertDescription>
+          <p>{describeError(error)}</p>
+          <Button type="button" variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
+            {retrying ? 'Retrying…' : 'Retry'}
+          </Button>
+        </AlertDescription>
+      </Alert>
     </div>
   );
 }

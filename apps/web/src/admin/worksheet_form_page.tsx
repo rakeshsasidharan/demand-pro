@@ -19,6 +19,10 @@ import {
   type WorksheetDraft,
 } from './worksheet_rules';
 import { WORKSHEETS_KEY } from './worksheets_page';
+import { Button } from '@/components/ui/button';
+import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native_select';
 
 /** `/admin/worksheets/new` and `/admin/worksheets/:worksheetId`. */
 export function WorksheetFormPage() {
@@ -170,14 +174,14 @@ function WorksheetForm({
           <Link to={`/worksheets/${encodeURIComponent(worksheetId)}`}>Open this worksheet</Link>
         </p>
       )}
-      <form onSubmit={submit} className="admin-form" aria-label="Worksheet definition">
+      <form onSubmit={submit} className="form-stack" aria-label="Worksheet definition">
         <label>
           Worksheet name
-          <input value={draft.name} onChange={(event) => set({ name: event.target.value })} />
+          <Input value={draft.name} onChange={(event) => set({ name: event.target.value })} />
         </label>
 
-        <fieldset>
-          <legend>Row dimensions (time is always the columns)</legend>
+        <Fieldset>
+          <Legend>Row dimensions (time is always the columns)</Legend>
           {dimensions.map((dimension) => (
             <label key={dimension.id}>
               <input
@@ -193,9 +197,10 @@ function WorksheetForm({
               <p>Nesting order, outermost first:</p>
               <ol aria-label="Row nesting order">
                 {draft.rowDimensionIds.map((id, index) => (
-                  <li key={id} className="admin-row">
+                  <li key={id} className="row-inline">
                     {nameOf(id)}
-                    <button
+                    <Button
+                      variant="outline"
                       type="button"
                       disabled={index === 0}
                       onClick={() =>
@@ -203,8 +208,9 @@ function WorksheetForm({
                       }
                     >
                       Move {nameOf(id)} up
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                      variant="outline"
                       type="button"
                       disabled={index === draft.rowDimensionIds.length - 1}
                       onClick={() =>
@@ -212,16 +218,16 @@ function WorksheetForm({
                       }
                     >
                       Move {nameOf(id)} down
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ol>
             </>
           ) : null}
-        </fieldset>
+        </Fieldset>
 
-        <fieldset>
-          <legend>Slicers (dimensions chosen once for the whole sheet)</legend>
+        <Fieldset>
+          <Legend>Slicers (dimensions chosen once for the whole sheet)</Legend>
           {dimensions
             .filter((dimension) => !draft.rowDimensionIds.includes(dimension.id))
             .map((dimension) => (
@@ -240,10 +246,10 @@ function WorksheetForm({
                 {dimension.name}
               </label>
             ))}
-        </fieldset>
+        </Fieldset>
 
-        <fieldset>
-          <legend>Measures</legend>
+        <Fieldset>
+          <Legend>Measures</Legend>
           {context.measures.map((measure) => {
             const notBy = draft.rowDimensionIds.filter((id) =>
               isNotDimensioned(measure, id, cubes),
@@ -263,10 +269,12 @@ function WorksheetForm({
                     }
                   />
                   {measure.name}{' '}
-                  <span className="member-code">{measureCubes.get(measure.cubeId)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {measureCubes.get(measure.cubeId)}
+                  </span>
                 </label>
                 {notBy.length > 0 && draft.measureIds.includes(measure.id) ? (
-                  <p className="hint">
+                  <p className="text-xs text-muted-foreground">
                     Not by {notBy.map(nameOf).join(', ')}: shown at its higher level under each row
                     {draft.hideNonDimensionedMeasures ? ', but hidden by the option below' : ''}.
                   </p>
@@ -282,13 +290,13 @@ function WorksheetForm({
             />
             Hide measures that are not defined over a row dimension
           </label>
-        </fieldset>
+        </Fieldset>
 
-        <fieldset>
-          <legend>Horizon</legend>
+        <Fieldset>
+          <Legend>Horizon</Legend>
           <label>
             Pick periods by
-            <select
+            <NativeSelect
               value={horizonLevel}
               onChange={(event) => {
                 setHorizonLevel(Number(event.target.value));
@@ -300,7 +308,7 @@ function WorksheetForm({
                   {name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
           <PeriodSelect
             label="First period"
@@ -314,14 +322,14 @@ function WorksheetForm({
             periods={levelPeriods}
             onChange={(endPeriodId) => set({ endPeriodId })}
           />
-        </fieldset>
+        </Fieldset>
 
-        <fieldset>
-          <legend>Default depths</legend>
+        <Fieldset>
+          <Legend>Default depths</Legend>
           {draft.rowDimensionIds.map((id) => (
             <label key={id}>
               {nameOf(id)} shows down to
-              <select
+              <NativeSelect
                 value={draft.rowDepths[id] ?? 1}
                 onChange={(event) =>
                   set({ rowDepths: { ...draft.rowDepths, [id]: Number(event.target.value) } })
@@ -332,12 +340,12 @@ function WorksheetForm({
                     {level.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
           ))}
           <label>
             Time shows down to
-            <select
+            <NativeSelect
               value={draft.timeDepth}
               onChange={(event) => set({ timeDepth: Number(event.target.value) })}
             >
@@ -346,9 +354,9 @@ function WorksheetForm({
                   {name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </label>
-        </fieldset>
+        </Fieldset>
 
         {check.problems.length > 0 ? (
           <ul role="alert" aria-label="Problems with this worksheet">
@@ -358,33 +366,33 @@ function WorksheetForm({
           </ul>
         ) : null}
         <MutationError error={save.error} />
-        <button type="submit" disabled={check.payload === undefined || save.isPending}>
+        <Button type="submit" disabled={check.payload === undefined || save.isPending}>
           {save.isPending ? 'Saving…' : 'Save worksheet'}
-        </button>
+        </Button>
       </form>
 
       {worksheetId === undefined ? null : (
         <>
-          <button type="button" onClick={() => setConfirmDelete(true)}>
+          <Button variant="destructive" type="button" onClick={() => setConfirmDelete(true)}>
             Delete worksheet
-          </button>
+          </Button>
           {confirmDelete ? (
             <div
               role="alertdialog"
               aria-labelledby="delete-worksheet-heading"
-              className="admin-dialog"
+              className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
             >
               <h4 id="delete-worksheet-heading">Delete {initial.name}?</h4>
-              <button
+              <Button
                 type="button"
                 disabled={remove.isPending}
                 onClick={() => remove.mutate(undefined)}
               >
                 Confirm delete worksheet
-              </button>
-              <button type="button" onClick={() => setConfirmDelete(false)}>
+              </Button>
+              <Button variant="outline" type="button" onClick={() => setConfirmDelete(false)}>
                 Cancel
-              </button>
+              </Button>
               <MutationError error={remove.error} />
             </div>
           ) : null}
@@ -408,14 +416,14 @@ function PeriodSelect({
   return (
     <label>
       {label}
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
+      <NativeSelect value={value} onChange={(event) => onChange(event.target.value)}>
         <option value="">Choose a period…</option>
         {periods.map((period) => (
           <option key={period.id} value={period.id}>
             {period.name} ({period.startDate} to {period.endDate})
           </option>
         ))}
-      </select>
+      </NativeSelect>
     </label>
   );
 }

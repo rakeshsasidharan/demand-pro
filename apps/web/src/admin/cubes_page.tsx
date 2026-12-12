@@ -7,6 +7,17 @@ import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
 import { MutationError } from './blocking_errors';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 
 /** `/admin/cubes`: the cube list and the form to create one by picking dimensions. */
 export function CubesPage() {
@@ -39,26 +50,28 @@ export function CubesPage() {
       {query.data.cubes.length === 0 ? (
         <p>No cubes yet. Create one below by choosing its dimensions.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Code</th>
-              <th scope="col">Dimensions</th>
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Name</TableHead>
+              <TableHead scope="col">Code</TableHead>
+              <TableHead scope="col">Dimensions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {query.data.cubes.map((cube) => (
-              <tr key={cube.id}>
-                <th scope="row">
+              <TableRow key={cube.id}>
+                <TableHead scope="row">
                   <Link to={`/admin/cubes/${encodeURIComponent(cube.id)}`}>{cube.name}</Link>
-                </th>
-                <td>{cube.code}</td>
-                <td>{cube.dimensionIds.map((id) => names.get(id) ?? id).join(' × ')} × Time</td>
-              </tr>
+                </TableHead>
+                <TableCell>{cube.code}</TableCell>
+                <TableCell>
+                  {cube.dimensionIds.map((id) => names.get(id) ?? id).join(' × ')} × Time
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
       <CreateCubeForm dimensions={standard.map(({ id, name }) => ({ id, name }))} />
     </section>
@@ -107,18 +120,18 @@ function CreateCubeForm({ dimensions }: { dimensions: Array<{ id: string; name: 
   }
 
   return (
-    <form onSubmit={submit} className="admin-form" aria-labelledby="new-cube-heading">
+    <form onSubmit={submit} className="form-stack" aria-labelledby="new-cube-heading">
       <h3 id="new-cube-heading">New cube</h3>
       <label>
         Cube code
-        <input value={code} onChange={(event) => setCode(event.target.value)} />
+        <Input value={code} onChange={(event) => setCode(event.target.value)} />
       </label>
       <label>
         Cube name
-        <input value={name} onChange={(event) => setName(event.target.value)} />
+        <Input value={name} onChange={(event) => setName(event.target.value)} />
       </label>
-      <fieldset>
-        <legend>Dimensions (time is always included)</legend>
+      <Fieldset>
+        <Legend>Dimensions (time is always included)</Legend>
         {dimensions.length === 0 ? <p>Create a dimension first.</p> : null}
         {dimensions.map((dimension) => (
           <label key={dimension.id}>
@@ -136,22 +149,28 @@ function CreateCubeForm({ dimensions }: { dimensions: Array<{ id: string; name: 
             {dimension.name}
           </label>
         ))}
-      </fieldset>
+      </Fieldset>
       {chosen.length > 1 ? (
         <ol aria-label="Dimension order">
           {chosen.map((id, index) => (
-            <li key={id} className="admin-row">
+            <li key={id} className="row-inline">
               {nameOf(id)}
-              <button type="button" disabled={index === 0} onClick={() => move(index, -1)}>
+              <Button
+                variant="outline"
+                type="button"
+                disabled={index === 0}
+                onClick={() => move(index, -1)}
+              >
                 Move {nameOf(id)} up
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="outline"
                 type="button"
                 disabled={index === chosen.length - 1}
                 onClick={() => move(index, 1)}
               >
                 Move {nameOf(id)} down
-              </button>
+              </Button>
             </li>
           ))}
         </ol>
@@ -164,9 +183,9 @@ function CreateCubeForm({ dimensions }: { dimensions: Array<{ id: string; name: 
         </ul>
       ) : null}
       <MutationError error={create.error} />
-      <button type="submit" disabled={create.isPending}>
+      <Button type="submit" disabled={create.isPending}>
         {create.isPending ? 'Creating…' : 'Create cube'}
-      </button>
+      </Button>
     </form>
   );
 }

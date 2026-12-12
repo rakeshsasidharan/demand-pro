@@ -15,6 +15,11 @@ import {
   type TreeMember,
 } from './member_tree';
 import { useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native_select';
+import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 
 export const ROW_HEIGHT = 32;
 /** The scroll container is this tall at most; the window of rows to render is computed from it. */
@@ -137,19 +142,21 @@ export function MemberTreeEditor({
   return (
     <section aria-labelledby="members-heading">
       <h3 id="members-heading">Members</h3>
-      <div className="admin-row">
-        <button
+      <div className="row-inline">
+        <Button
+          variant="outline"
           type="button"
           onClick={() => setExpanded(parentIds(tree))}
           disabled={tree.byId.size <= 1}
         >
           Expand all
-        </button>
-        <button type="button" onClick={() => setExpanded(new Set())}>
+        </Button>
+        <Button variant="outline" type="button" onClick={() => setExpanded(new Set())}>
           Collapse all
-        </button>
+        </Button>
         {tree.rootId !== undefined && leafLevelIndex >= 1 ? (
-          <button
+          <Button
+            variant="outline"
             type="button"
             onClick={() => {
               create.reset();
@@ -157,42 +164,42 @@ export function MemberTreeEditor({
             }}
           >
             Add {levelName(1)}
-          </button>
+          </Button>
         ) : null}
       </div>
       {adding === undefined ? null : (
-        <form onSubmit={submitAdd} className="admin-form" aria-label="New member">
+        <form onSubmit={submitAdd} className="form-stack" aria-label="New member">
           <p>
             New {levelName((tree.byId.get(adding.parentId)?.levelIndex ?? 0) + 1)} under{' '}
             {pathOf(tree, adding.parentId)}
           </p>
           <label>
             Member code
-            <input
+            <Input
               value={adding.code}
               onChange={(event) => setAdding({ ...adding, code: event.target.value })}
             />
           </label>
           <label>
             Member name
-            <input
+            <Input
               value={adding.name}
               onChange={(event) => setAdding({ ...adding, name: event.target.value })}
             />
           </label>
-          <button type="submit" disabled={create.isPending}>
+          <Button type="submit" disabled={create.isPending}>
             Create member
-          </button>
-          <button type="button" onClick={() => setAdding(undefined)}>
+          </Button>
+          <Button variant="outline" type="button" onClick={() => setAdding(undefined)}>
             Cancel
-          </button>
+          </Button>
         </form>
       )}
       {rows.length === 0 ? (
         <p>This dimension has no members yet. Add one, or import a CSV file.</p>
       ) : (
         <div
-          className="member-tree-viewport"
+          className="rounded-md border"
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
           style={{ maxHeight: VIEWPORT_HEIGHT, overflowY: 'auto' }}
         >
@@ -214,7 +221,10 @@ export function MemberTreeEditor({
                   aria-level={row.depth + 1}
                   aria-selected={isSelected}
                   {...(row.hasChildren ? { 'aria-expanded': row.expanded } : {})}
-                  className={`member-row${isSelected ? ' selected' : ''}`}
+                  className={cn(
+                    'flex w-full items-center gap-2 whitespace-nowrap border-l-[3px] border-l-dim-1',
+                    isSelected && 'bg-accent text-accent-foreground',
+                  )}
                   style={{
                     position: 'absolute',
                     top: index * ROW_HEIGHT,
@@ -247,25 +257,28 @@ export function MemberTreeEditor({
                   }}
                 >
                   {row.hasChildren ? (
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-6"
                       type="button"
                       aria-label={`${row.expanded ? 'Collapse' : 'Expand'} ${member.name}`}
                       onClick={() => toggle(member.id)}
                     >
                       {row.expanded ? '▾' : '▸'}
-                    </button>
+                    </Button>
                   ) : (
-                    <span className="chevron-space" aria-hidden="true" />
+                    <span className="inline-block size-6" aria-hidden="true" />
                   )}
                   {renamingThis ? (
                     <form
-                      className="admin-row"
+                      className="row-inline"
                       onSubmit={(event) => {
                         event.preventDefault();
                         rename.mutate({ id: member.id, name: renaming.name.trim() });
                       }}
                     >
-                      <input
+                      <Input
                         aria-label={`New name for ${member.name}`}
                         autoFocus
                         value={renaming.name}
@@ -278,12 +291,13 @@ export function MemberTreeEditor({
                           }
                         }}
                       />
-                      <button type="submit">Save name</button>
+                      <Button type="submit">Save name</Button>
                     </form>
                   ) : (
-                    <button
+                    <Button
                       type="button"
-                      className="member-name"
+                      variant="ghost"
+                      size="sm"
                       aria-label={`Select ${member.name}`}
                       onClick={() => setSelectedId(member.id)}
                       onDoubleClick={() => {
@@ -292,13 +306,14 @@ export function MemberTreeEditor({
                       }}
                     >
                       {member.name}
-                    </button>
+                    </Button>
                   )}
-                  <span className="member-code">{member.code}</span>
-                  <span className="level-badge">{levelName(member.levelIndex)}</span>
+                  <span className="text-xs text-muted-foreground">{member.code}</span>
+                  <Badge variant="outline">{levelName(member.levelIndex)}</Badge>
                   {isSelected && !renamingThis ? (
-                    <span className="member-actions">
-                      <button
+                    <span className="row-inline">
+                      <Button
+                        variant="outline"
                         type="button"
                         onClick={() => {
                           rename.reset();
@@ -306,9 +321,10 @@ export function MemberTreeEditor({
                         }}
                       >
                         Rename {member.name}
-                      </button>
+                      </Button>
                       {canAddChild ? (
-                        <button
+                        <Button
+                          variant="outline"
                           type="button"
                           onClick={() => {
                             create.reset();
@@ -316,10 +332,11 @@ export function MemberTreeEditor({
                           }}
                         >
                           Add {levelName(member.levelIndex + 1)} under {member.name}
-                        </button>
+                        </Button>
                       ) : null}
                       {validNewParents(tree, member.id).length > 0 ? (
-                        <button
+                        <Button
+                          variant="outline"
                           type="button"
                           onClick={() =>
                             setMoveChoice({
@@ -329,9 +346,10 @@ export function MemberTreeEditor({
                           }
                         >
                           Move {member.name}
-                        </button>
+                        </Button>
                       ) : null}
-                      <button
+                      <Button
+                        variant="destructive"
                         type="button"
                         onClick={() => {
                           remove.reset();
@@ -340,7 +358,7 @@ export function MemberTreeEditor({
                         }}
                       >
                         Delete {member.name}
-                      </button>
+                      </Button>
                     </span>
                   ) : null}
                 </div>
@@ -349,7 +367,9 @@ export function MemberTreeEditor({
           </div>
         </div>
       )}
-      <p className="hint">Drag a member onto another {parentHint(tree, selected)} to move it.</p>
+      <p className="text-xs text-muted-foreground">
+        Drag a member onto another {parentHint(tree, selected)} to move it.
+      </p>
 
       {moveChoice === undefined ? null : (
         <MoveChooser
@@ -366,27 +386,35 @@ export function MemberTreeEditor({
       )}
 
       {pending === undefined ? null : (
-        <div role="alertdialog" aria-labelledby="move-heading" className="admin-dialog">
+        <div
+          role="alertdialog"
+          aria-labelledby="move-heading"
+          className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
+        >
           <h4 id="move-heading">Move {pending.member.name}?</h4>
           <p>
             Move {pathOf(tree, pending.member.id)} under {pathOf(tree, pending.newParent.id)}.
             Totals of both parents are recalculated.
           </p>
-          <button
+          <Button
             type="button"
             disabled={reparent.isPending}
             onClick={() => reparent.mutate(pending)}
           >
             Confirm move
-          </button>
-          <button type="button" onClick={() => setPending(undefined)}>
+          </Button>
+          <Button variant="outline" type="button" onClick={() => setPending(undefined)}>
             Cancel move
-          </button>
+          </Button>
         </div>
       )}
 
       {deleting === undefined ? null : (
-        <div role="alertdialog" aria-labelledby="delete-heading" className="admin-dialog">
+        <div
+          role="alertdialog"
+          aria-labelledby="delete-heading"
+          className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
+        >
           <h4 id="delete-heading">Delete {deleting.name}?</h4>
           {deleting.childIds.length > 0 ? (
             <label>
@@ -398,16 +426,16 @@ export function MemberTreeEditor({
               Also delete its {countDescendants(tree, deleting.id)} descendants
             </label>
           ) : null}
-          <button
+          <Button
             type="button"
             disabled={remove.isPending}
             onClick={() => remove.mutate({ id: deleting.id, cascade })}
           >
             Confirm delete
-          </button>
-          <button type="button" onClick={() => setDeleting(undefined)}>
+          </Button>
+          <Button variant="outline" type="button" onClick={() => setDeleting(undefined)}>
             Cancel delete
-          </button>
+          </Button>
         </div>
       )}
 
@@ -449,7 +477,7 @@ function MoveChooser(props: {
   }
   return (
     <form
-      className="admin-form"
+      className="form-stack"
       aria-label={`Move ${member.name}`}
       onSubmit={(event) => {
         event.preventDefault();
@@ -458,18 +486,21 @@ function MoveChooser(props: {
     >
       <label>
         New parent
-        <select value={props.parentId} onChange={(event) => props.onChange(event.target.value)}>
+        <NativeSelect
+          value={props.parentId}
+          onChange={(event) => props.onChange(event.target.value)}
+        >
           {validNewParents(props.tree, member.id).map((parent) => (
             <option key={parent.id} value={parent.id}>
               {pathOf(props.tree, parent.id)}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </label>
-      <button type="submit">Choose parent</button>
-      <button type="button" onClick={props.onCancel}>
+      <Button type="submit">Choose parent</Button>
+      <Button variant="outline" type="button" onClick={props.onCancel}>
         Cancel
-      </button>
+      </Button>
     </form>
   );
 }

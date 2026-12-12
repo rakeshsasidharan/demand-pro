@@ -3,6 +3,8 @@ import { useState, type FormEvent } from 'react';
 import { useEndpoints } from '../api/api_context';
 import { MutationError } from './blocking_errors';
 import { useAdminMutation } from './use_admin_mutation';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 
 /** Level list with rename, add and delete. The root member "All" sits above the first level. */
 export function LevelEditor({ dimension }: { dimension: Dimension }) {
@@ -40,38 +42,40 @@ export function LevelEditor({ dimension }: { dimension: Dimension }) {
           <li key={level.id}>
             {editing?.id === level.id ? (
               <form
-                className="admin-row"
+                className="row-inline"
                 onSubmit={(event) => {
                   event.preventDefault();
                   rename.mutate({ id: level.id, name: editing.name });
                 }}
               >
-                <input
+                <Input
                   aria-label={`Name of level ${level.name}`}
                   value={editing.name}
                   onChange={(event) => setEditing({ id: level.id, name: event.target.value })}
                 />
-                <button type="submit">Save level</button>
-                <button type="button" onClick={() => setEditing(undefined)}>
+                <Button type="submit">Save level</Button>
+                <Button variant="outline" type="button" onClick={() => setEditing(undefined)}>
                   Cancel
-                </button>
+                </Button>
               </form>
             ) : (
-              <span className="admin-row">
+              <span className="row-inline">
                 {level.name}
-                <button
+                <Button
+                  variant="outline"
                   type="button"
                   onClick={() => setEditing({ id: level.id, name: level.name })}
                 >
                   Rename {level.name}
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="destructive"
                   type="button"
                   disabled={remove.isPending}
                   onClick={() => remove.mutate(level.id)}
                 >
                   Delete {level.name}
-                </button>
+                </Button>
               </span>
             )}
           </li>
@@ -81,14 +85,14 @@ export function LevelEditor({ dimension }: { dimension: Dimension }) {
         Reordering levels by drag and drop is coming soon. Until then, add a level at the leaf and
         rename levels to change their meaning.
       </p>
-      <form onSubmit={submitAdd} className="admin-row">
+      <form onSubmit={submitAdd} className="row-inline">
         <label>
           New leaf level
-          <input value={newName} onChange={(event) => setNewName(event.target.value)} />
+          <Input value={newName} onChange={(event) => setNewName(event.target.value)} />
         </label>
-        <button type="submit" disabled={!canAdd || add.isPending}>
+        <Button variant="outline" type="submit" disabled={!canAdd || add.isPending}>
           Add level
-        </button>
+        </Button>
         {canAdd ? null : <span>A dimension can have at most {MAX_DIMENSION_LEVELS} levels.</span>}
       </form>
       <MutationError error={error} />
