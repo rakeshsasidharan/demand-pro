@@ -58,9 +58,10 @@ These parts of the product spec still apply:
 | Monorepo | pnpm 10 workspaces, pinned via `packageManager` and run through Corepack | Shared packages without publishing |
 | Runtime | Node.js 22 LTS (≥ 22.13) | Matches the Lambda `nodejs22.x` runtime |
 | Frontend | React 19.3 + Vite 8 | Required by the product spec |
+| UI components and styling | Tailwind CSS v4, shadcn/ui (Radix), lucide-react, sonner; theme from a tweakcn export (D19) | One set of CSS-variable tokens for components, grid and charts; components owned in the repo |
 | Server state | TanStack Query 5 | Caching, retry, staleness |
 | View state | Zustand 5 | Small store that can be tested outside React |
-| Grid | **Decided by proof of concept (Phase 2).** Leading candidate: Glide Data Grid (MIT, canvas). Alternate: RevoGrid. | Required by PS §9.4 |
+| Grid | **Decided by proof of concept (#10, §11).** Candidates: AG Grid (Community; Enterprise evaluated) and a TanStack Table + TanStack Virtual grid styled with shadcn tokens. | Required by PS §9.4; must theme from the D19 tokens |
 | API server | Fastify 5 | Schema-first and fast |
 | Contracts | Zod 3, shared by client and server | One schema per payload |
 | Database | PostgreSQL 16: Aurora Serverless v2 in AWS, plain Postgres locally | Relational model, `COPY` bulk I/O, scales to zero |
@@ -136,7 +137,12 @@ one now means a spec revision plus updates to the issues that depend on it.
 | D15 | Measure not defined over a row dimension | **Decided** | Example: Price is defined over Product × Time, and the worksheet rows nest Product > Location. Price is shown under each Location row with its **product-level value**, a "not by Location" indicator, and muted styling. Editing it edits the product-level value. A worksheet option can hide such rows instead. |
 | D16 | Model changes once data exists | **Decided** | Allowed: renaming, adding members, re-parenting members, adding levels below the leaf level, adding measures. **Blocked while values exist:** removing a dimension from a measure or cube, deleting a member that has values, and changing the time configuration type. Extending the time horizon is always allowed. |
 | D17 | Valid combinations | **Decided** | Each cube stores an explicit **intersection set**: the valid leaf member combinations, such as a product-location assortment. Only valid intersections hold values, appear in rows, and receive spread values. |
-| D18 | Hosting | **Decided** | **AWS serverless, `us-west-2` (Oregon), single region.** Nothing bills compute while idle. The region is a CDK context parameter (`region`), so no code depends on it. Two environments, `dev` and `prod`, both in **one AWS account** (decided 2026-11-29, to get CI/CD running sooner; staging dropped 2026-12-09, #83). They are separated by environment-prefixed stack and resource names and by environment-scoped IAM. A GitHub Environment gates promotion to prod. Full design in §15. |
+| D18 | Hosting | **Decided** | **AWS serverless, `us-west-2` (Oregon), single region.** Nothing bills compute while idle. The region is a CDK context parameter (`region`), so no code depends on it. Two environments, `dev` and `prod`, both in **one AWS account** (decided 2026-11-29, to get CI/CD running sooner; staging dropped 2026-12-09, #83). They are separated by environment-prefixed stack and resource names and by environment-scoped IAM. Prod deploys automatically once dev succeeds; the `prod` GitHub Environment only restricts deploys to `main` (#90). Full design in §15. |
+| D19 | Frontend stack | **Decided** (2026-12-12, #101) | Tailwind CSS v4 and **shadcn/ui** (Radix), themed by a **tweakcn** export of CSS variables. One token set styles the components, the worksheet grid and charts, in light and dark mode. Details in `design/ui-design-spec.md` §2. |
+| D20 | Navigation | **Decided** (2026-12-12, #101) | An app shell built on the shadcn **Sidebar**: a Planning group (recent worksheets, all worksheets), an Admin group shown to admins only, and a user menu with role, theme and sign-out. It collapses to icons (Ctrl/Cmd+B) and is off-canvas on small screens. UI spec §3. |
+| D21 | Overrides | **Decided** (2026-12-12, #101) | A measure can be the **override** of a read-only **baseline** measure in the same cube (for example Consensus Forecast over Statistical Forecast). Override values are stored sparsely at the leaves. A leaf's **effective** value is its override if present, otherwise the baseline. The override measure displays and aggregates effective values, spreads use effective values as their basis, and **clearing** an override restores the baseline. Every cell reports whether it is overridden (all, some or no leaves). §4.2, §7.1, §8.3–8.5. |
+| D22 | Override reasons | **Decided** (2026-12-12, #101) | Admins maintain a list of reason codes. An override measure can require a reason when the relative change of an edit reaches a threshold (`reasonRequiredAbovePct`; always required when the old value is null or 0). The reason code and an optional note (≤ 500 characters) are stored on the `edit_operation`. |
+| D23 | Holds | **Decided** (2026-12-12, #101) | Planners can **hold** leaf cells of an editable measure in a scenario, or every open leaf under an aggregate. Spreads treat held leaves like closed leaves (D1b: they keep their values, sum measures only, otherwise `held_in_scope`). A held leaf can still be edited directly. Holds are shared by everyone working on the scenario and are audited. |
 
 ---
 
@@ -219,6 +225,10 @@ interface MeasureDefinition {
   editableLevels?: Record<string, string[]>;   // optional per-dimension restriction
   spreadFallback: 'equal' | 'reject';          // D1a
   validation?: { min?: number; max?: number; integer?: boolean };
+  override?: {                                 // D21: this measure overrides a baseline
+    baselineMeasureId: string;                 // same cube, same aggregation; not itself an override
+    reasonRequiredAbovePct?: number;           // D22: e.g. 10 = a reason for changes of 10% or more
+  };
   numberFormat: {
     decimals: number;            // also the stored precision used for rounding (D1d)
     thousandsSeparator: boolean;
@@ -266,7 +276,9 @@ interface Worksheet {
 | `worksheet` | definition columns as in §4.2 | |
 | `planning_value` | PK `(scenario_id, measure_id, intersection_id, period_id)`, `value numeric(18,6) NULL`, `version bigint`, `updated_at`, `updated_by` | Base grain only. Aggregates are never persisted. `version` is the `scenario_version` that last changed the row. Index `(scenario_id, version)` supports cube catch-up (§15.2). |
 | `import_job` | `id`, `type`, `s3_key`, `status` (`pending`, `running`, `succeeded`, `failed`), `report jsonb`, `created_by`, timestamps | Status of asynchronous imports |
-| `edit_operation` | `id`, `scenario_id`, `measure_id`, `scope jsonb` (member per dimension + period), `old_aggregate`, `new_aggregate`, `method` (`set`, `proportional`, `equal`), `factor`, `leaf_count`, `source` (`ui`, `paste`, `import`), `user`, `at` | One row per user edit, however many leaves it touches. This is the audit trail. |
+| `edit_operation` | `id`, `scenario_id`, `measure_id`, `scope jsonb` (member per dimension + period), `old_aggregate`, `new_aggregate`, `method` (`set`, `proportional`, `equal`, `clear`, `hold`, `release`), `factor`, `leaf_count`, `held_count`, `source` (`ui`, `paste`, `import`), `reason_code` (nullable, D22), `note` (nullable, ≤ 500), `user`, `at` | One row per user edit, clear or hold change, however many leaves it touches. This is the audit trail. Index `(scenario_id, measure_id, at)` serves the history endpoint. |
+| `override_reason` | `id`, `code` (unique), `name`, `active`, `sort_order` | Admin-managed reason codes (D22). Inactive codes stay valid on old audit rows. |
+| `cell_hold` | PK `(scenario_id, measure_id, intersection_id, period_id)`, `held_by`, `held_at` | Leaf holds (D23). Only leaves of editable measures. Copied with the scenario (`:copy`). |
 | `model_version` | single row `version bigint` | Incremented on every model change. Clients and the cube reload when it changes. |
 | `scenario_version` | `scenario_id`, `version bigint` | Incremented on every committed value change |
 
@@ -480,8 +492,14 @@ Input: a cell scope S (§6.1), a measure M, a target value T, and
 2. **Concurrency.** Compute the current aggregate A of S. If
    `A ≠ expectedValue` at stored precision, return `conflict` with A.
 3. **Partition** the leaf cells in S:
-   - **locked:** leaves in closed weeks (D13)
+   - **locked:** leaves in closed weeks (D13), and **held** leaves (D23)
    - **open:** all others
+
+   For an override measure (D21), every value in steps 2–8 is the leaf's
+   **effective** value (override, else baseline), and the spread writes an
+   override to every open leaf it changes, including leaves that had none.
+   When locked leaves are present because of holds only, a rejection in
+   step 6 uses `held_in_scope` instead of `locked_in_scope`.
 4. **Single leaf.** If S is exactly one open leaf, set it to T and finish.
 5. **No locked leaves:**
    - If A is not null and not 0, and the scope is not mixed-sign (D1c), scale
@@ -509,6 +527,15 @@ Input: a cell scope S (§6.1), a measure M, a target value T, and
    resulting leaf. Any violation rejects the edit as a whole.
 9. **Size cap.** If S has more than `SPREAD_MAX_LEAF_CELLS` leaf cells
    (default 2,000,000), return `scope_too_large`.
+10. **Reason (D22).** For an override measure with `reasonRequiredAbovePct`,
+    when `|T − A| / |A| × 100` reaches the threshold, or A is null or 0, the
+    edit needs a `reasonCode` of an active reason. Otherwise it is rejected
+    with `reason_required`.
+
+**Clear (D21).** An edit with `clear: true` on an override measure deletes
+the override values of every open leaf in S, so they show the baseline again.
+Held leaves keep their overrides. It is audited with method `clear` and
+needs no reason. `expectedValue` is checked as in step 2.
 
 ### 7.2 Persistence
 
@@ -598,7 +625,12 @@ interface CellQueryResult {
     nonDimensioned?: string[];                  // row dimensions M ignores (D15)
   }[][];
   lockedPeriods: string[];                      // periods fully closed
+  cellFlags: number[][][];                      // [row][measure][period], bit set below
 }
+// cellFlags bits (D21, D23). 0 means none of these apply.
+//   1 = some leaf in scope is overridden     2 = every leaf in scope is overridden
+//   4 = some leaf in scope is held           8 = every leaf in scope is held
+// A leaf cell sets 1|2 or 4|8 together. Measures that are not overrides never set 1 or 2.
 ```
 
 ### 8.4 Cell edit
@@ -613,17 +645,21 @@ interface CellEditRequest {
     periodId: string;
     value: number | null;                        // null only on a single leaf
     expectedValue: number | null;
+    clear?: boolean;                             // D21: remove overrides in scope; value ignored
+    reasonCode?: string;                         // D22
+    note?: string;                               // D22, ≤ 500 characters
   }[];
   dryRun?: boolean;                              // validate and report; writes nothing
   source?: 'ui' | 'paste';                       // audit trail; default 'ui'
 }
 interface CellEditResult {
   versions: { model: number; scenario: number };
-  applied: { index: number; method: 'set' | 'proportional' | 'equal';
-             leafCount: number; resultingValue: number | null }[];
+  applied: { index: number; method: 'set' | 'proportional' | 'equal' | 'clear';
+             leafCount: number; heldCount: number; resultingValue: number | null }[];
   rejected: { index: number;
               reason: 'not_editable' | 'not_spreadable' | 'validation' | 'conflict'
-                    | 'no_basis' | 'locked_in_scope' | 'mixed_sign' | 'scope_too_large';
+                    | 'no_basis' | 'locked_in_scope' | 'held_in_scope' | 'mixed_sign'
+                    | 'scope_too_large' | 'reason_required' | 'unknown_reason';
               currentValue?: number | null; message: string }[];
 }
 ```
@@ -636,6 +672,19 @@ versions returned are the current ones. Every applied edit gets one
 between reading it and locking; if that keeps happening the request fails with
 `409 model_changed`. Unknown scenarios, worksheets, measures, dimensions or
 periods fail the whole request with `404` or `400`.
+
+### 8.5 Holds, history and reason codes (D21–D23)
+
+| Method & path | Purpose |
+|---|---|
+| `POST /holds` | `{ scenarioId, worksheetId, cells: { members, measureId, periodId }[] (≤ 500), held: boolean }`. Holds or releases every open leaf in each cell's scope. Returns `{ versions, results: { index, leafCount }[] }`. Same size cap as spreads (`scope_too_large`). Audited as `hold` / `release`. Bumps the scenario version, so other clients refetch `cellFlags`. |
+| `GET /cells/history` | `?scenarioId&measureId&periodId&members=<json>&limit≤100`. The `edit_operation` rows whose scope overlaps the cell's scope, newest first: `{ at, user, method, oldAggregate, newAggregate, leafCount, reasonCode, reasonName, note, scope }`. |
+| `GET /override-reasons` | Active reason codes, for the reason picker. |
+| `POST/PATCH /admin/override-reasons[/:id]` | Admin management of reason codes. Codes are deactivated, never deleted, so old audit rows stay readable. |
+
+Measure administration (§4.5) validates `override`: the baseline is in the same
+cube, has the same aggregation rules and is not editable and not itself an
+override; the override measure is editable.
 
 ---
 
@@ -777,8 +826,20 @@ every *path* where the member appears ("3 matches"). Next/previous calls
   summarizes "N applied, M skipped, K rejected".
 - **Non-editable cells** show a lock glyph and a tooltip that gives the
   reason (PS §12), so the state is never shown by color alone.
+- **Overrides and holds (D21–D23):** the override marker, hold glyph, reason
+  popover, cell context menu (Clear override, Hold, Release hold, Show
+  history) and history sheet are specified in `design/ui-design-spec.md` §4.4
+  and §5. The aggregate confirmation also states how many held leaves keep
+  their values. After a clear or a hold change, the client invalidates the
+  same cache entries as after an edit (§10.3).
 
 ### 10.5 Worksheet layout
+
+Every page renders inside the app shell (D20, UI spec §3): the shadcn Sidebar
+on the left and a top bar with the sidebar toggle, breadcrumb and page actions.
+The worksheet fills the rest of the width; the scenario selector sits in the
+top bar's actions. Visual details for rows, headers and cell states are in UI
+spec §4.
 
 ```
 ┌ Toolbar ──────────────────────────────────────────────────────────────────┐
@@ -828,6 +889,10 @@ These are routes under `/admin`, shown only to admins:
   format with a live preview, and editable levels.
 - **Worksheets:** row-dimension ordering, slicers, measure picker, horizon,
   and defaults.
+- **Measures (override):** the measure form lets an editable measure name its
+  baseline measure and the reason threshold (D21, D22), with the validation of
+  §8.5.
+- **Reason codes:** a list with add, rename, reorder and deactivate (D22).
 - Any mutation blocked by D16 shows the server's list of blocking data.
 
 ### 10.7 Keyboard map
@@ -872,8 +937,22 @@ The adapter never calls the API and contains no business rules.
 
 ## 11. Grid library proof of concept (Phase 2)
 
-Glide Data Grid and RevoGrid adapters are built against the same view model,
-using datagen data with 50k intersections and Product › Location nesting.
+Two adapters are built against the same view model, using datagen data with
+50k intersections and Product › Location nesting (candidates revised
+2026-12-12, #101):
+
+- **AG Grid Community**, themed with `themeQuartz.withParams` from the D19
+  tokens. The tree column is a custom renderer over the controller's flattened
+  rows (no Enterprise tree data needed). Enterprise features (cell range
+  selection, clipboard) are evaluated against building §10.4 copy and paste
+  on Community, and the licence cost is recorded.
+- **TanStack Table + TanStack Virtual**, a DOM grid styled with Tailwind and
+  the shadcn tokens, starting from an open-source shadcn data grid (tablecn
+  or ReUI Data Grid).
+
+Glide Data Grid (canvas, cannot read CSS variables, no evidence of tree rows)
+and RevoGrid (tree rows in the paid Pro tier) are no longer candidates.
+
 Each is scored pass, partial or fail on:
 
 - PS §9.4 criteria 1–10
@@ -883,6 +962,10 @@ Each is scored pass, partial or fail on:
 - (14) Alt+arrow and clipboard handling
 - (15) licence fit
 - (16) bundle size
+- (17) theming from the D19 tokens, including a live light/dark switch
+- (18) rendering the cell states of UI spec §4.4 (override marker, hold and
+  lock glyphs) through a custom cell renderer
+- (19) cell context menu and anchoring a popover to a cell (UI spec §5)
 
 Output: `design/grid-poc-report.md` with a recommendation. The **product owner
 signs off** on the choice, and the proof-of-concept code is then discarded.
@@ -1475,11 +1558,31 @@ When an issue and this list disagree, the issue is authoritative.
 43. `[FEATURE]` Cube snapshots in S3 and version catch-up for consistency across Lambda instances
 44. `[FEATURE]` Cold-start handling: health `resuming` state, "waking up" screen with backoff, `pg` idle release so Aurora can pause
 
+**Phase 8 — UI foundation and overrides** (added 2026-12-12, #101)
+101. `[FEATURE]` UI design spec: shadcn and tweakcn, sidebar navigation, grid candidates, override UX
+102. `[FEATURE]` Tailwind v4, shadcn/ui and tweakcn theme foundation; restyle existing pages
+103. `[FEATURE]` App shell with shadcn Sidebar navigation, breadcrumb and user menu
+104. `[FEATURE]` Override measures: effective values, clear override, reason codes and cell history (API)
+105. `[FEATURE]` Cell holds excluded from aggregate spreads (API)
+106. `[FEATURE]` Worksheet override and hold UX: markers, reason popover, context menu, history sheet
+107. `[FEATURE]` Public Terms of Service and Privacy Policy pages, without sign-in
+
+**Priorities.** Issues carry a `priority: P0`–`priority: P3` label. The issue
+routine works in priority order, then by issue number, and only on issues whose
+"blocked by" links are all closed or have an open PR to stack on.
+
+| Priority | Issues |
+|---|---|
+| P0 | #101, #102, #103 |
+| P1 | #10, #23, #104, #105, #107 |
+| P2 | #24–#29, #33, #34, #106 |
+| P3 | #35, #36, #92, #96 |
+
 **Dependencies.** This table matches the "Depends on" section of each GitHub issue.
 
 | Issue | Depends on | | Issue | Depends on |
 |---|---|---|---|---|
-| #1 | none | | #23 | #10, #22 |
+| #1 | none | | #23 | #10, #22, #103 |
 | #2 | #1 | | #24 | #23 |
 | #3 | #2 | | #25 | #6, #23 |
 | #4 | #2 | | #26 | #23 |
@@ -1488,9 +1591,9 @@ When an issue and this list disagree, the issue is authoritative.
 | #7 | #3, #5 | | #29 | #27 |
 | #8 | #2 | | #30 | #12, #20 |
 | #9 | #2 | | #31 | #3, #12, #20 |
-| #10 | #6, #7, #9 | | #32 | #12, #13, #20 |
-| #11 | #1, #2 | | #33 | #8, #12, #20 |
-| #12 | #11 | | #34 | #12, #20 |
+| #10 | #6, #7, #9, #102 | | #32 | #12, #13, #20 |
+| #11 | #1, #2 | | #33 | #8, #12, #20, #103, #104 |
+| #12 | #11 | | #34 | #12, #20, #103 |
 | #13 | #9, #11 | | #35 | #24–#34 |
 | #14 | #4, #8, #11 | | #36 | #9, #14, #23, #43 |
 | #15 | #14 | | #37 | #1 |
@@ -1501,10 +1604,16 @@ When an issue and this list disagree, the issue is authoritative.
 | #20 | #1, #2 | | #42 | #37 |
 | #21 | #5, #6, #7, #20 | | #43 | #14, #37 |
 | #22 | #17, #21 | | #44 | #16, #20 |
+| #92 | #30, #102 | | #96 | #33 |
+| #101 | none | | #104 | #18, #101 |
+| #102 | #101 | | #105 | #104 |
+| #103 | #102 | | #106 | #23, #27, #103, #104, #105 |
+| | | | #107 | #102 |
 
 **Critical path:**
 - **Backend:** #1 → #2 → #4 → #8 → #11 → #14 → #15 / #43 → #18 → #27
-- **Frontend:** #1 → #2 → #4 → #5 → #6 / #7 → #10 (needs product-owner sign-off) → #23
+- **Frontend:** #101 → #102 → #10 (needs product-owner sign-off) → #23 (also needs #103) → #27 → #106
+- **Overrides:** #101 → #104 → #105 → #106
 
 #37 (infrastructure) can start in parallel right after #1. It must be done
 before anything is deployed to prod.

@@ -363,6 +363,26 @@ disabled with a clear explanation.
 For leaf-level edits, update the corresponding base planning value and
 refresh all affected roll-ups.
 
+#### 5.6.1 Overrides, reasons and holds (added 2026-12-12)
+
+Planners adjust a system forecast rather than replace it:
+
+-   A **baseline** measure (for example Statistical Forecast) is read-only
+    and loaded by import. An **override** measure (for example Consensus
+    Forecast) shows the planner's value where one was entered and the
+    baseline everywhere else.
+-   Overridden cells are marked, and the marker reveals the baseline
+    value, the change, who made it, when, and why.
+-   Clearing an override restores the baseline.
+-   Large changes need a **reason code** from a list the admins maintain,
+    with an optional note.
+-   Planners can **hold** cells so that edits made at a parent level
+    spread around them instead of changing them.
+-   Every override, clear and hold is kept in the edit history.
+
+Tech spec decisions D21–D23 and `design/ui-design-spec.md` §5 define the
+behaviour and the UI.
+
 ### 5.7 Scenarios and versions
 
 The data model should allow a scenario/version dimension even if the
@@ -650,7 +670,9 @@ The grid library is a rendering and interaction layer. It must be
 evaluated against the actual two-axis hierarchy requirement, not only
 ordinary row virtualization.
 
-Candidates previously identified:
+Candidates previously identified (superseded on 2026-12-12: the tech spec
+§11 now evaluates AG Grid and a TanStack Table + TanStack Virtual grid styled
+with shadcn/ui; the notes below are kept for the record):
 
 ### 9.1 Glide Data Grid
 
