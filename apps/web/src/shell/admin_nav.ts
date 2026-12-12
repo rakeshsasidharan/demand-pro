@@ -47,8 +47,5 @@ export function isAdminItemActive(item: AdminNavItem, pathname: string): boolean
   );
 }
 
-/**
- * Terms of Service and Privacy Policy pages (#107). The user menu links to them once the routes
- * exist; flip this when #107 lands.
- */
-export const LEGAL_ROUTES_AVAILABLE = false;
+/** The Terms of Service and Privacy Policy routes exist (#107), so the user menu links to them. */
+export const LEGAL_ROUTES_AVAILABLE = true;
