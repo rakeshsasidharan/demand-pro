@@ -39,6 +39,7 @@ export function testSettings(overrides: Partial<InfraSettings> = {}): InfraSetti
     cdkQualifier: 'hnb659fds',
     alertEmail: undefined,
     liveVersions: {},
+    sessionKeyVersions: {},
     restoredClusters: {},
     ...overrides,
     // Derived the same way loadSettings does, so overriding the repository alone follows it.

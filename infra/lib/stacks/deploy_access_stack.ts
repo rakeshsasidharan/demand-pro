@@ -90,6 +90,17 @@ export class DeployAccessStack extends Stack {
         resources: [demandProStackArn],
       }),
     );
+    // The deploy reads the version of the session public key so a newly stored key reaches the
+    // api Lambda (#99). Only that parameter: it holds the public half, nothing secret.
+    this.deployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ReadSessionPublicKeyVersion',
+        actions: ['ssm:GetParameter'],
+        resources: [
+          `arn:${this.partition}:ssm:${APP_REGION}:${this.account}:parameter/demandpro/*/session-public-key`,
+        ],
+      }),
+    );
     // Pipeline steps that run after the CDK deploy (#38): migrate, alias shift, web upload
     // and cache invalidation. All limited to DemandPro resources by name.
     this.deployRole.addToPolicy(

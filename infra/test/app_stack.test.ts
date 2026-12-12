@@ -4,6 +4,7 @@ import { Duration, Stack } from 'aws-cdk-lib';
 import { RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { ENVIRONMENT_NAMES, environmentConfig, LAMBDA_MAX_MEMORY_MB } from '../lib/config';
 import { DemandProFunction } from '../lib/constructs/demandpro_function';
+import { sessionPublicKeyReference } from '../lib/stacks/app_stack';
 import {
   allTemplates,
   createBundleDirectory,
@@ -423,5 +424,43 @@ describe('Lambda memory limit (#84)', () => {
     it.each([0, 127, 1024.5])('rejects %s MB as an invalid Lambda size', (memoryMb) => {
       expect(() => build(memoryMb)).toThrow(/must be a whole number/);
     });
+  });
+});
+
+describe('session public key reference (#99)', () => {
+  const apiKey = (template: ReturnType<typeof templateFor>): string => {
+    const api = Object.values(template.findResources('AWS::Lambda::Function')).find((fn) =>
+      String(fn.Properties.FunctionName).endsWith('-api'),
+    );
+    return JSON.stringify(api?.Properties.Environment.Variables['SESSION_PUBLIC_KEY']);
+  };
+
+  it('pins the reference to the version the pipeline passes, per environment', () => {
+    const { stacks: pinned } = synthesise({ sessionKeyVersions: { prod: '2' } });
+    // The parameter name is a Ref, so the version is the literal after it.
+    expect(apiKey(templateFor(pinned, 'prod', 'app'))).toContain(
+      '"Ref":"SessionPublicKeyParameter',
+    );
+    expect(apiKey(templateFor(pinned, 'prod', 'app'))).toContain('":2}}"');
+    expect(apiKey(templateFor(pinned, 'dev', 'app'))).toContain('"}}"');
+    expect(apiKey(templateFor(pinned, 'dev', 'app'))).not.toMatch(/":\d+\}\}"/);
+  });
+
+  it('changes the template when a new key version is stored', () => {
+    const first = apiKey(
+      templateFor(synthesise({ sessionKeyVersions: { prod: '2' } }).stacks, 'prod', 'app'),
+    );
+    const second = apiKey(
+      templateFor(synthesise({ sessionKeyVersions: { prod: '3' } }).stacks, 'prod', 'app'),
+    );
+    expect(second).not.toEqual(first);
+  });
+
+  it('builds the reference with or without a version', () => {
+    const stack = new Stack();
+    const resolved = (version: string | undefined): unknown =>
+      stack.resolve(sessionPublicKeyReference('/demandpro/prod/session-public-key', version));
+    expect(resolved('5')).toBe('{{resolve:ssm:/demandpro/prod/session-public-key:5}}');
+    expect(resolved(undefined)).toBe('{{resolve:ssm:/demandpro/prod/session-public-key}}');
   });
 });

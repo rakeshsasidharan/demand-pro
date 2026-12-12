@@ -2,7 +2,8 @@
 # Deploys one environment from a prebuilt artefact set (tech spec §15.9). Used by the
 # pipeline for dev and prod, so every environment goes through the same steps:
 #
-#   1. cdk deploy DemandPro-<env>-*   (live aliases stay where they are)
+#   1. cdk deploy DemandPro-<env>-*   (live aliases stay where they are; the session public key
+#      is pinned to its current SSM version)
 #   2. run the migrate Lambda         (a failure stops here, before any alias moves)
 #   3. publish versions, shift the live aliases
 #   4. upload web assets, invalidate /index.html
@@ -38,12 +39,21 @@ live_versions="$("$scripts/live_versions.sh" "$env_name")"
 echo "$live_versions"
 echo "::endgroup::"
 
+# The api Lambda pins its session public key to this version, so a key stored since the last
+# deploy reaches the function even when nothing else changed (#99).
+key_version="$(session_key_version "$env_name")"
+key_context=()
+if [ -n "$key_version" ]; then
+  key_context=(-c "sessionKeyVersions={\"${env_name}\":\"${key_version}\"}")
+  echo "Session public key: version ${key_version}"
+fi
+
 echo "::group::cdk deploy DemandPro-${env_name}-*"
 (
   cd "$repo_root"
   pnpm --filter infra exec cdk deploy "DemandPro-${env_name}-*" \
     --require-approval never --concurrency 2 --progress events \
-    -c "liveVersions=${live_versions}"
+    -c "liveVersions=${live_versions}" ${key_context[@]+"${key_context[@]}"}
 )
 echo "::endgroup::"
 

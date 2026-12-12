@@ -3,7 +3,7 @@
 // just the calls infra/scripts/*.sh make, keeps its state in FAKE_AWS_STATE (a directory),
 // and records every call in calls.log so tests can assert on order.
 //
-// State files: state.json (lambda, stack outputs, counters) and s3/<bucket>/<key> objects with
+// State files: state.json (lambda, stack outputs, SSM parameter versions, counters) and s3/<bucket>/<key> objects with
 // their cache-control and content-type in s3_meta.json.
 import {
   appendFileSync,
@@ -228,6 +228,17 @@ function main() {
     const key = /OutputKey=='([^']+)'/.exec(query)?.[1];
     const stack = flag('stack-name');
     process.stdout.write(`${state.outputs[`${stack}/${key}`] ?? 'None'}\n`);
+    return;
+  }
+  if (service === 'ssm' && argv[1] === 'get-parameter') {
+    const name = flag('name');
+    const parameter = (state.parameters ?? {})[name];
+    if (parameter === undefined) {
+      die(
+        `An error occurred (ParameterNotFound) when calling the GetParameter operation: Parameter ${name} not found.`,
+      );
+    }
+    process.stdout.write(`${parameter.version}\n`);
     return;
   }
   if (service === 'cloudfront' && argv[1] === 'create-invalidation') {

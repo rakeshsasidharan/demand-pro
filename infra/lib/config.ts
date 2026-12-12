@@ -149,6 +149,14 @@ export interface InfraSettings {
    * without an entry (a first deploy, or a newly added Lambda) gets the version CDK publishes.
    */
   readonly liveVersions: Readonly<Record<string, string>>;
+  /**
+   * Version of each environment's `session-public-key` SSM parameter, by environment name
+   * (e.g. `{"prod":"2"}`). The deploy pipeline reads it before deploying (#99). The api Lambda's
+   * reference is pinned to that version, so storing a new key changes the template and the next
+   * deploy updates the function. Without an entry the reference is unversioned, which
+   * CloudFormation resolves only when the function changes for another reason.
+   */
+  readonly sessionKeyVersions: Partial<Record<EnvironmentName, string>>;
   /** Disaster recovery: clusters restored by hand, by environment. Empty in normal operation. */
   readonly restoredClusters: Partial<Record<EnvironmentName, RestoredCluster>>;
 }
@@ -216,6 +224,38 @@ export function parseLiveVersions(raw: unknown): Record<string, string> {
 }
 
 const CLUSTER_IDENTIFIER = /^[a-z][a-z0-9-]{0,62}$/;
+
+/** Parses the `sessionKeyVersions` context value, given as an object or as a JSON string. */
+export function parseSessionKeyVersions(raw: unknown): Partial<Record<EnvironmentName, string>> {
+  if (raw === undefined || raw === '') {
+    return {};
+  }
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      throw new Error('"sessionKeyVersions" must be valid JSON, e.g. {"prod":"2"}.');
+    }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('"sessionKeyVersions" must be an object keyed by environment name.');
+  }
+  const result: Partial<Record<EnvironmentName, string>> = {};
+  for (const [name, version] of Object.entries(value)) {
+    if (!(ENVIRONMENT_NAMES as readonly string[]).includes(name)) {
+      throw new Error(
+        `sessionKeyVersions.${name} is not an environment (${ENVIRONMENT_NAMES.join(', ')}).`,
+      );
+    }
+    const text = typeof version === 'number' ? String(version) : version;
+    if (typeof text !== 'string' || !/^[1-9]\d{0,9}$/.test(text)) {
+      throw new Error(`sessionKeyVersions.${name} must be an SSM parameter version number.`);
+    }
+    result[name as EnvironmentName] = text;
+  }
+  return result;
+}
 
 /** Parses the `restoredClusters` context value, given as an object or as a JSON string. */
 export function parseRestoredClusters(
@@ -346,6 +386,7 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
       readString(node, 'cdkQualifier', 'DEMANDPRO_CDK_QUALIFIER') ?? DEFAULT_CDK_QUALIFIER,
     alertEmail: readString(node, 'alertEmail', 'DEMANDPRO_ALERT_EMAIL'),
     liveVersions: parseLiveVersions(node.tryGetContext('liveVersions')),
+    sessionKeyVersions: parseSessionKeyVersions(node.tryGetContext('sessionKeyVersions')),
     restoredClusters: parseRestoredClusters(node.tryGetContext('restoredClusters')),
   };
 }
