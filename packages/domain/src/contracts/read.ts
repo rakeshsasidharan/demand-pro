@@ -75,6 +75,13 @@ export type VersionsQuery = z.infer<typeof VersionsQuerySchema>;
 export const HealthStateSchema = z.enum(['ok', 'resuming']);
 export type HealthState = z.infer<typeof HealthStateSchema>;
 
-/** `GET /health`: 200 `{ status: 'ok' }`, or 503 `{ status: 'resuming' }` (§15.3). */
-export const HealthResponseSchema = z.strictObject({ status: HealthStateSchema });
+/**
+ * `GET /health`: 200 `{ status: 'ok' }`, or 503 `{ status: 'resuming' }` (§15.3). A deployed
+ * environment also reports its `environment` name (for example `dev`), which the app shell shows
+ * as a badge outside production (UI spec 3.1).
+ */
+export const HealthResponseSchema = z.strictObject({
+  status: HealthStateSchema,
+  environment: z.string().min(1).optional(),
+});
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

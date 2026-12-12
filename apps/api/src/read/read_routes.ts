@@ -14,6 +14,8 @@ import type { ReadService } from './read_service';
 export interface ReadRoutesOptions {
   service: ReadService;
   health: HealthProbe;
+  /** Reported by `/health` so the app can badge non-production environments. Defaults to `DEMANDPRO_ENVIRONMENT`. */
+  environment?: string | undefined;
   /** Runs before every read route except /health; the authentication of #39 plugs in here. */
   preHandler?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 }
@@ -46,6 +48,7 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
   options: ReadRoutesOptions,
 ) => {
   const { service, health } = options;
+  const environment = options.environment ?? process.env['DEMANDPRO_ENVIRONMENT'];
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof z.ZodError) {
@@ -67,7 +70,7 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
   app.get('/health', async (_request, reply) => {
     const status = await health.check();
     if (status === 'ok') {
-      return { status };
+      return environment === undefined || environment === '' ? { status } : { status, environment };
     }
     // Wake-ups are recorded separately from warm requests so they never trip the p95 alarm.
     return reply.code(503).header(RESUMING_HEADER, '1').header('retry-after', '2').send({ status });

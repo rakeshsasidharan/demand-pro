@@ -1,5 +1,6 @@
 import {
   CellQueryResultSchema,
+  HealthResponseSchema,
   IntersectionsResponseSchema,
   MembersResponseSchema,
   ModelResponseSchema,
@@ -66,6 +67,14 @@ export function createEndpoints(client: ApiClient) {
         throw error;
       }
     },
+    /**
+     * The environment name `GET /api/health` reports (`dev`, `prod`), for the sidebar badge.
+     * Undefined when the backend does not say.
+     */
+    environment: async (signal?: AbortSignal): Promise<string | undefined> =>
+      (await client.get('/api/health', HealthResponseSchema, signal)).environment,
+    /** `POST /auth/logout`: clears the session cookies. */
+    signOut: () => client.post('/auth/logout'),
     session: (signal?: AbortSignal) => client.get('/api/me', SessionUserSchema, signal),
     worksheets: (signal?: AbortSignal) =>
       client.get('/api/worksheets', WorksheetListSchema, signal),
