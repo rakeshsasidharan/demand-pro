@@ -20,7 +20,10 @@ nobody can sign in.
 2. Authorized redirect URI: `https://<host>/auth/callback`.
 3. Consent screen: user type **External**, publishing status **In production** (the "Testing"
    status caps the app at 100 users and expires sessions after 7 days). Request only `openid`,
-   `email` and `profile`, so Google's app verification is not required.
+   `email` and `profile`, so Google's app verification is not required. Under **Branding**, set
+   the App home page to `https://<host>/`, the Privacy policy to `https://<host>/privacy` and the
+   Terms of service to `https://<host>/terms`. These pages are public, so Google can reach them
+   without signing in.
 4. Store the client in Secrets Manager as JSON:
 
    ```sh
