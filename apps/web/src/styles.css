@@ -172,3 +172,12 @@ main {
   background: color-mix(in srgb, gold 30%, transparent);
   font-weight: 600;
 }
+
+.picker-list {
+  max-height: 14rem;
+  padding: 0.25rem 0.5rem;
+  margin: 0.5rem 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}

@@ -74,7 +74,13 @@ export function DimensionDetailPage() {
           {members.data === undefined ? null : (
             <MemberTreeEditor dimension={dimension} members={members.data.members} />
           )}
-          <ImportPanel dimensionId={dimension.id} />
+          <ImportPanel
+            type="members"
+            heading="Import members from CSV"
+            columns="dimension_code, code, name, parent_code, depth, sort_order, attributes"
+            fileLabel="Members CSV file"
+            refreshKeys={[membersKey(dimension.id)]}
+          />
         </>
       )}
     </section>

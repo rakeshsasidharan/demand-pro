@@ -19,6 +19,9 @@ export function AdminPage() {
         <li>
           <Link to="/admin/time">Time</Link>
         </li>
+        <li>
+          <Link to="/admin/cubes">Cubes and intersections</Link>
+        </li>
       </ul>
       <p role="note">The other admin screens are coming soon. They will cover:</p>
       <ul>
