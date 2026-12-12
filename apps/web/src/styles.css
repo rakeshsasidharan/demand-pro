@@ -181,3 +181,9 @@ main {
   list-style: none;
   border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
 }
+
+.hint {
+  margin: 0.25rem 0;
+  font-size: 0.85em;
+  opacity: 0.8;
+}

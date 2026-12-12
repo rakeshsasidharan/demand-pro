@@ -142,6 +142,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@demandpro/aggregation':
+        specifier: workspace:*
+        version: link:../../packages/aggregation
       '@demandpro/calendar':
         specifier: workspace:*
         version: link:../../packages/calendar

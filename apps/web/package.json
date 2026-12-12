@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@demandpro/aggregation": "workspace:*",
     "@demandpro/calendar": "workspace:*",
     "@demandpro/domain": "workspace:*",
     "@demandpro/hierarchy": "workspace:*",
