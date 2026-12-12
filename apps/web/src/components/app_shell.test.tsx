@@ -1,0 +1,248 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { browserNavigation } from '../shell/browser_navigation';
+import { MAX_RECENT_WORKSHEETS } from '../shell/recent_worksheets';
+import { THEME_STORAGE_KEY } from '../theme/use_theme';
+import { ADMIN, json, PLANNER, renderApp, WORKSHEET } from '../test_utils';
+
+const SESSION = (user: typeof ADMIN | typeof PLANNER) => ({ 'GET /api/me': json(user) });
+const WORKSHEETS = Array.from({ length: 10 }, (_, index) => ({
+  ...WORKSHEET,
+  id: String(index + 1),
+  name: `Plan ${index + 1}`,
+}));
+
+function sidebar(): HTMLElement {
+  return screen.getByRole('navigation', { name: 'Primary' });
+}
+
+describe('app shell navigation', () => {
+  it('shows planning items to a planner and no Admin group', async () => {
+    renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([WORKSHEET]) } });
+    await screen.findByRole('link', { name: 'Demand review' });
+    const nav = within(sidebar());
+    expect(nav.getByRole('link', { name: 'Worksheets' })).toHaveAttribute('href', '/');
+    expect(nav.getByRole('link', { name: 'All worksheets' })).toHaveAttribute('href', '/');
+    expect(nav.queryByText('Admin')).not.toBeInTheDocument();
+    expect(nav.queryByRole('link', { name: 'Dimensions' })).not.toBeInTheDocument();
+  });
+
+  it('shows planning and admin items to an admin, only for pages that exist, in order', async () => {
+    renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
+    const admin = await screen.findByRole('list', { name: 'Admin' });
+    expect(
+      within(admin)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['Dimensions', 'Time', 'Cubes', 'Measures', 'Worksheets & scenarios']);
+    expect(screen.queryByRole('link', { name: 'Reason codes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Imports' })).not.toBeInTheDocument();
+  });
+
+  it('highlights the current admin page, including scenarios under Worksheets & scenarios', async () => {
+    renderApp({ route: '/admin/scenarios', routes: SESSION(ADMIN) });
+    const link = await screen.findByRole('link', { name: 'Worksheets & scenarios' });
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Cubes' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('shows the breadcrumb of the current route', async () => {
+    renderApp({
+      route: '/worksheets/7',
+      routes: {
+        ...SESSION(PLANNER),
+        'GET /api/worksheets': json([WORKSHEET]),
+        'GET /api/worksheets/7': json(WORKSHEET),
+      },
+    });
+    const crumbs = await screen.findByRole('navigation', { name: 'breadcrumb' });
+    expect(await within(crumbs).findByText('Demand review')).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(crumbs).getByRole('link', { name: 'Worksheets' })).toHaveAttribute('href', '/');
+  });
+
+  it('shows section › page in the breadcrumb on admin pages', async () => {
+    renderApp({ route: '/admin/time', routes: { ...SESSION(ADMIN) } });
+    const crumbs = await screen.findByRole('navigation', { name: 'breadcrumb' });
+    expect(within(crumbs).getByRole('link', { name: 'Admin' })).toHaveAttribute('href', '/admin');
+    expect(within(crumbs).getByText('Time')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('lists the worksheet just opened under Worksheets and highlights it', async () => {
+    renderApp({
+      route: '/worksheets/7',
+      routes: {
+        ...SESSION(PLANNER),
+        'GET /api/worksheets': json([WORKSHEET]),
+        'GET /api/worksheets/7': json(WORKSHEET),
+      },
+    });
+    const recent = await screen.findByRole('list', { name: 'Recent worksheets' });
+    const link = await within(recent).findByRole('link', { name: 'Demand review' });
+    expect(link).toHaveAttribute('href', '/worksheets/7');
+    expect(link).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('keeps the 8 most recent worksheets, newest first', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      routes: {
+        ...SESSION(PLANNER),
+        'GET /api/worksheets': json(WORKSHEETS),
+        ...Object.fromEntries(
+          WORKSHEETS.map((worksheet) => [`GET /api/worksheets/${worksheet.id}`, json(worksheet)]),
+        ),
+      },
+    });
+    for (const worksheet of WORKSHEETS) {
+      await user.click(await screen.findByRole('link', { name: worksheet.name }));
+      await screen.findByRole('heading', { name: worksheet.name });
+      await user.click(screen.getAllByRole('link', { name: 'All worksheets' })[0] as HTMLElement);
+    }
+    const recent = await screen.findByRole('list', { name: 'Recent worksheets' });
+    const names = within(recent)
+      .getAllByRole('link')
+      .map((link) => link.textContent)
+      .filter((text) => text !== 'All worksheets');
+    expect(names).toHaveLength(MAX_RECENT_WORKSHEETS);
+    expect(names[0]).toBe('Plan 10');
+    expect(names.at(-1)).toBe('Plan 3');
+  });
+});
+
+describe('forbidden state', () => {
+  it('shows a planner on /admin/* an in-shell message with a link back', async () => {
+    renderApp({
+      route: '/admin/cubes',
+      routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) },
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Administrator access required' }),
+    ).toBeInTheDocument();
+    expect(sidebar()).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to worksheets' })).toHaveAttribute('href', '/');
+  });
+});
+
+describe('environment badge', () => {
+  it('shows the environment on dev', async () => {
+    renderApp({
+      routes: {
+        ...SESSION(PLANNER),
+        'GET /api/worksheets': json([]),
+        'GET /api/health': json({ status: 'ok', environment: 'dev' }),
+      },
+    });
+    expect(await screen.findByTestId('environment-badge')).toHaveTextContent('dev');
+  });
+
+  it('shows nothing on prod or when the backend does not say', async () => {
+    const view = renderApp({
+      routes: {
+        ...SESSION(PLANNER),
+        'GET /api/worksheets': json([]),
+        'GET /api/health': json({ status: 'ok', environment: 'prod' }),
+      },
+    });
+    await screen.findByText(/No worksheets/);
+    await vi.waitFor(() =>
+      expect(view.calls.filter((call) => call.key === 'GET /api/health').length).toBeGreaterThan(1),
+    );
+    expect(screen.queryByTestId('environment-badge')).not.toBeInTheDocument();
+  });
+});
+
+describe('sidebar collapse', () => {
+  it('toggles with Ctrl+B and remembers the state in the sidebar_state cookie', async () => {
+    const user = userEvent.setup();
+    const first = renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
+    await screen.findByText(/No worksheets/);
+    const expanded = () => document.querySelector('[data-slot="sidebar"][data-state]');
+    expect(expanded()).toHaveAttribute('data-state', 'expanded');
+    await user.keyboard('{Control>}b{/Control}');
+    expect(expanded()).toHaveAttribute('data-state', 'collapsed');
+    expect(document.cookie).toContain('sidebar_state=false');
+    first.unmount();
+
+    renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
+    await screen.findByText(/No worksheets/);
+    expect(expanded()).toHaveAttribute('data-state', 'collapsed');
+    await user.keyboard('{Meta>}b{/Meta}');
+    expect(expanded()).toHaveAttribute('data-state', 'expanded');
+    expect(document.cookie).toContain('sidebar_state=true');
+  });
+
+  it('collapses from the trigger in the top bar', async () => {
+    const user = userEvent.setup();
+    renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
+    await screen.findByText(/No worksheets/);
+    await user.click(document.querySelector('[data-slot="sidebar-trigger"]') as HTMLElement);
+    expect(document.querySelector('[data-slot="sidebar"][data-state]')).toHaveAttribute(
+      'data-state',
+      'collapsed',
+    );
+  });
+});
+
+describe('user menu', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.documentElement.classList.remove('dark');
+  });
+
+  it('shows the email and role, opens from the keyboard, and has no legal links yet', async () => {
+    const user = userEvent.setup();
+    renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
+    const trigger = await screen.findByRole('button', {
+      name: 'Account menu for ada@example.test',
+    });
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByText('Admin')).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument();
+    expect(within(menu).queryByText('Terms of Service')).not.toBeInTheDocument();
+    expect(within(menu).queryByText('Privacy Policy')).not.toBeInTheDocument();
+  });
+
+  it('shows Planner for a planner', async () => {
+    const user = userEvent.setup();
+    renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
+    await user.click(
+      await screen.findByRole('button', { name: 'Account menu for pat@example.test' }),
+    );
+    expect(within(await screen.findByRole('menu')).getByText('Planner')).toBeInTheDocument();
+  });
+
+  it('changes the theme', async () => {
+    const user = userEvent.setup();
+    renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
+    await user.click(
+      await screen.findByRole('button', { name: 'Account menu for pat@example.test' }),
+    );
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Dark' }));
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    expect(document.documentElement).toHaveClass('dark');
+  });
+
+  it('signs out through POST /auth/logout and then leaves the app', async () => {
+    const user = userEvent.setup();
+    const assign = vi.spyOn(browserNavigation, 'assign').mockImplementation(() => undefined);
+    const { calls } = renderApp({
+      routes: {
+        ...SESSION(PLANNER),
+        'GET /api/worksheets': json([]),
+        'POST /auth/logout': new Response(null, { status: 204 }),
+      },
+    });
+    await user.click(
+      await screen.findByRole('button', { name: 'Account menu for pat@example.test' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
+    await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/signed-out'));
+    expect(calls.some((call) => call.key === 'POST /auth/logout')).toBe(true);
+  });
+});

@@ -1,45 +1,104 @@
-import { NavLink, Outlet } from 'react-router';
-import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
-import { useIsAdmin, useSession } from '../session/session';
+import { useQuery } from '@tanstack/react-query';
+import { Fragment } from 'react';
+import { Link, Outlet, useLocation } from 'react-router';
+import { useEndpoints } from '../api/api_context';
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb';
+import { Separator } from '@/components/ui/separator';
+import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { MODEL_KEY } from '../admin/use_admin_mutation';
+import { browserNavigation } from '../shell/browser_navigation';
+import { breadcrumbsFor, type CrumbNames } from '../shell/breadcrumbs';
+import { PageActionsProvider, PageActionsSlot } from '../shell/page_actions';
+import { AppSidebar } from './app_sidebar';
 
-const NAV_LINK =
-  'rounded-md px-2 py-1 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground';
+/** Where the browser goes after signing out; the auth Lambda redirects here too. */
+export const SIGNED_OUT_PATH = '/signed-out';
 
-/** Header, navigation and the main landmark. The Admin link only exists for admins. */
+function useCrumbNames(pathname: string): CrumbNames {
+  const endpoints = useEndpoints();
+  const worksheetId = /^\/worksheets\/([^/]+)$/.exec(pathname)?.[1];
+  const needsModel = /^\/admin\/(dimensions|cubes|measures|worksheets)\/[^/]+$/.test(pathname);
+  const worksheet = useQuery({
+    queryKey: ['worksheet', worksheetId === undefined ? '' : decodeURIComponent(worksheetId)],
+    queryFn: ({ signal }) => endpoints.worksheet(decodeURIComponent(worksheetId ?? ''), signal),
+    enabled: worksheetId !== undefined,
+  });
+  const model = useQuery({
+    queryKey: MODEL_KEY,
+    queryFn: ({ signal }) => endpoints.model(signal),
+    enabled: needsModel,
+  });
+  const adminWorksheets = useQuery({
+    queryKey: ['worksheets'],
+    queryFn: ({ signal }) => endpoints.worksheets(signal),
+    enabled: /^\/admin\/worksheets\/[^/]+$/.test(pathname),
+  });
+  return {
+    worksheet: (id) => (worksheet.data?.id === id ? worksheet.data.name : undefined),
+    dimension: (id) => model.data?.dimensions.find((item) => item.id === id)?.name,
+    cube: (id) => model.data?.cubes.find((item) => item.id === id)?.name,
+    measure: (id) => model.data?.measures.find((item) => item.id === id)?.name,
+    adminWorksheet: (id) => adminWorksheets.data?.find((item) => item.id === id)?.name,
+  };
+}
+
+/** Sidebar, sticky top bar with breadcrumb and page actions, and the main landmark (UI spec 3). */
 export function AppShell() {
-  const session = useSession();
-  const isAdmin = useIsAdmin();
+  const endpoints = useEndpoints();
+  const { pathname } = useLocation();
+  const names = useCrumbNames(pathname);
+  const crumbs = breadcrumbsFor(pathname, names);
+
+  function signOut(): void {
+    void endpoints
+      .signOut()
+      .catch(() => undefined)
+      .finally(() => browserNavigation.assign(SIGNED_OUT_PATH));
+  }
+
   return (
-    <>
-      <header className="flex items-center gap-6 border-b px-4 py-2">
-        <h1 className="text-lg font-semibold">DemandPro</h1>
-        <nav aria-label="Primary" className="flex flex-1 gap-1">
-          <NavLink
-            to="/"
-            end
-            className={({ isActive }) =>
-              cn(NAV_LINK, isActive && 'bg-accent text-accent-foreground')
-            }
-          >
-            Worksheets
-          </NavLink>
-          {isAdmin ? (
-            <NavLink
-              to="/admin"
-              className={({ isActive }) =>
-                cn(NAV_LINK, isActive && 'bg-accent text-accent-foreground')
-              }
-            >
-              Admin
-            </NavLink>
-          ) : null}
-        </nav>
-        <Badge variant="secondary">{session.email}</Badge>
-      </header>
-      <main aria-label="Demand planning workspace" className="page-content p-4">
-        <Outlet />
-      </main>
-    </>
+    <TooltipProvider>
+      <SidebarProvider>
+        <AppSidebar onSignOut={signOut} />
+        <SidebarInset>
+          <PageActionsProvider>
+            <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-4">
+              <SidebarTrigger className="-ml-1" />
+              <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
+              <Breadcrumb>
+                <BreadcrumbList>
+                  {crumbs.map((crumb, index) => (
+                    <Fragment key={`${index}-${crumb.label}`}>
+                      {index > 0 ? <BreadcrumbSeparator /> : null}
+                      <BreadcrumbItem>
+                        {crumb.to === undefined ? (
+                          <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
+                        ) : (
+                          <BreadcrumbLink asChild>
+                            <Link to={crumb.to}>{crumb.label}</Link>
+                          </BreadcrumbLink>
+                        )}
+                      </BreadcrumbItem>
+                    </Fragment>
+                  ))}
+                </BreadcrumbList>
+              </Breadcrumb>
+              <PageActionsSlot className="ml-auto flex items-center gap-2" />
+            </header>
+            <main aria-label="Demand planning workspace" className="page-content flex-1 p-4">
+              <Outlet />
+            </main>
+          </PageActionsProvider>
+        </SidebarInset>
+      </SidebarProvider>
+    </TooltipProvider>
   );
 }

@@ -109,6 +109,7 @@ describe('HealthGate', () => {
     expect(await screen.findByText('DemandPro could not be reached')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('heading', { name: /worksheets/i })).toBeInTheDocument();
-    expect(calls.filter((c) => c.key === 'GET /api/health')).toHaveLength(2);
+    // Two checks by the gate, then one more for the environment badge in the sidebar.
+    expect(calls.filter((c) => c.key === 'GET /api/health')).toHaveLength(3);
   });
 });

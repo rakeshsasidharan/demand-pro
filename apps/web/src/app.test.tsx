@@ -14,7 +14,7 @@ describe('routing', () => {
       'href',
       '/worksheets/7',
     );
-    expect(screen.getByRole('heading', { level: 1, name: 'DemandPro' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'DemandPro' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('main', { name: 'Demand planning workspace' })).toBeInTheDocument();
     expect(screen.getByText('pat@example.test')).toBeInTheDocument();
   });
@@ -57,9 +57,10 @@ describe('routing', () => {
     await screen.findByRole('link', { name: 'Demand review' });
     await user.click(
       within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', {
-        name: 'Admin',
+        name: 'Cubes',
       }),
     );
+    await user.click(screen.getByRole('link', { name: 'Admin' }));
     expect(
       await screen.findByRole('heading', { name: 'Model administration' }),
     ).toBeInTheDocument();
@@ -73,29 +74,33 @@ describe('routing', () => {
 });
 
 describe('admin routes', () => {
-  it('shows the Admin link and the admin areas to admins', async () => {
+  it('shows the Admin group and the admin areas to admins', async () => {
     renderApp({ route: '/admin', routes: SESSION(ADMIN) });
     expect(
       await screen.findByRole('heading', { name: 'Model administration' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Admin' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Admin' })).toBeInTheDocument();
     expect(
       within(screen.getByRole('list', { name: 'Admin areas' })).getAllByRole('link'),
     ).toHaveLength(6);
   });
 
-  it('hides the Admin link from planners', async () => {
+  it('hides the Admin group from planners', async () => {
     renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
     await screen.findByText(/No worksheets/);
-    expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Admin' })).not.toBeInTheDocument();
   });
 
-  it('sends a planner who opens /admin to the home page', async () => {
+  it('shows a planner who opens /admin an access-required state inside the shell', async () => {
     renderApp({
       route: '/admin',
       routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([WORKSHEET]) },
     });
-    expect(await screen.findByRole('link', { name: 'Demand review' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Administrator access required' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to worksheets' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Model administration' })).not.toBeInTheDocument();
   });
 });

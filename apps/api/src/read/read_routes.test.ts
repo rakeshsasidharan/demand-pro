@@ -22,12 +22,13 @@ describe('etagFor / matchesEtag', () => {
   });
 });
 
-function build(service: Partial<ReadService>, health: HealthProbe) {
+function build(service: Partial<ReadService>, health: HealthProbe, environment?: string) {
   const app = Fastify();
   void app.register(readRoutes, {
     prefix: '/api',
     service: service as ReadService,
     health,
+    ...(environment === undefined ? {} : { environment }),
   });
   return app;
 }
@@ -49,6 +50,17 @@ describe('read routes without a database', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: 'ok' });
     await app.close();
+  });
+
+  it('reports the environment name when one is configured, and only when ok', async () => {
+    const ok = build({}, { check: async () => 'ok' }, 'dev');
+    const okResponse = await ok.inject({ method: 'GET', url: '/api/health' });
+    expect(okResponse.json()).toEqual({ status: 'ok', environment: 'dev' });
+    await ok.close();
+    const resuming = build({}, { check: async () => 'resuming' }, 'dev');
+    const resumingResponse = await resuming.inject({ method: 'GET', url: '/api/health' });
+    expect(resumingResponse.json()).toEqual({ status: 'resuming' });
+    await resuming.close();
   });
 
   it('does not read the model when If-None-Match matches the current version', async () => {
