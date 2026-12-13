@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_EDITS_PER_REQUEST } from '../limits';
+import { MAX_EDITS_PER_REQUEST, MAX_NOTE_LENGTH } from '../limits';
 import { CellValueSchema, IdSchema, MemberSelectionSchema, VersionsSchema } from '../primitives';
 
 export const CellEditSchema = z.strictObject({
@@ -10,6 +10,12 @@ export const CellEditSchema = z.strictObject({
   /** null is only valid on a single leaf; the server enforces that. */
   value: CellValueSchema,
   expectedValue: CellValueSchema,
+  /** D21: remove the overrides in scope so the baseline shows again; `value` is ignored. */
+  clear: z.boolean().optional(),
+  /** D22: the code of an active override reason. */
+  reasonCode: z.string().min(1).max(64).optional(),
+  /** D22: free text next to the reason. */
+  note: z.string().max(MAX_NOTE_LENGTH, `at most ${MAX_NOTE_LENGTH} characters`).optional(),
 });
 export type CellEdit = z.infer<typeof CellEditSchema>;
 
@@ -28,7 +34,7 @@ export const CellEditRequestSchema = z.strictObject({
 });
 export type CellEditRequest = z.infer<typeof CellEditRequestSchema>;
 
-export const EditMethodSchema = z.enum(['set', 'proportional', 'equal']);
+export const EditMethodSchema = z.enum(['set', 'proportional', 'equal', 'clear']);
 export type EditMethod = z.infer<typeof EditMethodSchema>;
 
 export const EditRejectionReasonSchema = z.enum([
@@ -38,8 +44,11 @@ export const EditRejectionReasonSchema = z.enum([
   'conflict',
   'no_basis',
   'locked_in_scope',
+  'held_in_scope',
   'mixed_sign',
   'scope_too_large',
+  'reason_required',
+  'unknown_reason',
 ]);
 export type EditRejectionReason = z.infer<typeof EditRejectionReasonSchema>;
 
@@ -49,6 +58,8 @@ export const AppliedEditSchema = z.strictObject({
   index: EditIndexSchema,
   method: EditMethodSchema,
   leafCount: z.number().int().nonnegative(),
+  /** Held leaves in scope that were left alone (D23). */
+  heldCount: z.number().int().nonnegative(),
   resultingValue: CellValueSchema,
 });
 export type AppliedEdit = z.infer<typeof AppliedEditSchema>;

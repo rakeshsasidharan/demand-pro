@@ -30,6 +30,7 @@ describe('schema definition', () => {
       'member',
       'model_change',
       'model_version',
+      'override_reason',
       'planning_value',
       'scenario',
       'scenario_version',
@@ -43,7 +44,7 @@ describe('schema definition', () => {
   });
 
   it('is fully described by the committed migrations (run `pnpm --filter @demandpro/api db:generate` after a schema change)', () => {
-    const sql = ['0000_schema.sql', '0002_model_change_log.sql']
+    const sql = ['0000_schema.sql', '0002_model_change_log.sql', '0004_override_measures.sql']
       .map((file) => readFileSync(join(MIGRATIONS_FOLDER, file), 'utf8'))
       .join('\n');
     const created = [...sql.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1]).sort();
@@ -61,6 +62,7 @@ describe('schema definition', () => {
       '0001_integrity_triggers',
       '0002_model_change_log',
       '0003_import_job_params',
+      '0004_override_measures',
     ]);
     for (const entry of journal.entries) {
       expect(() => readFileSync(join(MIGRATIONS_FOLDER, `${entry.tag}.sql`), 'utf8')).not.toThrow();

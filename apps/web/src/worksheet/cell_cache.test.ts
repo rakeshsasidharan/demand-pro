@@ -52,6 +52,7 @@ class FakeFetcher implements CellFetcher {
       ),
       meta: query.rows.map(() => query.measureIds.map(() => ({ editable: true }))),
       lockedPeriods: [],
+      cellFlags: query.rows.map(() => query.measureIds.map(() => query.periodIds.map(() => 0))),
     };
     if (this.hold !== undefined) {
       await new Promise<void>((resolve) => this.hold?.push(resolve));

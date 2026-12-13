@@ -24,6 +24,10 @@ export interface EditAuditRow {
   readonly method: string;
   readonly factor: number | null;
   readonly leafCount: number;
+  /** Held leaves in scope that were left alone (D23). */
+  readonly heldCount: number;
+  readonly reasonCode: string | null;
+  readonly note: string | null;
 }
 
 export interface WriteContext {
@@ -116,12 +120,13 @@ export async function writeAuditRows(
   await client.query(
     `INSERT INTO edit_operation
             (scenario_id, measure_id, scope, old_aggregate, new_aggregate, method, factor,
-             leaf_count, source, "user")
+             leaf_count, held_count, reason_code, note, source, "user")
      SELECT $1, t.measure_id, t.scope::jsonb, t.old_aggregate, t.new_aggregate, t.method,
-            t.factor, t.leaf_count, $2, $3
+            t.factor, t.leaf_count, t.held_count, t.reason_code, t.note, $2, $3
        FROM unnest($4::bigint[], $5::text[], $6::numeric[], $7::numeric[], $8::text[],
-                   $9::numeric[], $10::int[])
-            AS t(measure_id, scope, old_aggregate, new_aggregate, method, factor, leaf_count)`,
+                   $9::numeric[], $10::int[], $11::int[], $12::text[], $13::text[])
+            AS t(measure_id, scope, old_aggregate, new_aggregate, method, factor, leaf_count,
+                 held_count, reason_code, note)`,
     [
       scenarioId,
       source,
@@ -133,6 +138,9 @@ export async function writeAuditRows(
       rows.map((row) => row.method),
       rows.map((row) => row.factor),
       rows.map((row) => row.leafCount),
+      rows.map((row) => row.heldCount),
+      rows.map((row) => row.reasonCode),
+      rows.map((row) => row.note),
     ],
   );
 }

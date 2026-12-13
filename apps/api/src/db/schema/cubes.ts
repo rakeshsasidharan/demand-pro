@@ -93,6 +93,8 @@ export const measure = pgTable(
     editableLevels: jsonb('editable_levels'),
     spreadFallback: text('spread_fallback').notNull().default('equal'),
     validation: jsonb('validation'),
+    /** D21/D22: `{ baselineMeasureId, reasonRequiredAbovePct? }` when the measure overrides a baseline. */
+    override: jsonb('override'),
     /** Same shape as the domain `NumberFormat`. */
     numberFormat: jsonb('number_format').notNull(),
   },
@@ -113,6 +115,10 @@ export const measure = pgTable(
     check(
       'measure_validation_object',
       sql`${table.validation} IS NULL OR jsonb_typeof(${table.validation}) = 'object'`,
+    ),
+    check(
+      'measure_override_object',
+      sql`${table.override} IS NULL OR (jsonb_typeof(${table.override}) = 'object' AND ${table.override} ? 'baselineMeasureId')`,
     ),
     check('measure_spread_fallback_check', sql`${table.spreadFallback} IN ('equal', 'reject')`),
   ],

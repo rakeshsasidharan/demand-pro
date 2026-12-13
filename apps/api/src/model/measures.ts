@@ -23,12 +23,13 @@ interface MeasureRow {
   editable_levels: Record<string, string[]> | null;
   spread_fallback: 'equal' | 'reject';
   validation: MeasureDefinition['validation'] | null;
+  override: MeasureDefinition['override'] | null;
   number_format: MeasureDefinition['numberFormat'];
 }
 
 const MEASURE_SELECT = `
   SELECT id::text, code, name, cube_id::text, display_order, aggregation, editable,
-         editable_levels, spread_fallback, validation, number_format
+         editable_levels, spread_fallback, validation, override, number_format
     FROM measure`;
 
 function toMeasure(row: MeasureRow): MeasureDefinition {
@@ -43,6 +44,7 @@ function toMeasure(row: MeasureRow): MeasureDefinition {
     ...(row.editable_levels === null ? {} : { editableLevels: row.editable_levels }),
     spreadFallback: row.spread_fallback,
     ...(row.validation === null ? {} : { validation: row.validation }),
+    ...(row.override === null ? {} : { override: row.override }),
     numberFormat: row.number_format,
   };
 }
@@ -115,6 +117,7 @@ async function checkMeasure(
     cube: { id: measure.cubeId, dimensionIds: context.dimensionIds },
     timeDimensionId: context.timeDimensionId,
     cubeMeasureIds: context.measures.map((other) => other.id),
+    cubeMeasures: context.measures.filter((other) => other.id !== measure.id),
   });
   const parsed = schema.safeParse(measure);
   if (!parsed.success) {
@@ -146,6 +149,25 @@ async function checkMeasure(
           message: `level "${levelId}" does not belong to dimension "${dimensionId}"`,
         });
       }
+    }
+  }
+
+  // Measures that override this one must still be valid against its new definition (D21).
+  for (const dependent of context.measures) {
+    if (dependent.override?.baselineMeasureId !== measure.id || dependent.id === measure.id) {
+      continue;
+    }
+    const others = context.measures.map((other) => (other.id === measure.id ? measure : other));
+    for (const issue of validateMeasureAgainstCube(dependent, {
+      cube: { id: measure.cubeId, dimensionIds: context.dimensionIds },
+      timeDimensionId: context.timeDimensionId,
+      cubeMeasureIds: others.map((other) => other.id),
+      cubeMeasures: others.filter((other) => other.id !== dependent.id),
+    })) {
+      issues.push({
+        path: issue.path.join('.'),
+        message: `measure ${dependent.code} overrides this measure: ${issue.message}`,
+      });
     }
   }
 
@@ -199,13 +221,15 @@ export async function createMeasure(
     ...(input.editableLevels === undefined ? {} : { editableLevels: input.editableLevels }),
     spreadFallback: input.spreadFallback ?? 'equal',
     ...(input.validation === undefined ? {} : { validation: input.validation }),
+    ...(input.override === undefined ? {} : { override: input.override }),
     numberFormat: input.numberFormat,
   };
   await checkMeasure(tx, candidate, context, isRegistered);
   const inserted = await tx.query<{ id: string }>(
     `INSERT INTO measure (code, name, cube_id, display_order, aggregation, editable, editable_levels,
-                          spread_fallback, validation, number_format)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9::jsonb, $10::jsonb) RETURNING id::text`,
+                          spread_fallback, validation, override, number_format)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9::jsonb, $10::jsonb, $11::jsonb)
+     RETURNING id::text`,
     [
       candidate.code,
       candidate.name,
@@ -216,6 +240,7 @@ export async function createMeasure(
       candidate.editableLevels === undefined ? null : JSON.stringify(candidate.editableLevels),
       candidate.spreadFallback,
       candidate.validation === undefined ? null : JSON.stringify(candidate.validation),
+      candidate.override === undefined ? null : JSON.stringify(candidate.override),
       JSON.stringify(candidate.numberFormat),
     ],
   );
@@ -268,6 +293,10 @@ export async function updateMeasure(
   if (validation !== undefined) {
     merged.validation = validation;
   }
+  const override = input.override === undefined ? before.override : (input.override ?? undefined);
+  if (override !== undefined) {
+    merged.override = override;
+  }
 
   if (merged.cubeId !== before.cubeId) {
     const blocking: BlockingData[] = [];
@@ -291,6 +320,15 @@ export async function updateMeasure(
           description: `measure ${other.code} uses this measure as its weight`,
         });
       }
+      if (other.override?.baselineMeasureId === id) {
+        blocking.push({
+          kind: 'override_measure',
+          id: other.id,
+          code: other.code,
+          count: 1,
+          description: `measure ${other.code} overrides this measure`,
+        });
+      }
     }
     if (blocking.length > 0) {
       throw new ModelConstraintError(
@@ -312,7 +350,7 @@ export async function updateMeasure(
   await tx.query(
     `UPDATE measure SET code = $2, name = $3, cube_id = $4, display_order = $5, aggregation = $6::jsonb,
             editable = $7, editable_levels = $8::jsonb, spread_fallback = $9, validation = $10::jsonb,
-            number_format = $11::jsonb
+            number_format = $11::jsonb, override = $12::jsonb
       WHERE id = $1`,
     [
       id,
@@ -326,6 +364,7 @@ export async function updateMeasure(
       merged.spreadFallback,
       merged.validation === undefined ? null : JSON.stringify(merged.validation),
       JSON.stringify(merged.numberFormat),
+      merged.override === undefined ? null : JSON.stringify(merged.override),
     ],
   );
   return {
@@ -356,6 +395,15 @@ export async function deleteMeasure(tx: Tx, id: string): Promise<MutationOutcome
         code: other.code,
         count: 1,
         description: `measure ${other.code} uses this measure as its weight`,
+      });
+    }
+    if (other.override?.baselineMeasureId === id) {
+      blocking.push({
+        kind: 'override_measure',
+        id: other.id,
+        code: other.code,
+        count: 1,
+        description: `measure ${other.code} overrides this measure`,
       });
     }
   }
@@ -405,6 +453,7 @@ export async function measuresBrokenByDimensions(
       cube: { id: cubeId, dimensionIds: context.dimensionIds },
       timeDimensionId: context.timeDimensionId,
       cubeMeasureIds: context.measures.map((other) => other.id),
+      cubeMeasures: context.measures.filter((other) => other.id !== measure.id),
     });
     if (!parsed.success || issues.length > 0) {
       broken.push({

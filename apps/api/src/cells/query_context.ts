@@ -10,6 +10,8 @@ export interface QueryMeasure {
   readonly spreadFallback: MeasureDefinition['spreadFallback'];
   readonly validation: MeasureDefinition['validation'];
   readonly numberFormat: Pick<MeasureDefinition['numberFormat'], 'decimals'>;
+  /** D21/D22: the baseline measure and reason threshold when this measure is an override. */
+  readonly override: MeasureDefinition['override'];
   /** Dimension id → level ids the measure may be edited at; absent means no restriction. */
   readonly editableLevels: Readonly<Record<string, readonly string[]>> | undefined;
 }
@@ -39,6 +41,7 @@ interface MeasureRow {
   editable_levels: Record<string, string[]> | null;
   spread_fallback: MeasureDefinition['spreadFallback'];
   validation: MeasureDefinition['validation'] | null;
+  override: MeasureDefinition['override'] | null;
   number_format: MeasureDefinition['numberFormat'];
 }
 
@@ -62,7 +65,7 @@ export async function loadQueryContext(pool: pg.Pool): Promise<QueryContext> {
     );
     const measures = await client.query<MeasureRow>(
       `SELECT id::text, cube_id::text, aggregation, editable, editable_levels, spread_fallback,
-              validation, number_format
+              validation, override, number_format
          FROM measure`,
     );
     const levels = await client.query<{ id: string; depth: number }>(
@@ -98,6 +101,7 @@ export async function loadQueryContext(pool: pg.Pool): Promise<QueryContext> {
             spreadFallback: row.spread_fallback,
             validation: row.validation ?? undefined,
             numberFormat: { decimals: row.number_format.decimals },
+            override: row.override ?? undefined,
             editableLevels: row.editable_levels ?? undefined,
           },
         ]),

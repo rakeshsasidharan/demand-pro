@@ -42,5 +42,10 @@ export const CellQueryResultSchema = z.strictObject({
   meta: z.array(z.array(CellMetaSchema)),
   /** Periods that are fully closed. */
   lockedPeriods: z.array(IdSchema),
+  /**
+   * [row][measure][period]. Bit 1: some leaf in scope is overridden, 2: every leaf is,
+   * 4: some leaf is held, 8: every leaf is (D21, D23). 0 means none of these apply.
+   */
+  cellFlags: z.array(z.array(z.array(z.number().int().min(0).max(15)))),
 });
 export type CellQueryResult = z.infer<typeof CellQueryResultSchema>;

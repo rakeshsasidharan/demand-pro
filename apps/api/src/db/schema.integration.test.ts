@@ -166,6 +166,7 @@ describe.skipIf(database === undefined)('database schema', () => {
         'member',
         'model_change',
         'model_version',
+        'override_reason',
         'planning_value',
         'scenario',
         'scenario_version',
@@ -1037,16 +1038,59 @@ describe.skipIf(database === undefined)('database schema', () => {
           [scenario, measure, scope, method, leaves, source],
         );
       await insert('proportional', 'ui', 12);
+      for (const method of ['clear', 'hold', 'release']) {
+        await insert(method, 'ui', 3);
+      }
       expect(await sqlState(insert('magic', 'ui', 12))).toBe(CHECK_VIOLATION);
       expect(await sqlState(insert('set', 'api', 12))).toBe(CHECK_VIOLATION);
       expect(await sqlState(insert('set', 'ui', -1))).toBe(CHECK_VIOLATION);
       expect(await sqlState(insert('set', 'ui', 1, '[]'))).toBe(CHECK_VIOLATION);
+      const withReason = (note: string, held = 0) =>
+        pool.query(
+          `INSERT INTO edit_operation (scenario_id, measure_id, scope, method, leaf_count, held_count, reason_code, note, source)
+           VALUES ($1, $2, '{"PRODUCT":1}'::jsonb, 'set', 1, $4, 'PROMO', $3, 'ui')`,
+          [scenario, measure, note, held],
+        );
+      await withReason('x'.repeat(500));
+      expect(await sqlState(withReason('x'.repeat(501)))).toBe(CHECK_VIOLATION);
+      expect(await sqlState(withReason('ok', -1))).toBe(CHECK_VIOLATION);
       const row = await pool.query<{ at: Date; user: string }>(
-        'SELECT at, "user" FROM edit_operation WHERE scenario_id = $1',
+        'SELECT at, "user" FROM edit_operation WHERE scenario_id = $1 ORDER BY id',
         [scenario],
       );
       expect(row.rows[0]?.user).toBe('planner');
       expect(row.rows[0]?.at).toBeInstanceOf(Date);
+    });
+
+    it('keeps override reasons unique by code and refuses an override that is not an object', async () => {
+      const code = unique('REASON');
+      await pool.query(`INSERT INTO override_reason (code, name) VALUES ($1, 'Promotion')`, [code]);
+      expect(
+        await sqlState(
+          pool.query(`INSERT INTO override_reason (code, name) VALUES ($1, 'Again')`, [code]),
+        ),
+      ).toBe(UNIQUE_VIOLATION);
+      expect(
+        await sqlState(
+          pool.query(`INSERT INTO override_reason (code, name) VALUES ('  ', 'Blank')`),
+        ),
+      ).toBe(CHECK_VIOLATION);
+      const stored = await pool.query<{ active: boolean; sort_order: number }>(
+        'SELECT active, sort_order FROM override_reason WHERE code = $1',
+        [code],
+      );
+      expect(stored.rows[0]).toEqual({ active: true, sort_order: 0 });
+
+      const m = await newModel();
+      const insertMeasure = (override: string) =>
+        pool.query(
+          `INSERT INTO measure (code, name, cube_id, aggregation, number_format, override)
+           VALUES ($1, $1, $2, '{"default":"sum"}', '{"decimals":0}', $3::jsonb)`,
+          [unique('MEAS'), m.cube, override],
+        );
+      await insertMeasure('{"baselineMeasureId":"1"}');
+      expect(await sqlState(insertMeasure('[]'))).toBe(CHECK_VIOLATION);
+      expect(await sqlState(insertMeasure('{"reasonRequiredAbovePct":10}'))).toBe(CHECK_VIOLATION);
     });
 
     it('tracks import jobs by uuid with a checked type and status', async () => {

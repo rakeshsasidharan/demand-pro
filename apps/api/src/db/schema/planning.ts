@@ -171,6 +171,11 @@ export const editOperation = pgTable(
     method: text('method').notNull(),
     factor: numeric('factor'),
     leafCount: integer('leaf_count').notNull(),
+    /** Leaves in scope that were held and therefore left alone (D23). */
+    heldCount: integer('held_count').notNull().default(0),
+    /** The `override_reason.code` given with the edit (D22). Not a foreign key: codes are stable. */
+    reasonCode: text('reason_code'),
+    note: text('note'),
     source: text('source').notNull(),
     user: text('user'),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
@@ -178,10 +183,36 @@ export const editOperation = pgTable(
   (table) => [
     index('edit_operation_scenario_at_idx').on(table.scenarioId, table.at),
     index('edit_operation_measure_idx').on(table.measureId),
+    index('edit_operation_scenario_measure_at_idx').on(table.scenarioId, table.measureId, table.at),
+    check('edit_operation_held_count_check', sql`${table.heldCount} >= 0`),
+    check(
+      'edit_operation_note_length_check',
+      sql`${table.note} IS NULL OR char_length(${table.note}) <= 500`,
+    ),
     check('edit_operation_scope_object', sql`jsonb_typeof(${table.scope}) = 'object'`),
-    check('edit_operation_method_check', sql`${table.method} IN ('set', 'proportional', 'equal')`),
+    check(
+      'edit_operation_method_check',
+      sql`${table.method} IN ('set', 'proportional', 'equal', 'clear', 'hold', 'release')`,
+    ),
     check('edit_operation_source_check', sql`${table.source} IN ('ui', 'paste', 'import')`),
     check('edit_operation_leaf_count_check', sql`${table.leafCount} >= 0`),
+  ],
+);
+
+/** Admin-managed reasons for overrides (D22). Deactivated, never deleted. */
+export const overrideReason = pgTable(
+  'override_reason',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    active: boolean('active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+  },
+  (table) => [
+    unique('override_reason_code_key').on(table.code),
+    check('override_reason_code_not_empty', sql`length(trim(${table.code})) > 0`),
+    check('override_reason_name_not_empty', sql`length(trim(${table.name})) > 0`),
   ],
 );
 

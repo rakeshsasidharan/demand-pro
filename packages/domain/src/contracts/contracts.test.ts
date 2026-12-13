@@ -87,12 +87,63 @@ describe('CellQuerySchema', () => {
   });
 });
 
+describe('CellQueryResultSchema flags', () => {
+  const base = {
+    versions: { model: 1, scenario: 1 },
+    values: [[[1]]],
+    meta: [[{ editable: true }]],
+    lockedPeriods: [],
+  };
+
+  it('requires cellFlags and keeps them to the four bits', () => {
+    expect(CellQueryResultSchema.safeParse(base).success).toBe(false);
+    expect(CellQueryResultSchema.safeParse({ ...base, cellFlags: [[[15]]] }).success).toBe(true);
+    expect(CellQueryResultSchema.safeParse({ ...base, cellFlags: [[[16]]] }).success).toBe(false);
+    expect(CellQueryResultSchema.safeParse({ ...base, cellFlags: [[[-1]]] }).success).toBe(false);
+  });
+});
+
+describe('CellEditSchema override fields', () => {
+  it('accepts clear, a reason code and a note of up to 500 characters', () => {
+    const request = {
+      scenarioId: 's1',
+      worksheetId: 'w1',
+      edits: [{ ...edit, clear: true, reasonCode: 'PROMO', note: 'x'.repeat(500) }],
+    };
+    expect(CellEditRequestSchema.safeParse(request).success).toBe(true);
+    expect(
+      firstPath(CellEditRequestSchema, {
+        ...request,
+        edits: [{ ...edit, note: 'x'.repeat(501) }],
+      }),
+    ).toBe('edits.0.note');
+    expect(
+      firstPath(CellEditRequestSchema, { ...request, edits: [{ ...edit, reasonCode: '' }] }),
+    ).toBe('edits.0.reasonCode');
+  });
+
+  it('knows the clear method and the reason and hold rejections', () => {
+    expect(
+      CellEditResultSchema.safeParse({
+        versions: { model: 1, scenario: 2 },
+        applied: [{ index: 0, method: 'clear', leafCount: 3, heldCount: 0, resultingValue: 4 }],
+        rejected: [
+          { index: 1, reason: 'reason_required', message: 'a reason is required' },
+          { index: 2, reason: 'unknown_reason', message: 'unknown' },
+          { index: 3, reason: 'held_in_scope', message: 'held' },
+        ],
+      }).success,
+    ).toBe(true);
+  });
+});
+
 describe('CellQueryResultSchema', () => {
   const result = {
     versions: { model: 3, scenario: 9 },
     values: [[[1, null, 2.5]]],
     meta: [[{ editable: false, reason: 'read_only_measure', nonDimensioned: ['d2'] }]],
     lockedPeriods: ['p0'],
+    cellFlags: [[[0, 1, 3]]],
   };
 
   it('accepts a result including nulls and round-trips', () => {
@@ -166,7 +217,9 @@ describe('CellEditRequestSchema', () => {
 describe('CellEditResultSchema', () => {
   const result = {
     versions: { model: 1, scenario: 2 },
-    applied: [{ index: 0, method: 'proportional', leafCount: 12, resultingValue: 100 }],
+    applied: [
+      { index: 0, method: 'proportional', leafCount: 12, heldCount: 0, resultingValue: 100 },
+    ],
     rejected: [{ index: 1, reason: 'conflict', currentValue: null, message: 'changed' }],
   };
 
@@ -183,8 +236,11 @@ describe('CellEditResultSchema', () => {
       'conflict',
       'no_basis',
       'locked_in_scope',
+      'held_in_scope',
       'mixed_sign',
       'scope_too_large',
+      'reason_required',
+      'unknown_reason',
     ];
     expect([...EditRejectionReasonSchema.options].sort()).toEqual([...reasons].sort());
     for (const reason of reasons) {
@@ -207,7 +263,7 @@ describe('CellEditResultSchema', () => {
     expect(
       firstPath(CellEditResultSchema, {
         ...result,
-        applied: [{ index: 0, method: 'magic', leafCount: 1, resultingValue: 1 }],
+        applied: [{ index: 0, method: 'magic', leafCount: 1, heldCount: 0, resultingValue: 1 }],
       }),
     ).toBe('applied.0.method');
   });

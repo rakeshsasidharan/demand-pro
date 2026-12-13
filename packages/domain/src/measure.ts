@@ -48,6 +48,19 @@ export const MeasureValidationSchema = z
   });
 export type MeasureValidation = z.infer<typeof MeasureValidationSchema>;
 
+/** D21/D22: this measure overrides a read-only baseline measure of the same cube. */
+export const OverrideSchema = z.strictObject({
+  /** Same cube and aggregation rules; not itself an override. */
+  baselineMeasureId: IdSchema,
+  /** D22: a reason is required for edits whose relative change reaches this percentage. */
+  reasonRequiredAbovePct: z
+    .number()
+    .finite('must be a finite number')
+    .positive('must be greater than 0')
+    .optional(),
+});
+export type Override = z.infer<typeof OverrideSchema>;
+
 export const NumberFormatSchema = z.strictObject({
   /** Also the stored precision used for rounding (D1d). Matches numeric(18,6). */
   decimals: z.number().int().min(0).max(6),
@@ -80,7 +93,12 @@ function uniqueIndexIssues(
 
 /** Cross-field rules that need nothing but the measure itself. */
 function checkMeasureShape(
-  measure: { aggregation: Aggregation },
+  measure: {
+    id: string;
+    aggregation: Aggregation;
+    editable: boolean;
+    override?: Override | undefined;
+  },
   add: (path: (string | number)[], message: string) => void,
 ): void {
   const { aggregation } = measure;
@@ -97,6 +115,14 @@ function checkMeasureShape(
       ['aggregation', 'customAggregator'],
       'customAggregator is required when any aggregation rule is custom',
     );
+  }
+  if (measure.override !== undefined) {
+    if (!measure.editable) {
+      add(['editable'], 'an override measure must be editable');
+    }
+    if (measure.override.baselineMeasureId === measure.id) {
+      add(['override', 'baselineMeasureId'], 'a measure cannot override itself');
+    }
   }
   for (const issue of uniqueIndexIssues(
     (aggregation.overrides ?? []).map((o) => o.dimensionId),
@@ -126,6 +152,7 @@ const MeasureBaseSchema = z.strictObject({
   editableLevels: z.record(IdSchema, z.array(IdSchema)).optional(),
   spreadFallback: SpreadFallbackSchema,
   validation: MeasureValidationSchema.optional(),
+  override: OverrideSchema.optional(),
   numberFormat: NumberFormatSchema,
 });
 
@@ -140,6 +167,14 @@ export interface MeasureCubeContext {
   timeDimensionId: string;
   /** Ids of all measures that belong to the cube, for weight lookup. */
   cubeMeasureIds: readonly string[];
+  /**
+   * The other measures of the cube, so that an `override` can be checked against its baseline
+   * (D21). Without it the baseline is only checked to be in `cubeMeasureIds`.
+   */
+  cubeMeasures?: readonly Pick<
+    MeasureDefinition,
+    'id' | 'code' | 'aggregation' | 'editable' | 'override'
+  >[];
 }
 
 export interface ValidationIssue {
@@ -199,6 +234,35 @@ export function validateMeasureAgainstCube(
       );
     }
   }
+  if (measure.override !== undefined) {
+    const baselineId = measure.override.baselineMeasureId;
+    const path = ['override', 'baselineMeasureId'];
+    const baseline = context.cubeMeasures?.find((other) => other.id === baselineId);
+    if (baselineId === measure.id) {
+      // reported by the shape check
+    } else if (!cubeMeasureIds.includes(baselineId)) {
+      add(path, `baseline measure "${baselineId}" is not in cube "${cube.id}"`);
+    } else if (baseline !== undefined) {
+      if (baseline.editable) {
+        add(path, `baseline measure ${baseline.code} must be read-only`);
+      }
+      if (baseline.override !== undefined) {
+        add(path, `baseline measure ${baseline.code} is itself an override`);
+      }
+      if (!sameAggregation(baseline.aggregation, measure.aggregation)) {
+        add(path, `baseline measure ${baseline.code} must have the same aggregation rules`);
+      }
+    }
+    const overridden = context.cubeMeasures?.find(
+      (other) => other.override?.baselineMeasureId === measure.id,
+    );
+    if (overridden !== undefined) {
+      add(
+        ['override'],
+        `measure ${overridden.code} overrides this measure, so it cannot be an override itself`,
+      );
+    }
+  }
   const editableLevels = measure.editableLevels ?? {};
   for (const dimensionId of Object.keys(editableLevels)) {
     if (!allowed.includes(dimensionId)) {
@@ -209,6 +273,21 @@ export function validateMeasureAgainstCube(
     }
   }
   return issues;
+}
+
+/** Whether two measures aggregate the same way: rules, per-dimension rules, order, weight and registry key. */
+function sameAggregation(left: Aggregation, right: Aggregation): boolean {
+  const rulesOf = (aggregation: Aggregation): string =>
+    JSON.stringify([
+      aggregation.default,
+      [...(aggregation.overrides ?? [])]
+        .map((o) => [o.dimensionId, o.rule])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      aggregation.order ?? null,
+      aggregation.weightMeasureId ?? null,
+      aggregation.customAggregator ?? null,
+    ]);
+  return rulesOf(left) === rulesOf(right);
 }
 
 /**

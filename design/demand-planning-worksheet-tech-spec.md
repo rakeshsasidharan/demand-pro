@@ -536,6 +536,12 @@ Input: a cell scope S (§6.1), a measure M, a target value T, and
 the override values of every open leaf in S, so they show the baseline again.
 Held leaves keep their overrides. It is audited with method `clear` and
 needs no reason. `expectedValue` is checked as in step 2.
+Closed leaves keep theirs too. A cleared override is stored as a `planning_value`
+row with a null value, stamped with the new scenario version, rather than a
+deleted row, so that instances catching up from the version log (§6.4) see the
+clear. On an override measure, a blank entry on a single leaf is a clear of that
+leaf, and an entry on a single leaf is always recorded as an override, even when
+it equals the baseline.
 
 ### 7.2 Persistence
 

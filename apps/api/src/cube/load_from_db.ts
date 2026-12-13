@@ -188,8 +188,13 @@ export async function readCubeShape(client: pg.PoolClient, target: CubeTarget): 
     intersections,
   });
 
-  const measureRows = await client.query<{ id: string; code: string; aggregation: Aggregation }>(
-    'SELECT id, code, aggregation FROM measure WHERE cube_id = $1 ORDER BY display_order, id',
+  const measureRows = await client.query<{
+    id: string;
+    code: string;
+    aggregation: Aggregation;
+    override: { baselineMeasureId: string } | null;
+  }>(
+    'SELECT id, code, aggregation, override FROM measure WHERE cube_id = $1 ORDER BY display_order, id',
     [target.cubeId],
   );
   const dimensionIdByCode = new Map([
@@ -200,6 +205,7 @@ export async function readCubeShape(client: pg.PoolClient, target: CubeTarget): 
   const measures: CubeMeasure[] = measureRows.rows.map((row) => ({
     id: row.id,
     aggregation: normalizeAggregation(row.aggregation, dimensionIdByCode, measureIdByCode),
+    ...(row.override === null ? {} : { overrideOf: String(row.override.baselineMeasureId) }),
   }));
   return {
     structure,
