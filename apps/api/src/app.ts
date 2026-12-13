@@ -8,7 +8,14 @@ import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type pg from 'pg';
 import { requireAdmin } from './auth/authorization';
 import { meRoutes } from './auth/me_routes';
-import { CellEditService, CellQueryService, cellRoutes, ModelContextCache } from './cells';
+import {
+  CellEditService,
+  CellQueryService,
+  cellRoutes,
+  ModelContextCache,
+  OverrideService,
+  overrideRoutes,
+} from './cells';
 import { importRoutes, type ImportRoutesOptions } from './import_jobs/import_routes';
 import { adminModelRoutes, ModelService } from './model';
 import { createDatabaseHealthProbe, readRoutes, ReadService, type HealthProbe } from './read';
@@ -94,6 +101,11 @@ export function buildApp(
       contexts,
       log: (event, fields) => app.log.info(fields, event),
     }),
+  });
+  void app.register(overrideRoutes, {
+    prefix: '/api',
+    service: new OverrideService(pool, cubes, contexts),
+    adminPreHandler: requireAdmin,
   });
   // Model administration (§8.1) is admin-only, whether or not the authorization hook is registered.
   void app.register(adminModelRoutes, {

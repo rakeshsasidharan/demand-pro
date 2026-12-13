@@ -82,6 +82,7 @@ export class CellQueryService {
         values: query.rows.map(() => []),
         meta: query.rows.map(() => []),
         lockedPeriods: [],
+        cellFlags: query.rows.map(() => []),
       };
     }
 
@@ -103,13 +104,16 @@ export class CellQueryService {
 
     const values: Array<Array<Array<number | null>>> = [];
     const meta: CellMeta[][] = [];
+    const cellFlags: number[][][] = [];
     for (const row of query.rows) {
       const rowValues: Array<Array<number | null>> = [];
       const rowMeta: CellMeta[] = [];
+      const rowFlags: number[][] = [];
       for (const measure of measures) {
         const loaded = loadedByCube.get(measure.cubeId) as LoadedCube;
         const tuple = tupleFor(loaded, row.members, query.slicers);
         rowValues.push(periods.map((p) => loaded.cube.cell(measure.id, tuple, p)));
+        rowFlags.push(periods.map((p) => loaded.cube.overrideFlags(measure.id, tuple, p)));
         const cubeDimensions = new Set(loaded.structure.dimensionIds);
         const nonDimensioned = worksheet.rowDimensionIds.filter((id) => !cubeDimensions.has(id));
         const editability = describeEditability(
@@ -125,8 +129,9 @@ export class CellQueryService {
       }
       values.push(rowValues);
       meta.push(rowMeta);
+      cellFlags.push(rowFlags);
     }
-    return { versions, values, meta, lockedPeriods };
+    return { versions, values, meta, lockedPeriods, cellFlags };
   }
 
   private validateRequest(

@@ -4,6 +4,7 @@ import {
   AggregationSchema,
   MeasureValidationSchema,
   NumberFormatSchema,
+  OverrideSchema,
   SpreadFallbackSchema,
 } from '../measure';
 import { AttributeValueSchema, IdSchema } from '../primitives';
@@ -201,6 +202,7 @@ const MeasureFieldsShape = {
   editableLevels: z.record(IdSchema, z.array(IdSchema)),
   spreadFallback: SpreadFallbackSchema,
   validation: MeasureValidationSchema,
+  override: OverrideSchema,
   numberFormat: NumberFormatSchema,
 };
 
@@ -214,6 +216,7 @@ export const CreateMeasureSchema = z.strictObject({
   editableLevels: MeasureFieldsShape.editableLevels.optional(),
   spreadFallback: MeasureFieldsShape.spreadFallback.optional(),
   validation: MeasureFieldsShape.validation.optional(),
+  override: MeasureFieldsShape.override.optional(),
   numberFormat: MeasureFieldsShape.numberFormat,
 });
 export type CreateMeasure = z.infer<typeof CreateMeasureSchema>;
@@ -231,6 +234,8 @@ export const UpdateMeasureSchema = z
     spreadFallback: MeasureFieldsShape.spreadFallback.optional(),
     /** `null` removes the validation. */
     validation: MeasureFieldsShape.validation.nullable().optional(),
+    /** `null` turns the override off. */
+    override: MeasureFieldsShape.override.nullable().optional(),
     numberFormat: MeasureFieldsShape.numberFormat.optional(),
   })
   .refine(atLeastOneField, AT_LEAST_ONE);

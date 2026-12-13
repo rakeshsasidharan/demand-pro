@@ -231,7 +231,9 @@ describe.skipIf(database === undefined)('PATCH /api/cells', () => {
     expect(response.statusCode).toBe(200);
     const body = CellEditResultSchema.parse(response.json());
     expect(body.rejected).toEqual([]);
-    expect(body.applied).toEqual([{ index: 0, method: 'set', leafCount: 1, resultingValue: 25 }]);
+    expect(body.applied).toEqual([
+      { index: 0, method: 'set', leafCount: 1, heldCount: 0, resultingValue: 25 },
+    ]);
     expect(body.versions.scenario).toBe(before + 1);
     expect(await scenarioVersion()).toBe(before + 1);
     expect(await stored(a1, s1, weeks[2] as string)).toEqual({ value: 25, version: before + 1 });
@@ -260,7 +262,7 @@ describe.skipIf(database === undefined)('PATCH /api/cells', () => {
     );
     const body = CellEditResultSchema.parse(response.json());
     expect(body.applied).toEqual([
-      { index: 0, method: 'proportional', leafCount: 6, resultingValue: 121 },
+      { index: 0, method: 'proportional', leafCount: 6, heldCount: 0, resultingValue: 121 },
     ]);
     expect(await total(week)).toBe(121);
     expect(await query(one_.app, productRoot, locationRoot, week)).toBe(121);
@@ -281,7 +283,9 @@ describe.skipIf(database === undefined)('PATCH /api/cells', () => {
       request([edit(productRoot, locationRoot, week, 60, null)]),
     );
     const body = CellEditResultSchema.parse(response.json());
-    expect(body.applied).toEqual([{ index: 0, method: 'equal', leafCount: 6, resultingValue: 60 }]);
+    expect(body.applied).toEqual([
+      { index: 0, method: 'equal', leafCount: 6, heldCount: 0, resultingValue: 60 },
+    ]);
     expect(await stored(a1, s1, week)).toMatchObject({ value: 10 });
     expect(await total(week)).toBe(60);
     const rows = await one(
@@ -402,8 +406,8 @@ describe.skipIf(database === undefined)('PATCH /api/cells', () => {
     const body = CellEditResultSchema.parse(response.json());
     // The second edit sees the first one's result (100 per leaf), so its expected value matches.
     expect(body.applied).toEqual([
-      { index: 0, method: 'equal', leafCount: 6, resultingValue: 600 },
-      { index: 1, method: 'set', leafCount: 1, resultingValue: 5 },
+      { index: 0, method: 'equal', leafCount: 6, heldCount: 0, resultingValue: 600 },
+      { index: 1, method: 'set', leafCount: 1, heldCount: 0, resultingValue: 5 },
     ]);
     expect(body.rejected).toEqual([]);
     expect(await scenarioVersion()).toBe(before);

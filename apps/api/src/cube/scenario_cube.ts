@@ -20,6 +20,12 @@ import type { CubeStructure } from './structure';
 export interface CubeMeasure {
   readonly id: string;
   readonly aggregation: Aggregation;
+  /**
+   * D21: the id of the baseline measure when this measure overrides one. The values passed for
+   * this measure are then its sparse overrides (NaN = none); the cube aggregates the effective
+   * values (override, else baseline).
+   */
+  readonly overrideOf?: string | undefined;
 }
 
 export interface ScenarioCubeOptions {
@@ -76,6 +82,10 @@ export class ScenarioCube {
   public readonly structure: CubeStructure;
   private readonly plans = new Map<string, MeasurePlan>();
   private readonly values: Map<string, Float64Array>;
+  /** Effective columns (override, else baseline) of the override measures, by measure id. */
+  private readonly effective = new Map<string, Float64Array>();
+  /** Override measures by their baseline measure id. */
+  private readonly overridesOfBaseline = new Map<string, string[]>();
   private readonly scopes: LruCache<string, Scope>;
   private readonly cache: LruCache<string, CachedValue>;
   private readonly forceGeneral: boolean;
@@ -107,6 +117,27 @@ export class ScenarioCube {
         );
       }
       this.values.set(measure.id, column);
+    }
+    for (const measure of measures) {
+      if (measure.overrideOf === undefined) {
+        continue;
+      }
+      const baseline = this.values.get(measure.overrideOf);
+      if (baseline === undefined) {
+        throw new RangeError(
+          `measure "${measure.id}" overrides "${measure.overrideOf}", which is not loaded`,
+        );
+      }
+      const stored = this.values.get(measure.id) as Float64Array;
+      const effective = new Float64Array(baseline.length);
+      for (let at = 0; at < effective.length; at += 1) {
+        const override = stored[at] as number;
+        effective[at] = override === override ? override : (baseline[at] as number);
+      }
+      this.effective.set(measure.id, effective);
+      const dependents = this.overridesOfBaseline.get(measure.overrideOf) ?? [];
+      dependents.push(measure.id);
+      this.overridesOfBaseline.set(measure.overrideOf, dependents);
     }
     for (const measure of measures) {
       const plan = planEvaluation(
@@ -153,14 +184,94 @@ export class ScenarioCube {
     for (const column of this.values.values()) {
       bytes += column.byteLength;
     }
+    for (const column of this.effective.values()) {
+      bytes += column.byteLength;
+    }
     return bytes;
   }
 
-  /** The stored value of one base cell, or null. */
+  /**
+   * The stored value of one base cell, or null. For an override measure this is the override
+   * (null when the leaf has none), which is what edits write and what is persisted.
+   */
   public baseValue(measureId: string, row: number, week: number): number | null {
+    const column = this.storedColumn(measureId);
+    const value = column[row * this.structure.weekCount + week] as number;
+    return value === value ? value : null;
+  }
+
+  /** The value of a leaf as aggregates see it: the override if there is one, else the baseline. */
+  public effectiveValue(measureId: string, row: number, week: number): number | null {
     const column = this.column(measureId);
     const value = column[row * this.structure.weekCount + week] as number;
     return value === value ? value : null;
+  }
+
+  /** Whether the measure overrides a baseline (D21). */
+  public isOverrideMeasure(measureId: string): boolean {
+    return this.effective.has(measureId);
+  }
+
+  /**
+   * For each week, how many leaves of the scope (intersections of the member tuple) carry an
+   * override. Zero everywhere for a measure that is not an override.
+   */
+  public overrideCounts(measureId: string, tuple: readonly number[]): Float64Array {
+    const counts = new Float64Array(this.structure.weekCount);
+    if (!this.effective.has(measureId)) {
+      return counts;
+    }
+    const scope = this.scope(tuple);
+    const key = `${measureId}|o|${tupleKey(tuple)}`;
+    const cached = this.cache.get(key);
+    if (cached?.weekly !== undefined) {
+      return cached.weekly;
+    }
+    const stored = this.storedColumn(measureId);
+    const { weekCount } = this.structure;
+    for (const row of scope.rows) {
+      const base = row * weekCount;
+      for (let week = 0; week < weekCount; week += 1) {
+        const value = stored[base + week] as number;
+        if (value === value) {
+          counts[week] = (counts[week] as number) + 1;
+        }
+      }
+    }
+    this.cache.set(key, {
+      measureId,
+      weightMeasureId: undefined,
+      lo: scope.lo,
+      hi: scope.hi,
+      weekly: counts,
+    });
+    return counts;
+  }
+
+  /**
+   * The override flags of a cell (tech spec §8.3 bits 1 and 2): 1 when some leaf of the cell is
+   * overridden, plus 2 when every leaf is. 0 for a measure that is not an override.
+   */
+  public overrideFlags(measureId: string, tuple: readonly number[], period: number): number {
+    if (!this.effective.has(measureId)) {
+      return 0;
+    }
+    const { time } = this.structure;
+    const lo = time.leafLo[period];
+    const hi = time.leafHi[period];
+    if (lo === undefined || hi === undefined) {
+      throw new RangeError(`unknown period member ${period}`);
+    }
+    const counts = this.overrideCounts(measureId, tuple);
+    let overridden = 0;
+    for (let week = lo; week < hi; week += 1) {
+      overridden += counts[week] as number;
+    }
+    if (overridden === 0) {
+      return 0;
+    }
+    const total = this.scope(tuple).rows.length * (hi - lo);
+    return overridden === total ? 3 : 1;
   }
 
   /**
@@ -286,12 +397,14 @@ export class ScenarioCube {
           `edit of measure "${edit.measureId}" is outside the cube (row ${edit.row}, week ${edit.week})`,
         );
       }
-      const column = this.column(edit.measureId);
+      const column = this.storedColumn(edit.measureId);
       if (edit.value !== null && !Number.isFinite(edit.value)) {
         throw new RangeError('an edited value must be a finite number or null');
       }
-      column[edit.row * weekCount + edit.week] = edit.value ?? Number.NaN;
+      const at = edit.row * weekCount + edit.week;
+      column[at] = edit.value ?? Number.NaN;
       measures.add(edit.measureId);
+      this.syncEffective(edit.measureId, at, measures);
       for (let d = 0; d < stride; d += 1) {
         const position = this.structure.positions[edit.row * stride + d] as number;
         if (position < (low[d] as number)) {
@@ -334,12 +447,51 @@ export class ScenarioCube {
     return plan;
   }
 
+  /** The values aggregates are built from: effective for an override measure, stored otherwise. */
   private column(measureId: string): Float64Array {
+    const column = this.effective.get(measureId) ?? this.values.get(measureId);
+    if (column === undefined) {
+      throw new RangeError(`unknown measure "${measureId}"`);
+    }
+    return column;
+  }
+
+  /** The values as stored and persisted (the overrides of an override measure). */
+  private storedColumn(measureId: string): Float64Array {
     const column = this.values.get(measureId);
     if (column === undefined) {
       throw new RangeError(`unknown measure "${measureId}"`);
     }
     return column;
+  }
+
+  /**
+   * Keeps the effective columns in step after the stored cell `at` of a measure changed: an
+   * override measure shows its override or else the baseline; a baseline change reaches the
+   * leaves of its override measures that have no override. Marks the measures it touched.
+   */
+  private syncEffective(measureId: string, at: number, touched: Set<string>): void {
+    const effective = this.effective.get(measureId);
+    if (effective !== undefined) {
+      const override = (this.values.get(measureId) as Float64Array)[at] as number;
+      const baselineId = this.plans.get(measureId)?.measure.overrideOf as string;
+      effective[at] =
+        override === override
+          ? override
+          : ((this.values.get(baselineId) as Float64Array)[at] as number);
+    }
+    const stored = (this.values.get(measureId) as Float64Array)[at] as number;
+    for (const dependent of this.overridesOfBaseline.get(measureId) ?? []) {
+      if (
+        !(
+          (this.values.get(dependent) as Float64Array)[at] ===
+          (this.values.get(dependent) as Float64Array)[at]
+        )
+      ) {
+        (this.effective.get(dependent) as Float64Array)[at] = stored;
+      }
+      touched.add(dependent);
+    }
   }
 
   private scope(tuple: readonly number[]): Scope {

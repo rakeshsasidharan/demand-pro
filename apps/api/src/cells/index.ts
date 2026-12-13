@@ -5,3 +5,5 @@ export * from './cube_provider';
 export * from './cell_edit_service';
 export * from './cell_scope';
 export * from './query_context';
+export * from './override_routes';
+export * from './override_service';

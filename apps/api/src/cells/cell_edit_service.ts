@@ -8,7 +8,7 @@ import type {
 } from '@demandpro/domain';
 import type pg from 'pg';
 import type { CellEdit, CubeTarget, LoadedCube } from '../cube';
-import { spreadEdit } from '../spread';
+import { clearOverrides, spreadEdit } from '../spread';
 import { allowedLevelsOf, closedPrefix, tupleFor } from './cell_scope';
 import type { CubeProvider } from './cube_provider';
 import {
@@ -148,6 +148,23 @@ export class CellEditService {
     return [...cubeIds];
   }
 
+  /** Whether each reason code named by the batch is active; unknown codes are absent (D22). */
+  private async loadReasons(request: CellEditRequest): Promise<ReadonlyMap<string, boolean>> {
+    const codes = [
+      ...new Set(
+        request.edits.flatMap((edit) => (edit.reasonCode === undefined ? [] : [edit.reasonCode])),
+      ),
+    ];
+    if (codes.length === 0) {
+      return new Map();
+    }
+    const result = await this.pool.query<{ code: string; active: boolean }>(
+      'SELECT code, active FROM override_reason WHERE code = ANY($1::text[])',
+      [codes],
+    );
+    return new Map(result.rows.map((row) => [row.code, row.active]));
+  }
+
   /** Reports what the batch would do, each edit seeing the ones before it, and writes nothing. */
   private async dryRun(
     request: CellEditRequest,
@@ -162,7 +179,7 @@ export class CellEditService {
         (await this.cubes.acquire({ cubeId, scenarioId: request.scenarioId })).loaded,
       );
     }
-    const evaluation = this.evaluate(request, context, loaded);
+    const evaluation = this.evaluate(request, context, loaded, await this.loadReasons(request));
     return { versions, applied: evaluation.applied, rejected: evaluation.rejected };
   }
 
@@ -173,6 +190,7 @@ export class CellEditService {
     cubeIds: readonly string[],
     user: string | undefined,
   ): Promise<CellEditResult | 'model_changed'> {
+    const reasons = await this.loadReasons(request);
     const client = await this.pool.connect();
     let committed: { evaluation: Evaluation; from: number; to: number } | undefined;
     let result: CellEditResult | 'model_changed';
@@ -207,7 +225,7 @@ export class CellEditService {
         loaded.set(cubeId, (await this.cubes.catchUpInTransaction(target, client)).loaded);
       }
 
-      const evaluation = this.evaluate(request, context, loaded);
+      const evaluation = this.evaluate(request, context, loaded, reasons);
       let to = from;
       if (evaluation.changes.size > 0) {
         to = from + 1;
@@ -282,6 +300,7 @@ export class CellEditService {
     request: CellEditRequest,
     context: QueryContext,
     loadedByCube: ReadonlyMap<string, LoadedCube>,
+    reasons: ReadonlyMap<string, boolean>,
   ): Evaluation {
     const applied: AppliedEdit[] = [];
     const rejected: RejectedEdit[] = [];
@@ -310,26 +329,41 @@ export class CellEditService {
         }
         const allowedLevels = allowedLevelsOf(measure, context);
         const before = cube.cell(measure.id, tuple, period);
-        const result = spreadEdit(
-          cube,
-          {
-            measure,
-            tuple,
-            period,
-            target: edit.value,
-            expectedValue: edit.expectedValue,
-            lockedWeekCount,
-            ...(allowedLevels === undefined ? {} : { allowedLevels }),
-          },
-          {
-            ...(this.options.registry === undefined ? {} : { registry: this.options.registry }),
-            ...(this.options.maxLeafCells === undefined
-              ? {}
-              : { maxLeafCells: this.options.maxLeafCells }),
-          },
-        );
+        const clearing = edit.clear === true;
+        const result = clearing
+          ? clearOverrides(cube, {
+              measure,
+              tuple,
+              period,
+              expectedValue: edit.expectedValue,
+              lockedWeekCount,
+              ...(allowedLevels === undefined ? {} : { allowedLevels }),
+            })
+          : spreadEdit(
+              cube,
+              {
+                measure,
+                tuple,
+                period,
+                target: edit.value,
+                expectedValue: edit.expectedValue,
+                lockedWeekCount,
+                ...(allowedLevels === undefined ? {} : { allowedLevels }),
+              },
+              {
+                ...(this.options.registry === undefined ? {} : { registry: this.options.registry }),
+                ...(this.options.maxLeafCells === undefined
+                  ? {}
+                  : { maxLeafCells: this.options.maxLeafCells }),
+              },
+            );
         if (!result.ok) {
           rejected.push(rejection(index, result));
+          return;
+        }
+        const reasonIssue = checkReason(measure, edit, before, reasons);
+        if (reasonIssue !== undefined) {
+          rejected.push(rejection(index, reasonIssue));
           return;
         }
         const reverse = result.edits.map((change): CellEdit => ({
@@ -351,6 +385,7 @@ export class CellEditService {
           index,
           method: result.method,
           leafCount: result.leafCount,
+          heldCount: 0,
           resultingValue: result.resultingValue,
         });
         audit.push({
@@ -361,6 +396,9 @@ export class CellEditService {
           method: result.method,
           factor: result.factor,
           leafCount: result.leafCount,
+          heldCount: 0,
+          reasonCode: edit.reasonCode ?? null,
+          note: edit.note ?? null,
         });
       });
     } finally {
@@ -371,6 +409,43 @@ export class CellEditService {
     }
     return { applied, rejected, audit, changes };
   }
+}
+
+/**
+ * Step 10 (D22): the reason of an override edit. A code that is given must name an active reason.
+ * An override measure with `reasonRequiredAbovePct` needs one when the relative change of the
+ * edit reaches the threshold, or when the cell had no value or 0.
+ */
+function checkReason(
+  measure: QueryMeasure,
+  edit: CellEditInput,
+  before: number | null,
+  reasons: ReadonlyMap<string, boolean>,
+): { reason: RejectedEdit['reason']; message: string } | undefined {
+  if (edit.reasonCode !== undefined && reasons.get(edit.reasonCode) !== true) {
+    return {
+      reason: 'unknown_reason',
+      message: `"${edit.reasonCode}" is not an active override reason`,
+    };
+  }
+  const threshold = measure.override?.reasonRequiredAbovePct;
+  if (edit.clear === true || threshold === undefined || edit.value === null) {
+    return undefined;
+  }
+  const required =
+    before === null ||
+    before === 0 ||
+    (Math.abs(edit.value - before) / Math.abs(before)) * 100 >= threshold;
+  if (required && edit.reasonCode === undefined) {
+    return {
+      reason: 'reason_required',
+      message:
+        before === null || before === 0
+          ? 'a reason is required when the cell has no value'
+          : `a reason is required for changes of ${threshold}% or more`,
+    };
+  }
+  return undefined;
 }
 
 function rejection(

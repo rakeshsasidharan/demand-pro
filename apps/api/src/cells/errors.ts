@@ -2,7 +2,7 @@
 export class CellRequestError extends Error {
   constructor(
     readonly statusCode: 400 | 404 | 409,
-    readonly code: 'validation_error' | 'not_found' | 'model_changed',
+    readonly code: 'validation_error' | 'not_found' | 'model_changed' | 'conflict',
     message: string,
   ) {
     super(message);
