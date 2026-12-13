@@ -69,8 +69,13 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild tooltip="DemandPro">
               <Link to="/" onClick={closeOnNavigate}>
-                <Diamond aria-hidden="true" className="size-5 text-primary" />
-                <span className="flex flex-1 items-center gap-2">
+                <span
+                  data-testid="sidebar-logo"
+                  className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"
+                >
+                  <Diamond aria-hidden="true" className="size-4" />
+                </span>
+                <span className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="text-base font-semibold">DemandPro</span>
                   {environmentName !== undefined && environmentName !== 'prod' ? (
                     <Badge variant="outline" data-testid="environment-badge">

@@ -31,6 +31,41 @@ export const WORKSHEET = {
   hideNonDimensionedMeasures: false,
 };
 
+interface ResponseSnapshot {
+  body: ArrayBuffer;
+  init: ResponseInit;
+}
+
+// Statuses whose responses must not carry a body (the Response constructor rejects one).
+const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
+
+// Fixtures often hold one Response in a module-level constant that every test reuses. Cloning
+// that same Response for each request is fragile: once undici has teed its body many times, a
+// later clone fails with "Body has already been consumed" and the request looks like a network
+// error. Instead, each fixture Response is read exactly once, here, and every request gets a new
+// Response built from that snapshot.
+const snapshots = new WeakMap<Response, Promise<ResponseSnapshot>>();
+
+function snapshotOf(response: Response): Promise<ResponseSnapshot> {
+  let snapshot = snapshots.get(response);
+  if (snapshot === undefined) {
+    const copy = response.clone();
+    snapshot = copy.arrayBuffer().then((body) => ({
+      body,
+      init: { status: copy.status, statusText: copy.statusText, headers: [...copy.headers] },
+    }));
+    snapshots.set(response, snapshot);
+  }
+  return snapshot;
+}
+
+/** A fresh copy of a fixture Response, safe to hand out any number of times. */
+export async function replay(response: Response): Promise<Response> {
+  const { body, init } = await snapshotOf(response);
+  const status = init.status ?? 200;
+  return new Response(NULL_BODY_STATUSES.has(status) ? null : body.slice(0), init);
+}
+
 /** A fetch that answers by `METHOD /path`; anything unlisted fails the test loudly. */
 export function createFetch(routes: Record<string, Handler | Response>) {
   const calls: Array<{ key: string; init: RequestInit }> = [];
@@ -43,7 +78,7 @@ export function createFetch(routes: Record<string, Handler | Response>) {
       return Promise.reject(new Error(`unexpected request: ${key}`));
     }
     if (route instanceof Response) {
-      return Promise.resolve(route.clone());
+      return replay(route);
     }
     return Promise.resolve(route({ url, init }));
   }) as typeof fetch;
