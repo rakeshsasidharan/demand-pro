@@ -19,6 +19,7 @@ for (const value of Object.values(schema)) {
 describe('schema definition', () => {
   it('has the tables of tech spec §4.3', () => {
     expect(tables.map((table) => getTableConfig(table).name).sort()).toEqual([
+      'cell_hold',
       'cube',
       'cube_dimension',
       'dimension',
@@ -44,7 +45,12 @@ describe('schema definition', () => {
   });
 
   it('is fully described by the committed migrations (run `pnpm --filter @demandpro/api db:generate` after a schema change)', () => {
-    const sql = ['0000_schema.sql', '0002_model_change_log.sql', '0004_override_measures.sql']
+    const sql = [
+      '0000_schema.sql',
+      '0002_model_change_log.sql',
+      '0004_override_measures.sql',
+      '0005_cell_holds.sql',
+    ]
       .map((file) => readFileSync(join(MIGRATIONS_FOLDER, file), 'utf8'))
       .join('\n');
     const created = [...sql.matchAll(/CREATE TABLE "([a-z_]+)"/g)].map((match) => match[1]).sort();
@@ -63,6 +69,7 @@ describe('schema definition', () => {
       '0002_model_change_log',
       '0003_import_job_params',
       '0004_override_measures',
+      '0005_cell_holds',
     ]);
     for (const entry of journal.entries) {
       expect(() => readFileSync(join(MIGRATIONS_FOLDER, `${entry.tag}.sql`), 'utf8')).not.toThrow();

@@ -119,8 +119,9 @@ export interface CopyScenarioResult {
 }
 
 /**
- * Creates a scenario holding an exact copy of another scenario's base values. The copy starts
- * at version 1 (0 when there was nothing to copy), and every copied row carries that version.
+ * Creates a scenario holding an exact copy of another scenario's base values and holds (D23). The
+ * copy starts at version 1 (0 when there was nothing to copy), and every copied row carries that
+ * version.
  */
 export async function copyScenario(
   tx: Tx,
@@ -144,8 +145,21 @@ export async function copyScenario(
     [sourceId, id],
   );
   const copiedValues = Number(copied.rows[0]?.n ?? '0');
-  if (copiedValues > 0) {
-    await tx.query('UPDATE scenario_version SET version = 1 WHERE scenario_id = $1', [id]);
+  const copiedHolds = await tx.query<{ n: string }>(
+    `WITH copied AS (
+       INSERT INTO cell_hold (scenario_id, measure_id, intersection_id, period_id, held_by, held_at)
+       SELECT $2::bigint, measure_id, intersection_id, period_id, held_by, held_at
+         FROM cell_hold WHERE scenario_id = $1
+       RETURNING 1
+     ) SELECT count(*)::text AS n FROM copied`,
+    [sourceId, id],
+  );
+  const heldCells = Number(copiedHolds.rows[0]?.n ?? '0');
+  if (copiedValues > 0 || heldCells > 0) {
+    await tx.query(
+      'UPDATE scenario_version SET version = 1, holds_version = $2 WHERE scenario_id = $1',
+      [id, heldCells > 0 ? 1 : 0],
+    );
   }
   return {
     result: { scenario: await loadScenario(tx, id), copiedValues },
@@ -160,6 +174,7 @@ export async function copyScenario(
           sourceId,
           sourceCode: source.code,
           copiedValues,
+          copiedHolds: heldCells,
         },
       },
     ],

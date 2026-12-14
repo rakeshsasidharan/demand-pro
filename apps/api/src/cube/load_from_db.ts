@@ -2,6 +2,7 @@ import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type { Aggregation, CompactMembers } from '@demandpro/domain';
 import { buildDimensionIndex, type DimensionIndex } from '@demandpro/hierarchy';
 import type pg from 'pg';
+import { readHolds } from './holds';
 import { ScenarioCube, type CubeMeasure, type ScenarioCubeOptions } from './scenario_cube';
 import { buildCubeStructure, type CubeStructure } from './structure';
 
@@ -71,6 +72,8 @@ export interface CubeShape {
   readonly measureCodes: ReadonlyMap<string, string>;
   readonly modelVersion: number;
   readonly scenarioVersion: number;
+  /** The scenario's held leaf cells (D23) as of `scenarioVersion`, by measure id. */
+  readonly holds: ReadonlyMap<string, ReadonlyArray<{ row: number; week: number }>>;
 }
 
 /** Aggregation rules may name dimensions and the weight measure by id or by code; the cube uses ids. */
@@ -207,12 +210,20 @@ export async function readCubeShape(client: pg.PoolClient, target: CubeTarget): 
     aggregation: normalizeAggregation(row.aggregation, dimensionIdByCode, measureIdByCode),
     ...(row.override === null ? {} : { overrideOf: String(row.override.baselineMeasureId) }),
   }));
+  const holds = await readHolds(
+    client,
+    target.scenarioId,
+    structure,
+    new Set(measures.map((measure) => measure.id)),
+    weekIndexByPeriod(structure),
+  );
   return {
     structure,
     measures,
     measureCodes: new Map(measureRows.rows.map((row) => [row.id, row.code])),
     modelVersion: Number(modelVersion.rows[0]?.version ?? 0),
     scenarioVersion: Number(version.rows[0].version),
+    holds,
   };
 }
 
@@ -264,6 +275,10 @@ function assemble(
 ): LoadedCube {
   const cube = new ScenarioCube(shape.structure, shape.measures, values, options);
   cube.version = version;
+  // Holds are read with the structure, so they are as of the database's scenario version, which
+  // can be newer than a snapshot's values (catch-up then only replays the value rows).
+  cube.replaceHolds(shape.holds);
+  cube.holdsVersion = shape.scenarioVersion;
   return {
     cube,
     structure: shape.structure,

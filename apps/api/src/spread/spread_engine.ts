@@ -50,6 +50,8 @@ export interface SpreadApplied {
   readonly leafCount: number;
   /** Leaf cells whose value changes. */
   readonly changedCells: number;
+  /** Held leaves (D23) in the scope, in open weeks, that the edit left alone. */
+  readonly heldCount: number;
   /** The proportional factor `k`, or `null` when none applies (a single cell or the equal fallback). */
   readonly factor: number | null;
   /** The cell's aggregate after the edit. Equal to the target for sum measures. */
@@ -173,13 +175,15 @@ export function spreadEdit(
     }
   }
 
-  // 3. Partition the leaf cells.
+  // 3. Partition the leaf cells: closed weeks and held leaves (D23) are locked. A single leaf is
+  // always edited directly, held or not.
   const lockedBefore = Math.min(Math.max(request.lockedWeekCount ?? 0, 0), structure.weekCount);
   const openRow = new Int32Array(leafCount);
   const openWeek = new Int32Array(leafCount);
   const oldValues = new Float64Array(leafCount);
   let open = 0;
-  let lockedCount = 0;
+  let closedCount = 0;
+  let heldCount = 0;
   let lockedSum = 0;
   let positive = false;
   let negative = false;
@@ -188,8 +192,14 @@ export function spreadEdit(
   for (const row of rows) {
     for (let week = weekLo; week < weekHi; week += 1) {
       const value = cube.effectiveValue(measure.id, row, week);
-      if (week < lockedBefore) {
-        lockedCount += 1;
+      const closed = week < lockedBefore;
+      const held = !closed && !singleLeaf && cube.isHeld(measure.id, row, week);
+      if (closed || held) {
+        if (closed) {
+          closedCount += 1;
+        } else {
+          heldCount += 1;
+        }
         if (value !== null) {
           lockedSum += value;
         }
@@ -207,6 +217,7 @@ export function spreadEdit(
       }
     }
   }
+  const lockedCount = closedCount + heldCount;
 
   // 4. Single leaf.
   if (singleLeaf) {
@@ -228,6 +239,7 @@ export function spreadEdit(
       goal,
       isSum: rules.allSum,
       decimals,
+      heldCount: 0,
     });
   }
   const goalValue = goal as number;
@@ -237,16 +249,29 @@ export function spreadEdit(
   let base: number | null;
   if (lockedCount > 0) {
     if (!rules.allSum) {
-      return reject(
-        'locked_in_scope',
-        'the selection includes closed periods, which can only be edited for sum measures',
-        { leafCount },
-      );
+      // Closed weeks take precedence over holds when both are present (tech spec §7.1 step 3).
+      return closedCount > 0
+        ? reject(
+            'locked_in_scope',
+            'the selection includes closed periods, which can only be edited for sum measures',
+            { leafCount },
+          )
+        : reject(
+            'held_in_scope',
+            'the selection includes held cells, which can only be spread around for sum measures',
+            { leafCount },
+          );
     }
     if (open === 0) {
-      return reject('locked_in_scope', 'every cell in the selection is in a closed period', {
-        leafCount,
-      });
+      return reject(
+        closedCount > 0 ? 'locked_in_scope' : 'held_in_scope',
+        closedCount === 0
+          ? 'every cell in the selection is held'
+          : heldCount === 0
+            ? 'every cell in the selection is in a closed period'
+            : 'every cell in the selection is in a closed period or held',
+        { leafCount },
+      );
     }
     openTarget = goalValue - lockedSum;
     base = openNonNull === 0 ? null : openSum;
@@ -343,6 +368,7 @@ export function spreadEdit(
     goal: goalValue,
     isSum: rules.allSum,
     decimals,
+    heldCount,
   });
 }
 
@@ -360,6 +386,7 @@ interface Outcome {
   readonly goal: number | null;
   readonly isSum: boolean;
   readonly decimals: number;
+  readonly heldCount: number;
 }
 
 function finish(cube: ScenarioCube, request: SpreadRequest, outcome: Outcome): SpreadApplied {
@@ -406,6 +433,7 @@ function finish(cube: ScenarioCube, request: SpreadRequest, outcome: Outcome): S
     method: outcome.method,
     leafCount: outcome.leafCount,
     changedCells: edits.length,
+    heldCount: outcome.heldCount,
     factor: outcome.factor,
     resultingValue,
     roundingDelta,
@@ -425,7 +453,8 @@ export interface ClearRequest {
 
 /**
  * Removes the overrides of every open leaf of a cell, so that they show the baseline again (D21,
- * tech spec §7.1 Clear). Closed leaves keep theirs. The result is an applied edit with method
+ * tech spec §7.1 Clear). Closed leaves and held leaves (D23) keep theirs, except that a clear
+ * aimed at a single leaf is a direct edit and clears it even when it is held. The result is an applied edit with method
  * `clear`; its cell changes set the stored override of each cleared leaf to null.
  */
 export function clearOverrides(cube: ScenarioCube, request: ClearRequest): SpreadResult {
@@ -470,8 +499,14 @@ export function clearOverrides(cube: ScenarioCube, request: ClearRequest): Sprea
   const lockedBefore = Math.min(Math.max(request.lockedWeekCount ?? 0, 0), structure.weekCount);
   const edits: CellEdit[] = [];
   const undo: CellEdit[] = [];
+  let heldCount = 0;
   for (const row of rows) {
     for (let week = Math.max(weekLo, lockedBefore); week < weekHi; week += 1) {
+      // Held leaves keep their overrides (D23), unless the clear is aimed at that one leaf.
+      if (leafCount > 1 && cube.isHeld(measure.id, row, week)) {
+        heldCount += 1;
+        continue;
+      }
       const stored = cube.baseValue(measure.id, row, week);
       if (stored !== null) {
         edits.push({ measureId: measure.id, row, week, value: null });
@@ -491,6 +526,7 @@ export function clearOverrides(cube: ScenarioCube, request: ClearRequest): Sprea
     method: 'clear',
     leafCount,
     changedCells: edits.length,
+    heldCount,
     factor: null,
     resultingValue,
     roundingDelta: 0,

@@ -7,7 +7,7 @@ import {
   type LoadedCube,
 } from '../cube/load_from_db';
 import { LruCache } from '../cube/lru';
-import type { CellEdit, ScenarioCubeOptions } from '../cube/scenario_cube';
+import type { CellEdit, HoldChange, ScenarioCubeOptions } from '../cube/scenario_cube';
 import { recordCatchUpRows, recordSnapshotLoad } from '../telemetry/emf_metrics';
 import { catchUpCube, CubeAheadOfDatabaseError, type Queryable } from './catch_up';
 import { readLatestSnapshot, requestSnapshot, writeSnapshot } from './snapshot_service';
@@ -100,19 +100,25 @@ export class CubeRegistry {
    * Applies the edits of a committed transaction to the held cube (tech spec §6.4 step 8) and
    * moves it to `toVersion`, but only while it is still at `fromVersion`: a request that caught
    * up from the database in between has the same values already, and a cube that was evicted
-   * or reloaded is left alone. Serialised with loads and catch-ups of the same scenario.
+   * or reloaded is left alone. Serialised with loads and catch-ups of the same scenario. Hold
+   * changes of the commit (D23) are applied with the edits.
    */
   public applyCommitted(
     target: CubeTarget,
     edits: readonly CellEdit[],
     fromVersion: number,
     toVersion: number,
+    holds: readonly HoldChange[] = [],
   ): Promise<void> {
     return this.serialised(target, () => {
       const entry = this.entries.get(keyOf(target));
       if (entry !== undefined && entry.loaded.version === fromVersion) {
         try {
           entry.loaded.cube.applyEdits(edits);
+          if (holds.length > 0) {
+            entry.loaded.cube.applyHoldChanges(holds);
+            entry.loaded.cube.holdsVersion = toVersion;
+          }
           entry.loaded.cube.version = toVersion;
         } catch (error) {
           // The commit stands, so the cube must not stay half-changed: the next use reloads it.

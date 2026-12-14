@@ -7,3 +7,4 @@ export * from './cell_scope';
 export * from './query_context';
 export * from './override_routes';
 export * from './override_service';
+export * from './hold_service';

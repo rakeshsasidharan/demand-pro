@@ -113,7 +113,13 @@ export class CellQueryService {
         const loaded = loadedByCube.get(measure.cubeId) as LoadedCube;
         const tuple = tupleFor(loaded, row.members, query.slicers);
         rowValues.push(periods.map((p) => loaded.cube.cell(measure.id, tuple, p)));
-        rowFlags.push(periods.map((p) => loaded.cube.overrideFlags(measure.id, tuple, p)));
+        rowFlags.push(
+          periods.map(
+            (p) =>
+              loaded.cube.overrideFlags(measure.id, tuple, p) |
+              loaded.cube.holdFlags(measure.id, tuple, p),
+          ),
+        );
         const cubeDimensions = new Set(loaded.structure.dimensionIds);
         const nonDimensioned = worksheet.rowDimensionIds.filter((id) => !cubeDimensions.has(id));
         const editability = describeEditability(

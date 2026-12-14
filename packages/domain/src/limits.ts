@@ -8,3 +8,5 @@ export const MAX_QUERY_PERIODS = 400;
 export const MAX_EDITS_PER_REQUEST = 5000;
 /** The longest note stored with an override reason (D22). */
 export const MAX_NOTE_LENGTH = 500;
+/** The most cells one `POST /holds` request may name (tech spec §8.5). */
+export const MAX_HOLD_CELLS = 500;

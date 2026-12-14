@@ -9,7 +9,7 @@ import type {
 import type pg from 'pg';
 import type { CellEdit, CubeTarget, LoadedCube } from '../cube';
 import { clearOverrides, spreadEdit } from '../spread';
-import { allowedLevelsOf, closedPrefix, tupleFor } from './cell_scope';
+import { allowedLevelsOf, auditScope, closedPrefix, tupleFor, weekIds } from './cell_scope';
 import type { CubeProvider } from './cube_provider';
 import {
   writeAuditRows,
@@ -49,7 +49,7 @@ interface TouchedCell {
 }
 
 /** The advisory lock key of a scenario: one writer at a time across all instances (tech spec §6.4). */
-const SCENARIO_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended('demandpro:scenario:' || $1::text, 0))`;
+export const SCENARIO_LOCK_SQL = `SELECT pg_advisory_xact_lock(hashtextextended('demandpro:scenario:' || $1::text, 0))`;
 
 /**
  * Applies `PATCH /cells` (tech spec §8.4, §6.4, §7.2): ordered batches of edits at any level,
@@ -385,18 +385,18 @@ export class CellEditService {
           index,
           method: result.method,
           leafCount: result.leafCount,
-          heldCount: 0,
+          heldCount: result.heldCount,
           resultingValue: result.resultingValue,
         });
         audit.push({
           measureId: measure.id,
-          scope: auditScope(loaded, tuple, edit),
+          scope: auditScope(loaded, tuple, edit.periodId),
           oldAggregate: before,
           newAggregate: result.resultingValue,
           method: result.method,
           factor: result.factor,
           leafCount: result.leafCount,
-          heldCount: 0,
+          heldCount: result.heldCount,
           reasonCode: edit.reasonCode ?? null,
           note: edit.note ?? null,
         });
@@ -462,37 +462,6 @@ function rejection(
     ...(result.currentValue === undefined ? {} : { currentValue: result.currentValue }),
     message: result.message,
   };
-}
-
-function auditScope(
-  loaded: LoadedCube,
-  tuple: readonly number[],
-  edit: CellEditInput,
-): Record<string, unknown> {
-  const members: Record<string, string> = {};
-  loaded.structure.dimensionIds.forEach((dimensionId, d) => {
-    const index = loaded.structure.dimensions[d];
-    members[dimensionId] = index?.ids[tuple[d] as number] as string;
-  });
-  return { members, periodId: edit.periodId };
-}
-
-const weekIdCache = new WeakMap<LoadedCube, string[]>();
-
-/** The period (week member) id of every week index of a cube. */
-function weekIds(loaded: LoadedCube): string[] {
-  let ids = weekIdCache.get(loaded);
-  if (ids === undefined) {
-    ids = [];
-    const { time } = loaded.structure;
-    for (let member = 0; member < time.size; member += 1) {
-      if (time.isLeaf[member] === 1) {
-        ids[time.leafLo[member] as number] = time.ids[member] as string;
-      }
-    }
-    weekIdCache.set(loaded, ids);
-  }
-  return ids;
 }
 
 function toPersistedCells(changes: ReadonlyMap<string, TouchedCell>): PersistedCell[] {
