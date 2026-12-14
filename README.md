@@ -69,12 +69,49 @@ data and leave stored values alone.
 | `pnpm test`         | Runs every Vitest project once                                     |
 | `pnpm test:watch`   | Runs Vitest in watch mode                                          |
 | `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)                |
+| `pnpm e2e`          | Builds the web app and runs the Playwright browser tests           |
 | `pnpm build`        | Type-checks, then runs each package's `build` script               |
 | `pnpm dev`          | Runs each package's `dev` script in parallel                       |
 | `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                        |
 | `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume             |
 | `pnpm db:migrate`   | Applies the database migrations to `DATABASE_URL` (default: local) |
 | `pnpm db:seed`      | Loads the demo model into the local database                       |
+
+## Browser tests
+
+Playwright tests in `apps/web/e2e` check what jsdom cannot see: real CSS and layout, theming, focus
+and the sidebar in its icon-rail, off-canvas and keyboard states. They run in Chromium against
+`vite preview` of a **production build**, so the real Tailwind CSS is tested, and against a **fake
+backend**: `/api/*` and `/auth/*` are intercepted with `page.route`, so there is no database and no
+AWS (`e2e/support/fake_backend.ts`; the user fixtures are shared with the jsdom tests in
+`src/test_fixtures.ts`). Pick who is signed in with `test.use({ scenario: { kind: 'planner' } })`
+(`admin`, `planner`, `signed_out` or `backend_down`). Any endpoint the fake does not know answers
+501, so a test that needs one fails loudly instead of passing on an empty page.
+
+First time on a machine: `pnpm --filter @demandpro/web exec playwright install chromium`.
+
+| Command                                                    | What it does                                                    |
+| ---------------------------------------------------------- | --------------------------------------------------------------- |
+| `pnpm e2e`                                                 | Builds the app, then runs the whole suite                       |
+| `pnpm --filter @demandpro/web e2e:ui`                      | Builds, then opens Playwright's UI mode to run and step through |
+| `pnpm --filter @demandpro/web exec playwright test --ui`   | UI mode without a rebuild (the build in `dist` must be current) |
+| `pnpm --filter @demandpro/web exec playwright show-report` | Opens the HTML report of the last run                           |
+
+The test server always serves `apps/web/dist`, so rebuild (`pnpm --filter @demandpro/web build`)
+after a source change if you call `playwright test` directly; `pnpm e2e` does it for you.
+
+**Debugging:** run `playwright test --ui` or `--debug`, or re-run a failing test with
+`--trace on` and open `playwright show-trace test-results/<test>/trace.zip`. CI retries a failure
+once and keeps the trace of the retry; the HTML report and traces are uploaded as the
+`playwright-report` artifact when the `Browser tests` job fails.
+
+**Screenshots:** `e2e/visual.spec.ts` compares the shell (expanded and collapsed, light and dark)
+with baselines in `e2e/__screenshots__`. After an intended visual change run
+`pnpm --filter @demandpro/web e2e:update` and review the changed PNGs. System fonts differ between
+machines, so regenerate on the CI image: run the **Update visual baselines** workflow (Actions tab,
+`workflow_dispatch`) on your branch, download the `visual-baselines` artifact and commit its files
+over `apps/web/e2e/__screenshots__`. Comparisons allow 2 % of the pixels to differ to absorb
+anti-aliasing; layout changes still fail.
 
 ## Database
 

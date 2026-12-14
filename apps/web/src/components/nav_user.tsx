@@ -59,7 +59,6 @@ export function NavUser({ email, role, onSignOut }: NavUserProps) {
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
-              aria-label={`Account menu for ${email}`}
               tooltip={`${email} (${roleLabel})`}
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >

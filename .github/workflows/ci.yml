@@ -100,6 +100,61 @@ jobs:
         if: ${{ vars.ALERT_EMAIL != '' }}
         run: grep -q 'AWS::Budgets::Budget' infra/cdk.out/DemandPro-dev-Observability.template.json
 
+  browser-tests:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(pnpm --filter @demandpro/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium and its system libraries
+        if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm --filter @demandpro/web exec playwright install --with-deps chromium
+
+      # A cached browser still needs the operating system libraries on a fresh runner.
+      - name: Install system libraries for the cached Chromium
+        if: steps.browsers.outputs.cache-hit == 'true'
+        run: pnpm --filter @demandpro/web exec playwright install-deps chromium
+
+      # Builds the app, serves it with `vite preview` and runs the suite against a fake backend:
+      # no database, no AWS.
+      - name: Browser tests
+        run: pnpm e2e
+
+      - name: Upload the Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report/
+            apps/web/test-results/
+          retention-days: 7
+
   actionlint:
     name: Lint workflows
     runs-on: ubuntu-latest

@@ -206,9 +206,7 @@ describe('sidebar collapse', () => {
       expect(button?.firstElementChild).toBe(tile);
     }
     expect(screen.getByTestId('user-avatar')).toHaveTextContent(/^A$/);
-    expect(
-      screen.getByRole('button', { name: 'Account menu for ada@example.test' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ada@example\.test/ })).toBeInTheDocument();
     document.cookie = 'sidebar_state=true; path=/';
   });
 });
@@ -237,7 +235,7 @@ describe('user menu', () => {
     const user = userEvent.setup();
     renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
     const trigger = await screen.findByRole('button', {
-      name: 'Account menu for ada@example.test',
+      name: /ada@example\.test/,
     });
     trigger.focus();
     await user.keyboard('{Enter}');
@@ -257,18 +255,14 @@ describe('user menu', () => {
   it('shows Planner for a planner', async () => {
     const user = userEvent.setup();
     renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
-    await user.click(
-      await screen.findByRole('button', { name: 'Account menu for pat@example.test' }),
-    );
+    await user.click(await screen.findByRole('button', { name: /pat@example\.test/ }));
     expect(within(await screen.findByRole('menu')).getByText('Planner')).toBeInTheDocument();
   });
 
   it('changes the theme', async () => {
     const user = userEvent.setup();
     renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
-    await user.click(
-      await screen.findByRole('button', { name: 'Account menu for pat@example.test' }),
-    );
+    await user.click(await screen.findByRole('button', { name: /pat@example\.test/ }));
     await user.click(await screen.findByRole('menuitemradio', { name: 'Dark' }));
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
     expect(document.documentElement).toHaveClass('dark');
@@ -284,9 +278,7 @@ describe('user menu', () => {
         'POST /auth/logout': new Response(null, { status: 204 }),
       },
     });
-    await user.click(
-      await screen.findByRole('button', { name: 'Account menu for pat@example.test' }),
-    );
+    await user.click(await screen.findByRole('button', { name: /pat@example\.test/ }));
     await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith('/signed-out'));
     expect(calls.some((call) => call.key === 'POST /auth/logout')).toBe(true);

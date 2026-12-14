@@ -17,19 +17,7 @@ export function errorResponse(status: number, code: string, message: string): Re
   return json({ error: { code, message } }, status);
 }
 
-export const PLANNER = { email: 'pat@example.test', role: 'planner' } as const;
-export const ADMIN = { email: 'ada@example.test', role: 'admin' } as const;
-
-export const WORKSHEET = {
-  id: '7',
-  name: 'Demand review',
-  rowDimensionIds: ['1'],
-  slicerDimensionIds: [],
-  measureIds: ['2'],
-  horizon: { startPeriodId: '3', endPeriodId: '4' },
-  defaultView: { rowDepths: { '1': 1 }, timeDepth: 2 },
-  hideNonDimensionedMeasures: false,
-};
+export { ADMIN, PLANNER, WORKSHEET } from './test_fixtures';
 
 interface ResponseSnapshot {
   body: ArrayBuffer;
