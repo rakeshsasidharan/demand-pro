@@ -11,6 +11,7 @@ import { meRoutes } from './auth/me_routes';
 import {
   CellEditService,
   CellQueryService,
+  HoldService,
   cellRoutes,
   ModelContextCache,
   OverrideService,
@@ -98,6 +99,10 @@ export function buildApp(
     ...(dependencies.resolveUser === undefined ? {} : { resolveUser: dependencies.resolveUser }),
     editService: new CellEditService(pool, cubes, {
       ...(dependencies.aggregators === undefined ? {} : { registry: dependencies.aggregators }),
+      contexts,
+      log: (event, fields) => app.log.info(fields, event),
+    }),
+    holdService: new HoldService(pool, cubes, {
       contexts,
       log: (event, fields) => app.log.info(fields, event),
     }),

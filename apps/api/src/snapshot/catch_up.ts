@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import type { CellEdit } from '../cube/scenario_cube';
+import { readHolds } from '../cube/holds';
 import type { LoadedCube } from '../cube/load_from_db';
 
 /** A pool or a checked-out client: anything that runs a parameterised query. */
@@ -42,8 +43,8 @@ export async function catchUpCube(
   scenarioId: string | number,
   pageRows: number = CATCH_UP_PAGE_ROWS,
 ): Promise<CatchUpResult> {
-  const current = await db.query<{ version: string }>(
-    'SELECT version FROM scenario_version WHERE scenario_id = $1',
+  const current = await db.query<{ version: string; holds_version: string }>(
+    'SELECT version, holds_version FROM scenario_version WHERE scenario_id = $1',
     [scenarioId],
   );
   const row = current.rows[0];
@@ -51,12 +52,27 @@ export async function catchUpCube(
     throw new RangeError(`unknown scenario ${scenarioId}`);
   }
   const target = Number(row.version);
+  const holdsVersion = Number(row.holds_version);
   const { cube, structure } = loaded;
   if (target < cube.version) {
     throw new CubeAheadOfDatabaseError(cube.version, target);
   }
   if (target === cube.version) {
     return { applied: 0, version: cube.version };
+  }
+  // Holds are not versioned rows (a release deletes one), so when they changed the whole set is
+  // read again. Read after the version, so a hold that commits in between is only seen sooner.
+  if (holdsVersion > cube.holdsVersion) {
+    cube.replaceHolds(
+      await readHolds(
+        db,
+        scenarioId,
+        structure,
+        new Set(loaded.measures.map((measure) => measure.id)),
+        weekOfPeriod,
+      ),
+    );
+    cube.holdsVersion = holdsVersion;
   }
 
   let applied = 0;

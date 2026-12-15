@@ -61,3 +61,35 @@ export function allowedLevelsOf(
     ]),
   );
 }
+
+const weekIdCache = new WeakMap<LoadedCube, string[]>();
+
+/** The period (week member) id of every week index of a cube. */
+export function weekIds(loaded: LoadedCube): string[] {
+  let ids = weekIdCache.get(loaded);
+  if (ids === undefined) {
+    ids = [];
+    const { time } = loaded.structure;
+    for (let member = 0; member < time.size; member += 1) {
+      if (time.isLeaf[member] === 1) {
+        ids[time.leafLo[member] as number] = time.ids[member] as string;
+      }
+    }
+    weekIdCache.set(loaded, ids);
+  }
+  return ids;
+}
+
+/** The audit scope of an edit: the member of every cube dimension plus the period. */
+export function auditScope(
+  loaded: LoadedCube,
+  tuple: readonly number[],
+  periodId: string,
+): Record<string, unknown> {
+  const members: Record<string, string> = {};
+  loaded.structure.dimensionIds.forEach((dimensionId, d) => {
+    const index = loaded.structure.dimensions[d];
+    members[dimensionId] = index?.ids[tuple[d] as number] as string;
+  });
+  return { members, periodId };
+}

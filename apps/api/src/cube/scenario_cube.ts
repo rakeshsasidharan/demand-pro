@@ -46,6 +46,14 @@ export interface CellEdit {
   readonly value: number | null;
 }
 
+/** One change to the hold state of a leaf cell (D23). */
+export interface HoldChange {
+  readonly measureId: string;
+  readonly row: number;
+  readonly week: number;
+  readonly held: boolean;
+}
+
 interface Scope {
   readonly rows: Int32Array;
   /** `[lo, hi)` leaf-position range per cube dimension. */
@@ -91,6 +99,12 @@ export class ScenarioCube {
   private readonly forceGeneral: boolean;
   private readonly dimensionCount: number;
   private currentVersion = 0;
+  /** D23: one flag per leaf cell (`row * weekCount + week`) of the measures that have holds. */
+  private readonly holds = new Map<string, { flags: Uint8Array; count: number }>();
+  /** Held-leaf counts per week of a scope, by measure; dropped when the measure's holds change. */
+  private readonly holdCounts: LruCache<string, Float64Array>;
+  /** The scenario version the hold set was last read or applied at (`scenario_version.holds_version`). */
+  public holdsVersion = 0;
 
   public constructor(
     structure: CubeStructure,
@@ -103,6 +117,7 @@ export class ScenarioCube {
     this.forceGeneral = options.forceGeneralPath === true;
     this.scopes = new LruCache(options.scopeCacheSize ?? 5000);
     this.cache = new LruCache(options.valueCacheSize ?? 5000);
+    this.holdCounts = new LruCache(options.scopeCacheSize ?? 5000);
     const registry = options.registry ?? createAggregatorRegistry();
     const expected = structure.rowCount * structure.weekCount;
     this.values = new Map();
@@ -181,6 +196,9 @@ export class ScenarioCube {
   /** Bytes held by the base value arrays and the positions. */
   public memoryBytes(): number {
     let bytes = this.structure.positions.byteLength;
+    for (const { flags } of this.holds.values()) {
+      bytes += flags.byteLength;
+    }
     for (const column of this.values.values()) {
       bytes += column.byteLength;
     }
@@ -272,6 +290,158 @@ export class ScenarioCube {
     }
     const total = this.scope(tuple).rows.length * (hi - lo);
     return overridden === total ? 3 : 1;
+  }
+
+  /** Whether a leaf cell is held (D23). */
+  public isHeld(measureId: string, row: number, week: number): boolean {
+    const held = this.holds.get(measureId);
+    return held !== undefined && held.flags[row * this.structure.weekCount + week] === 1;
+  }
+
+  /** How many leaf cells of a measure are held. */
+  public heldLeafCount(measureId: string): number {
+    return this.holds.get(measureId)?.count ?? 0;
+  }
+
+  /** The held leaf cells, grouped by measure id, as `{ row, week }` pairs in row-major order. */
+  public heldCells(): Map<string, Array<{ row: number; week: number }>> {
+    const { weekCount } = this.structure;
+    const result = new Map<string, Array<{ row: number; week: number }>>();
+    for (const [measureId, { flags, count }] of this.holds) {
+      if (count === 0) {
+        continue;
+      }
+      const cells: Array<{ row: number; week: number }> = [];
+      for (let at = 0; at < flags.length; at += 1) {
+        if (flags[at] === 1) {
+          cells.push({ row: Math.floor(at / weekCount), week: at % weekCount });
+        }
+      }
+      result.set(measureId, cells);
+    }
+    return result;
+  }
+
+  /**
+   * Sets or clears holds. Idempotent per cell. Holds do not change any value, so no cached
+   * aggregate is dropped; only the held-leaf counts of the measures that changed are.
+   */
+  public applyHoldChanges(changes: readonly HoldChange[]): void {
+    if (changes.length === 0) {
+      return;
+    }
+    const { weekCount, rowCount } = this.structure;
+    const touched = new Set<string>();
+    for (const change of changes) {
+      if (!this.plans.has(change.measureId)) {
+        throw new RangeError(`unknown measure "${change.measureId}"`);
+      }
+      if (change.row < 0 || change.row >= rowCount || change.week < 0 || change.week >= weekCount) {
+        throw new RangeError(
+          `hold of measure "${change.measureId}" is outside the cube (row ${change.row}, week ${change.week})`,
+        );
+      }
+      let held = this.holds.get(change.measureId);
+      if (held === undefined) {
+        if (!change.held) {
+          continue;
+        }
+        held = { flags: new Uint8Array(rowCount * weekCount), count: 0 };
+        this.holds.set(change.measureId, held);
+      }
+      const at = change.row * weekCount + change.week;
+      const was = held.flags[at] === 1;
+      if (was === change.held) {
+        continue;
+      }
+      held.flags[at] = change.held ? 1 : 0;
+      held.count += change.held ? 1 : -1;
+      touched.add(change.measureId);
+    }
+    for (const measureId of touched) {
+      this.holdCounts.deleteWhere((_counts, key) => key.startsWith(`${measureId}|`));
+      if (this.holds.get(measureId)?.count === 0) {
+        this.holds.delete(measureId);
+      }
+    }
+  }
+
+  /** Replaces the whole hold set, as when it is read from the database. */
+  public replaceHolds(
+    cells: ReadonlyMap<string, ReadonlyArray<{ row: number; week: number }>>,
+  ): void {
+    const clear: HoldChange[] = [];
+    for (const [measureId, held] of this.holds) {
+      if (held.count === 0) {
+        continue;
+      }
+      for (let at = 0; at < held.flags.length; at += 1) {
+        if (held.flags[at] === 1) {
+          clear.push({
+            measureId,
+            row: Math.floor(at / this.structure.weekCount),
+            week: at % this.structure.weekCount,
+            held: false,
+          });
+        }
+      }
+    }
+    this.applyHoldChanges(clear);
+    this.applyHoldChanges(
+      [...cells].flatMap(([measureId, list]) =>
+        list.map(({ row, week }) => ({ measureId, row, week, held: true })),
+      ),
+    );
+  }
+
+  /** For each week, how many leaves of the scope are held. Zero everywhere without holds. */
+  public heldCounts(measureId: string, tuple: readonly number[]): Float64Array {
+    const held = this.holds.get(measureId);
+    if (held === undefined) {
+      return new Float64Array(this.structure.weekCount);
+    }
+    const key = `${measureId}|${tupleKey(tuple)}`;
+    const cached = this.holdCounts.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const { weekCount } = this.structure;
+    const counts = new Float64Array(weekCount);
+    for (const row of this.scope(tuple).rows) {
+      const base = row * weekCount;
+      for (let week = 0; week < weekCount; week += 1) {
+        if (held.flags[base + week] === 1) {
+          counts[week] = (counts[week] as number) + 1;
+        }
+      }
+    }
+    this.holdCounts.set(key, counts);
+    return counts;
+  }
+
+  /**
+   * The hold flags of a cell (tech spec §8.3 bits 4 and 8): 4 when some leaf of the cell is
+   * held, plus 8 when every leaf is. 0 when no leaf is held.
+   */
+  public holdFlags(measureId: string, tuple: readonly number[], period: number): number {
+    if (this.holds.get(measureId) === undefined) {
+      return 0;
+    }
+    const { time } = this.structure;
+    const lo = time.leafLo[period];
+    const hi = time.leafHi[period];
+    if (lo === undefined || hi === undefined) {
+      throw new RangeError(`unknown period member ${period}`);
+    }
+    const counts = this.heldCounts(measureId, tuple);
+    let held = 0;
+    for (let week = lo; week < hi; week += 1) {
+      held += counts[week] as number;
+    }
+    if (held === 0) {
+      return 0;
+    }
+    return held === this.scope(tuple).rows.length * (hi - lo) ? 12 : 4;
   }
 
   /**

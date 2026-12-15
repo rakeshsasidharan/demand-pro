@@ -155,6 +155,7 @@ describe.skipIf(database === undefined)('database schema', () => {
         `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name`,
       );
       expect(result.rows.map((row) => row.table_name)).toEqual([
+        'cell_hold',
         'cube',
         'cube_dimension',
         'dimension',
@@ -839,6 +840,62 @@ describe.skipIf(database === undefined)('database schema', () => {
       expect(byPeriod.get(f.productRoot)).toBe('0.000000');
       expect(byPeriod.get(f.region)).toBe('1.234568');
       expect(await sqlState(insertValue(f, f.locationRoot, '1000000000000'))).toBe('22003');
+    });
+
+    it('keys holds by scenario, measure, intersection and period and removes them with their objects', async () => {
+      const f = await valueFixture();
+      const hold = (period: number, user: string | null = 'planner') =>
+        pool.query(
+          `INSERT INTO cell_hold (scenario_id, measure_id, intersection_id, period_id, held_by)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [f.scenario, f.measure, f.intersection, period, user],
+        );
+      const count = () =>
+        one<number>('SELECT count(*)::int AS v FROM cell_hold WHERE scenario_id = $1', [
+          f.scenario,
+        ]);
+      await hold(f.family);
+      await hold(f.region, null);
+      expect(await sqlState(hold(f.family))).toBe(UNIQUE_VIOLATION);
+      expect(await count()).toBe(2);
+      const stored = await pool.query<{ held_by: string | null; held_at: Date }>(
+        'SELECT held_by, held_at FROM cell_hold WHERE scenario_id = $1 ORDER BY period_id',
+        [f.scenario],
+      );
+      expect(stored.rows[0]?.held_by).toBe('planner');
+      expect(stored.rows[0]?.held_at).toBeInstanceOf(Date);
+      expect(await sqlState(hold(999_999_999))).toBe('23503');
+      // A hold goes with the intersection it sits on.
+      await pool.query('DELETE FROM intersection WHERE id = $1', [f.intersection]);
+      expect(await count()).toBe(0);
+    });
+
+    it('removes the holds of a deleted scenario and records when holds last changed', async () => {
+      const f = await valueFixture();
+      await pool.query(
+        `INSERT INTO cell_hold (scenario_id, measure_id, intersection_id, period_id)
+         VALUES ($1, $2, $3, $4)`,
+        [f.scenario, f.measure, f.intersection, f.family],
+      );
+      expect(
+        await one<string>(
+          'SELECT holds_version::text AS v FROM scenario_version WHERE scenario_id = $1',
+          [f.scenario],
+        ),
+      ).toBe('0');
+      expect(
+        await sqlState(
+          pool.query('UPDATE scenario_version SET holds_version = -1 WHERE scenario_id = $1', [
+            f.scenario,
+          ]),
+        ),
+      ).toBe(CHECK_VIOLATION);
+      await pool.query('DELETE FROM scenario WHERE id = $1', [f.scenario]);
+      expect(
+        await one<number>('SELECT count(*)::int AS v FROM cell_hold WHERE scenario_id = $1', [
+          f.scenario,
+        ]),
+      ).toBe(0);
     });
 
     it('is keyed by scenario, measure, intersection and period', async () => {

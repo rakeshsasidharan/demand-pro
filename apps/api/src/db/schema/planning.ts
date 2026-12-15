@@ -237,8 +237,51 @@ export const scenarioVersion = pgTable(
       .primaryKey()
       .references(() => scenario.id, { onDelete: 'cascade' }),
     version: bigint('version', { mode: 'number' }).notNull().default(0),
+    /**
+     * The scenario version at which the holds last changed (D23). Holds have no versioned rows,
+     * so an instance that sees a higher value than its own reloads the scenario's hold set.
+     */
+    holdsVersion: bigint('holds_version', { mode: 'number' }).notNull().default(0),
   },
-  (table) => [check('scenario_version_check', sql`${table.version} >= 0`)],
+  (table) => [
+    check('scenario_version_check', sql`${table.version} >= 0`),
+    check('scenario_holds_version_check', sql`${table.holdsVersion} >= 0`),
+  ],
+);
+
+/**
+ * Held leaf cells (D23): a held leaf keeps its value when an aggregate above it is spread. Only
+ * leaves of editable measures. Copied with the scenario; removed with the objects they refer to.
+ */
+export const cellHold = pgTable(
+  'cell_hold',
+  {
+    scenarioId: bigint('scenario_id', { mode: 'number' })
+      .notNull()
+      .references(() => scenario.id, { onDelete: 'cascade' }),
+    measureId: bigint('measure_id', { mode: 'number' })
+      .notNull()
+      .references(() => measure.id, { onDelete: 'cascade' }),
+    intersectionId: bigint('intersection_id', { mode: 'number' })
+      .notNull()
+      .references(() => intersection.id, { onDelete: 'cascade' }),
+    /** A week member of the time dimension. */
+    periodId: bigint('period_id', { mode: 'number' })
+      .notNull()
+      .references(() => member.id, { onDelete: 'cascade' }),
+    heldBy: text('held_by'),
+    heldAt: timestamp('held_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'cell_hold_pkey',
+      columns: [table.scenarioId, table.measureId, table.intersectionId, table.periodId],
+    }),
+    // Deletes of an intersection, measure or period find their holds.
+    index('cell_hold_intersection_idx').on(table.intersectionId),
+    index('cell_hold_period_idx').on(table.periodId),
+    index('cell_hold_measure_idx').on(table.measureId),
+  ],
 );
 
 /**

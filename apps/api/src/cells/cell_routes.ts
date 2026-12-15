@@ -1,6 +1,7 @@
 import {
   CellEditRequestSchema,
   CellQuerySchema,
+  HoldRequestSchema,
   createErrorEnvelope,
   validationErrorEnvelope,
 } from '@demandpro/domain';
@@ -9,18 +10,24 @@ import { z } from 'zod';
 import type { CellEditService } from './cell_edit_service';
 import type { CellQueryService } from './cell_query_service';
 import { CellRequestError } from './errors';
+import type { HoldService } from './hold_service';
 
 export interface CellRoutesOptions {
   service: CellQueryService;
   /** Serves `PATCH /cells`; without it only the query route exists. */
   editService?: CellEditService;
+  /** Serves `POST /holds`; without it the route does not exist. */
+  holdService?: HoldService;
   /** The signed-in user's email for the audit trail; the authentication of #39 provides it. */
   resolveUser?: (request: FastifyRequest) => string | undefined;
   /** Runs before the routes; the authentication of #39 plugs in here. */
   preHandler?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 }
 
-/** `POST /cells/query` (§8.3) and `PATCH /cells` (§8.4) under the registered prefix (`/api`). */
+/**
+ * `POST /cells/query` (§8.3), `PATCH /cells` (§8.4) and `POST /holds` (§8.5) under the registered
+ * prefix (`/api`).
+ */
 export const cellRoutes: FastifyPluginAsync<CellRoutesOptions> = async (
   app: FastifyInstance,
   options: CellRoutesOptions,
@@ -56,6 +63,15 @@ export const cellRoutes: FastifyPluginAsync<CellRoutesOptions> = async (
       const edit = CellEditRequestSchema.parse(request.body);
       reply.header('cache-control', 'no-store');
       return editService.edit(edit, options.resolveUser?.(request));
+    });
+  }
+
+  const { holdService } = options;
+  if (holdService !== undefined) {
+    app.post('/holds', async (request, reply) => {
+      const hold = HoldRequestSchema.parse(request.body);
+      reply.header('cache-control', 'no-store');
+      return holdService.setHeld(hold, options.resolveUser?.(request));
     });
   }
 };
