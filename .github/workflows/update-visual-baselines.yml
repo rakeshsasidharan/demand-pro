@@ -1,0 +1,45 @@
+name: Update visual baselines
+
+# Regenerates the screenshot baselines of the browser tests (apps/web/e2e/__screenshots__) on the
+# same image the CI job uses, so fonts match, and uploads them as an artifact. Run it from the
+# branch that changes the UI, download the artifact, copy the files over the old ones and commit.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: Regenerate screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium and its system libraries
+        run: pnpm --filter @demandpro/web exec playwright install --with-deps chromium
+
+      - name: Regenerate the baselines
+        run: pnpm --filter @demandpro/web e2e:update
+
+      - name: Upload the baselines
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baselines
+          path: apps/web/e2e/__screenshots__/
+          retention-days: 7

@@ -14,7 +14,9 @@ export function SignedOutPage() {
       <Card className="w-full max-w-sm">
         <CardHeader className="text-center">
           <Diamond aria-hidden="true" className="mx-auto size-8 text-primary" />
-          <CardTitle className="text-xl">DemandPro</CardTitle>
+          <CardTitle className="text-xl">
+            <h1>DemandPro</h1>
+          </CardTitle>
           <CardDescription>You are signed out. Sign in with Google to continue.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4">

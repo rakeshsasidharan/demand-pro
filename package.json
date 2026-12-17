@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:bench": "DEMANDPRO_BENCH=1 vitest run benchmark",
+    "e2e": "pnpm --filter @demandpro/web e2e",
     "build": "tsc -b && pnpm -r --if-present build",
     "dev": "pnpm -r --parallel --if-present dev",
     "db:up": "docker compose up -d --wait postgres",
