@@ -1,7 +1,39 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  INTERSECTIONS,
+  MODEL,
+  PRODUCT_ID,
+  PRODUCT_MEMBERS,
+  TIME_ID,
+  TIME_MEMBERS,
+  WORKSHEET_FIXTURE,
+  answerCells,
+} from './worksheet/api_fixtures';
 import { ADMIN, errorResponse, json, PLANNER, renderApp, WORKSHEET } from './test_utils';
+
+// jsdom has no layout, so the grid's virtualizer would see a zero-sized scroll area.
+beforeAll(() => {
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get: () => 280,
+  });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get: () => 800,
+  });
+});
+
+const WORKSHEET_ROUTES = {
+  'GET /api/worksheets/21': json(WORKSHEET_FIXTURE),
+  'GET /api/model': json(MODEL),
+  [`GET /api/dimensions/${PRODUCT_ID}/members`]: json(PRODUCT_MEMBERS),
+  [`GET /api/dimensions/${TIME_ID}/members`]: json(TIME_MEMBERS),
+  'GET /api/cubes/cube-demand/intersections': json(INTERSECTIONS),
+  'POST /api/cells/query': async ({ init }: { init: RequestInit }) =>
+    json(answerCells(JSON.parse(String(init.body)))),
+};
 
 const SESSION = (user: typeof ADMIN | typeof PLANNER) => ({ 'GET /api/me': json(user) });
 
@@ -24,13 +56,32 @@ describe('routing', () => {
     expect(await screen.findByText(/No worksheets have been set up yet/)).toBeInTheDocument();
   });
 
-  it('opens a worksheet by id and shows the coming-soon notice for the grid', async () => {
+  it('opens a worksheet by id and draws its grid with values from the API', async () => {
     renderApp({
-      route: '/worksheets/7',
-      routes: { ...SESSION(PLANNER), 'GET /api/worksheets/7': json(WORKSHEET) },
+      route: '/worksheets/21',
+      routes: { ...SESSION(PLANNER), ...WORKSHEET_ROUTES },
     });
-    expect(await screen.findByRole('heading', { name: 'Demand review' })).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('The worksheet grid is coming soon');
+    expect(await screen.findByRole('heading', { name: 'Unit plan' })).toBeInTheDocument();
+    expect(await screen.findByRole('grid', { name: 'Worksheet' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('rowheader', { name: /^Laptops, Product Category/ }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('gridcell', { name: 'Units for Laptops, Q1 2026: 200, editable' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows an error with Retry when the worksheet data cannot be loaded', async () => {
+    renderApp({
+      route: '/worksheets/21',
+      routes: {
+        ...SESSION(PLANNER),
+        ...WORKSHEET_ROUTES,
+        'GET /api/model': errorResponse(500, 'internal', 'The model is unavailable'),
+      },
+    });
+    expect(await screen.findByText('The worksheet data could not be loaded')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
   });
 
   it('shows a not-found message for a missing worksheet instead of a retry', async () => {
