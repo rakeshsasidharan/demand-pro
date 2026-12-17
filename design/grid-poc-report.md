@@ -291,7 +291,7 @@ Screenshots: `*-context-menu.png`, `*-reason-popover.png`,
 
 | | |
 |---|---|
-| Selected library | _pending_ |
-| Approved by | _pending_ |
-| Date | _pending_ |
-| Notes | _pending_ |
+| Selected library | TanStack Table + Virtual|
+| Approved by | Rakesh Pillai |
+| Date | 12/17/2026 |
+| Notes | - |
