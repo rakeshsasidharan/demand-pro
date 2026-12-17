@@ -964,7 +964,8 @@ Each is scored pass, partial or fail on:
 - PS §9.4 criteria 1–10
 - (11) multi-band mixed-depth headers
 - (12) nested two-dimension row tree
-- (13) screen-reader reachability
+- (13) ~~screen-reader reachability~~ (removed by the product owner on
+  2026-12-16: accessibility is not a requirement; the other numbers are kept)
 - (14) Alt+arrow and clipboard handling
 - (15) licence fit
 - (16) bundle size
