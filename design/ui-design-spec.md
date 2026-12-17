@@ -1,6 +1,7 @@
 # DemandPro UI Design Specification
 
-**Status:** v1, decided 2026-12-12 (#101). Companion to the product spec (PS) and the tech spec
+**Status:** v1, decided 2026-12-12 (#101); page layout and composition rules (§10, §11) added
+2026-12-12 (#115). Companion to the product spec (PS) and the tech spec
 (TS). Where this document and TS §10 overlap, TS states the behaviour and this document states
 the look, the components and the interaction details.
 
@@ -21,18 +22,24 @@ the look, the components and the interaction details.
    or a text label as well as a colour.
 4. **Use shadcn components as they are.** Compose them rather than restyling them, so theme
    updates reach every screen.
+5. **shadcn/ui components only** (§10.1). Every control, container, dialog, list and state on
+   every page comes from the shadcn registry. No other component library and no hand-built
+   look-alikes.
+6. **Standard layout discipline.** Every page has a header, sections in cards, one spacing
+   scale and rows that never wrap their actions (§10, checked by §11).
 
 ## 2. Stack (D19)
 
 | Concern | Choice |
 |---|---|
 | Styling | Tailwind CSS v4 (`@tailwindcss/vite`), CSS-first config |
-| Components | shadcn/ui (Radix primitives), added with the shadcn CLI into `apps/web/src/components/ui/` |
+| Components | shadcn/ui only (Radix primitives), added with the shadcn CLI into `apps/web/src/components/ui/` (§10.1) |
 | Theme | A tweakcn export pasted into `apps/web/src/styles/theme.css` (`:root` and `.dark` variables) |
 | Icons | `lucide-react` (shadcn default) |
 | Toasts | `sonner` through the shadcn `Sonner` component |
-| Forms | shadcn `Form` with react-hook-form and Zod (already in TS §10.1) |
-| Worksheet grid | Chosen by the proof of concept (#10, TS §11), themed from the same tokens (§6.1) |
+| Forms | shadcn `Field` components with react-hook-form (`Controller`) and Zod (TS §10.1); §10.5 |
+| Tables | shadcn `Table` with `@tanstack/react-table` (headless) for sorting, filtering and paging; §10.4 |
+| Worksheet grid | Chosen by the proof of concept (#10, TS §11), themed from the same tokens (§6.1); see §10.1 for how the shadcn-only rule applies |
 
 ### 2.1 Theme tokens
 
@@ -296,12 +303,18 @@ the cell meta; the renderer contains no business rules (TS §10.8).
 | Cell actions | `ContextMenu` |
 | Cell history, import report details | `Sheet` |
 | Paste summary, save errors | `Sonner` toast |
-| Admin lists | `Table` (TanStack Table for sorting and paging), `Badge`, `Card` |
-| Admin forms | `Form`, `Input`, `Select`, `Switch`, `RadioGroup`, `Tabs` |
-| Member tree editor | `Collapsible` rows inside a virtualised list |
-| Import upload | `Input type=file` in a `Card` with `Progress` |
-| Loading | `Skeleton` |
-| Errors and empty states | `Alert`, plus an `Empty` layout (icon, title, text, action) |
+| Page structure | `PageHeader`, `PageContainer` (§10.2), `Card`, `Tabs`, `Separator` |
+| Admin tables | `DataTable` (§10.4): `Table` + TanStack Table, `Badge`, `RowActions` |
+| Short lists with actions (levels, dimensions of a cube) | `ItemGroup`, `Item`, `ItemActions`, `RowActions` |
+| Row actions | `RowActions` (§10.4): `Button` size `icon-sm` + `DropdownMenu`, `Tooltip` |
+| Admin forms | `FieldSet`, `FieldLegend`, `FieldGroup`, `Field`, `FieldLabel`, `FieldDescription`, `FieldError`; `Input`, `InputGroup`, `Textarea`, `NativeSelect`, `Select`, `Checkbox`, `RadioGroup`, `Switch` |
+| Create and rename | `Dialog` with `Field`s and a `DialogFooter` (§10.5, §10.6) |
+| Member tree editor | `Button`, `Badge` and `Collapsible` rows inside a virtualised list (TanStack Virtual) |
+| Import upload | file `Input` in a `Field`, `Progress`, report in a `DataTable` |
+| Loading | `Skeleton`; `Spinner` in pending buttons |
+| Errors | `Alert` (page and form level), `FieldError` (field level) |
+| Empty states | `Empty` (`EmptyHeader`, `EmptyMedia`, `EmptyTitle`, `EmptyDescription`, `EmptyContent`) |
+| Keyboard hints | `Kbd` |
 
 ## 7. Accessibility
 
@@ -327,3 +340,361 @@ the cell meta; the renderer contains no business rules (TS §10.8).
 4. Grid proof of concept with the new candidates (#10), then the production grid (#23).
 5. Override and hold APIs (#104, #105), then the worksheet override UX (#106).
 6. Public Terms of Service and Privacy Policy pages (#107), any time after #102.
+7. Page layout and composition (#115, this spec's §10 and §11), then the shadcn building
+   blocks (#116), then the page redesigns: dimension pages (#117); time, cube and general pages
+   (#118); measure, worksheet and scenario pages (#119). Browser screenshot tests come from #114.
+   New pages (for example reason codes in #106) follow §10 from the start.
+
+## 10. Page layout and composition (#115)
+
+This section says how pages are put together. §11 lists what reviewers reject. The goal is a
+quiet, professional admin and planning UI. Every page has the same structure, spacing follows
+one scale, and nothing overlaps or wraps by accident.
+
+### 10.1 shadcn/ui only
+
+- **Every UI component comes from the shadcn/ui registry.** It is added with the shadcn CLI
+  (`npx shadcn@latest add <name>`, style `new-york`) into `apps/web/src/components/ui/`. The
+  only edit allowed is the repo's snake_case file name and formatting. Upstream updates are
+  re-pulled with the CLI, never edited by hand.
+- **No other component libraries.** Use no MUI, Mantine, Chakra, Ant, React Aria, Headless UI
+  or other date picker or select libraries. Allowed non-component packages are the ones shadcn
+  itself builds on or recommends:
+  - `radix-ui`, used only inside `components/ui/`
+  - `lucide-react`
+  - `sonner`
+  - `class-variance-authority`, `clsx`, `tailwind-merge`
+  - `react-hook-form` and `zod`
+  - the headless `@tanstack/react-table` and `@tanstack/react-virtual`
+- **No hand-built look-alikes.** If shadcn has a component for a job, use it. Hand-rolled
+  `role="dialog"` panels, `<fieldset>` wrappers, styled `<select>`s and home-made menus are
+  rejected (§11).
+- **When shadcn has no component**, compose one from shadcn components. The member tree is
+  rows of `Button`, `Badge` and `Collapsible`. Data tables are `Table` with TanStack Table.
+  Compositions live in `apps/web/src/components/` (not `ui/`), add no colours or spacing of
+  their own beyond layout classes, and have tests.
+- **App-level building blocks** (#116), all composed from shadcn components:
+
+  | Block | Made of | Purpose |
+  |---|---|---|
+  | `PageContainer` | layout `div` | Page width and padding (§10.2) |
+  | `PageHeader` | heading, `Button`s | Title, description, primary and secondary actions |
+  | `RowActions` | `Button` (`icon-sm`), `DropdownMenu`, `Tooltip` | The `⋯` menu on a row |
+  | `ConfirmDialog` | `AlertDialog`, `Alert`, `Spinner` | Every destructive or irreversible confirmation |
+  | `DataTable` | `Table`, TanStack Table, `InputGroup`, `Button`, `Empty`, `RowActions` | Sortable, filterable, paged lists |
+  | `FormFooter` | `CardFooter` or a sticky bar, `Button`, `Spinner` | Cancel and Save at the end of a form |
+
+- **The worksheet grid is the only open case.** shadcn has no data grid. A grid built from
+  shadcn `Table` primitives with TanStack Table and TanStack Virtual meets this rule. A
+  third-party rendered grid (the AG Grid candidate in #10) would be the only exception, and
+  only if the owner explicitly approves it in #10.
+- An ESLint guard (#116) enforces the mechanical part of this rule: raw `<select>`,
+  `<fieldset>`, `role="dialog"` and similar elements outside `components/ui/`, and UI imports
+  from other packages.
+
+### 10.2 Page anatomy
+
+```
+┌ top bar (shell): [≡] | Admin › Dimensions › Product                         ┐
+├─────────────────────────────────────────────────────────────────────────────┤
+│  PageContainer (px-6 py-6, max width by page type, sections gap-6)           │
+│  ┌ PageHeader ───────────────────────────────────────────────────────────┐  │
+│  │ Product  [PRODUCT]                               [Secondary] [Primary]│  │
+│  │ 3 levels · 1,240 members                                              │  │
+│  └───────────────────────────────────────────────────────────────────────┘  │
+│  ┌ Card ─────────────────────────────────────────────────────────────────┐  │
+│  │ CardTitle                                            CardAction [btn] │  │
+│  │ CardDescription                                                       │  │
+│  │ CardContent …                                                         │  │
+│  │                                               CardFooter [Cancel][Save]│  │
+│  └───────────────────────────────────────────────────────────────────────┘  │
+│  ┌ Card … ───────────────────────────────────────────────────────────────┐  │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **PageHeader**
+  - Title `h1`, `text-2xl font-semibold tracking-tight`.
+  - Optional description `text-sm text-muted-foreground`, one line.
+  - Optional `Badge`s next to the title (code, kind).
+  - Actions right-aligned: at most one primary `Button` and one secondary (`outline`). Further
+    page actions go in `RowActions` next to them.
+  - Wraps below the title only on narrow screens.
+  - The breadcrumb stays in the shell top bar and is not repeated.
+- **PageContainer widths**
+
+  | Variant | Max width | Used by |
+  |---|---|---|
+  | `default` | `max-w-5xl` | Lists, overview pages, settings pages |
+  | `narrow` | `max-w-3xl` | Single-column forms (measure, worksheet, legal pages) |
+  | `wide` | `max-w-7xl` | Two-column editors (dimension members) |
+  | `full` | none | The worksheet |
+
+  Pages are left-aligned inside `SidebarInset` (`mx-0`), so content lines up with the
+  breadcrumb. Padding is `px-6 py-6`, or `px-4` below 768 px.
+- **Sections are `Card`s**, separated by `gap-6`.
+  - Each has a `CardHeader` with `CardTitle` (the section heading) and an optional
+    `CardDescription`.
+  - The section's own action goes in `CardAction`: a `sm` `outline` `Button`, or `RowActions`.
+  - Content goes in `CardContent`, and form actions in `CardFooter`.
+  - A page with sub-areas uses `Tabs` under the `PageHeader`. Each tab holds cards.
+  - A section that only holds a table can drop its padding: `CardContent className="p-0"`
+    keeps the table edge-to-edge inside the card border.
+
+### 10.3 Spacing, typography and widths
+
+Spacing uses Tailwind's 4 px scale and only these steps:
+
+| Where | Class | Size |
+|---|---|---|
+| Page padding | `px-6 py-6` | 24 px |
+| Between page header and first section, and between sections | `gap-6` | 24 px |
+| Card padding and gap between header, content and footer | shadcn `Card` default | 24 px |
+| Between fields in a form | `FieldGroup` default | 24 px (16 px with `gap-4` in dense dialogs) |
+| Label to control to description | `Field` default | 8 px |
+| Between inline controls and buttons | `gap-2` | 8 px |
+| Between items in a list | `ItemGroup` with `gap-2`, or `ItemSeparator` | 8 px |
+| Icon to text inside a control | component default | 8 px |
+
+- **Row heights**
+  - `Item` size `sm` is about 48 px, and `default` is about 64 px.
+  - Admin `Table` rows are 40 px, set by `TableCell` padding.
+  - Member tree rows are 32 px.
+  - Worksheet rows are 28 px (§2.1).
+  - Rows have a fixed height. Content inside a row never wraps onto a second line of
+    controls.
+- **Type scale**
+
+  | Role | Class |
+  |---|---|
+  | Page title | `text-2xl font-semibold tracking-tight` |
+  | Section title (`CardTitle`) | shadcn default (`font-semibold`, `leading-none` single line) |
+  | Body, labels, table text | `text-sm` |
+  | Descriptions and hints | `text-sm text-muted-foreground` |
+  | Captions, counts, meta | `text-xs text-muted-foreground` |
+  | Codes and IDs | `font-mono text-xs` in a `Badge` (`outline`) |
+  | Numbers | `tabular-nums`, right-aligned |
+
+  - Multi-line text keeps Tailwind's default line height for its size.
+  - `leading-none` and `leading-tight` are only for single-line labels.
+  - Paragraphs of help text stay under about 75 characters wide (`max-w-prose`).
+- **Control widths**
+  - Controls do not stretch across wide pages.
+  - Short text such as names and codes uses `max-w-sm`.
+  - Numbers use `w-32`, dates `w-40` and selects `w-56`.
+  - Full width is for long text (`Textarea`) and for controls inside `Dialog`s and `narrow`
+    forms.
+- **Truncation**
+  - Every flex row that holds text gives that text `min-w-0 truncate`, plus a `Tooltip` with
+    the full value when it can be cut.
+  - Long names never push actions off a row or onto a new line.
+
+### 10.4 Lists, tables and row actions
+
+- **Choosing the pattern**
+
+  | Data | Pattern |
+  |---|---|
+  | A short, ordered set of named things with one or two facts each (levels, the dimensions of a cube, reason codes) | `ItemGroup` of `Item` (`variant="outline"`, `size="sm"`) |
+  | Records with several attributes, or more than about 10 rows (dimensions, cubes, measures, worksheets, scenarios, import jobs, generated years, validation reports) | `DataTable` |
+  | Hierarchies (members) | The member tree composition (§10.10) |
+  | Navigation to many objects (worksheet list, admin overview) | A grid of `Card`s |
+
+- **An `Item` row** is laid out as:
+  - `ItemMedia` (`variant="icon"`) holds an icon or ordinal.
+  - `ItemContent` holds `ItemTitle` (the name) and `ItemDescription` (one muted line of facts).
+    `Badge`s for kind or state go after the title.
+  - `ItemActions` holds `RowActions` and nothing else, apart from one optional icon button.
+- **`DataTable`**
+  - The first column is the name, as a link to the detail page, in `font-medium`.
+  - Then come the attribute columns, then a final 48 px actions column with `RowActions`,
+    right-aligned.
+  - Headers sort where it makes sense.
+  - A filter `InputGroup` (search icon addon) appears above the table when it has more than
+    10 rows. Paging appears above 20 rows: 20 per page, with Previous and Next buttons and a
+    "Showing 21–40 of 132" caption.
+  - With no rows, the table shows `Empty` in its place.
+- **`RowActions`**
+  - A ghost `Button` of size `icon-sm` with the `MoreHorizontal` icon.
+  - The accessible name is "Actions for <row name>", with a matching `Tooltip`.
+  - It opens a `DropdownMenu` of verbs ("Rename", "Copy", "Open"). Destructive items come
+    last, after a `DropdownMenuSeparator`, with `variant="destructive"`.
+  - A row may show **one** extra visible icon button for its most frequent action, with a
+    `Tooltip` and an accessible name such as "Rename Category".
+  - Visible button text never repeats the row name. The accessible name carries it.
+- **Ordering**: rows with a meaningful order (levels) show the ordinal in `ItemMedia`.
+  Reordering, once built (#92), uses a drag handle in `ItemMedia` plus Move up and Move down in
+  `RowActions`.
+
+### 10.5 Forms
+
+- **Built from `Field` components**
+  - `FieldSet` and `FieldLegend` group related fields.
+  - `FieldGroup` stacks fields.
+  - Each `Field` has a `FieldLabel`, the control, an optional `FieldDescription` and a
+    `FieldError`.
+  - Invalid controls get `aria-invalid`, and `Field` gets `data-invalid`.
+  - Never wrap a control in a bare `<label>`.
+- **Controls**
+  - `Input` and `Textarea`.
+  - `InputGroup` when a control has an addon: unit, icon, inline button or character count.
+  - `NativeSelect` for plain choices of up to about 15 options; `Select` when options need
+    icons or descriptions.
+  - `RadioGroup` for 2–4 visible choices; `Checkbox` for independent options and lists of
+    options.
+  - `Switch` for settings that take effect at once.
+  - Numbers are right-aligned.
+- **Orientation**
+  - `vertical` by default.
+  - `responsive` in settings cards on `default`-width pages: the label and description sit on
+    the left third, the control on the right.
+  - `horizontal` only for a `Checkbox` or `Switch` with its label.
+- **Validation**
+  - react-hook-form with a Zod schema, using `Controller` for every field.
+  - Errors appear on blur and on submit, in `FieldError`.
+  - A form-level server error that is not about a field shows as an `Alert`
+    (`variant="destructive"`) at the top of the form or dialog.
+- **Actions**
+  - At the end of the form, right-aligned: `outline` Cancel, then the primary submit.
+  - The submit label is a specific verb: "Create dimension", "Save level", not "Submit" or
+    "OK".
+  - While pending, the submit shows a `Spinner` and is disabled, and so is Cancel.
+  - Long forms (measure, worksheet) use a sticky `FormFooter` bar
+    (`sticky bottom-0 border-t bg-background/95 backdrop-blur`). Its actions stay visible and
+    it shows "Unsaved changes" when the form is dirty.
+- **Where creation happens**
+  - Objects with up to about four fields (dimension, cube, scenario, reason code) are created
+    in a `Dialog` opened from the `PageHeader` primary button.
+  - Objects with full editors (measure, worksheet) are created on their own page.
+  - A one-field append inside a section (add a level, add an attribute) is a single row in the
+    `CardFooter`: an `InputGroup` with an `InputGroupButton` ("Add level"), or a `Field` with
+    `orientation="horizontal"` and a `Button`.
+
+### 10.6 Renaming and inline editing
+
+- **Inline**, used for list rows such as levels and attributes:
+  - The `ItemTitle` swaps for an `InputGroup` of the same height. Its end addon holds two
+    `InputGroupButton`s, Save (check icon) and Cancel (x icon), each with an accessible name
+    and a `Tooltip`.
+  - Enter saves, Esc cancels and focus returns to the row's `RowActions`.
+  - The row height does not change, and neighbouring rows do not move.
+- **Dialog**, used for objects shown in a `PageHeader` or a table row: a `Dialog` with one
+  `Field` and a `DialogFooter` holding Cancel and Save.
+- Only one row is in edit mode at a time. Starting another edit cancels the first.
+
+### 10.7 Dialogs and confirmations
+
+- **`ConfirmDialog` (`AlertDialog`)** is used for every destructive, irreversible or
+  wide-reaching action: delete, delete with cascade, re-parent, clear many overrides,
+  regenerate time.
+  - The title names the action and the object: "Delete level Category?".
+  - The description gives the consequence with numbers: "1,240 members at this level and their
+    values will be deleted. This cannot be undone."
+  - The confirm button repeats the verb ("Delete level") and uses `variant="destructive"` for
+    destructive actions.
+- **Blocking data refused by the server** (D16) shows inside the same dialog as an `Alert`
+  with a list. The confirm button is then disabled, with a note on what to remove first.
+- **`Dialog`** is for creating and editing. **`Sheet`** is for side panels that read alongside
+  the page: history, import report details.
+- Dialogs never stack. A dialog that needs a confirmation replaces its own content with it.
+
+### 10.8 Feedback and states
+
+| State | Pattern |
+|---|---|
+| Page or section loading | `Skeleton` shaped like the content (header line, table rows, cards) |
+| Action pending | `Spinner` in the button, button disabled |
+| Empty list or page | `Empty`: icon in `EmptyMedia`, `EmptyTitle` ("No dimensions yet"), `EmptyDescription` (one sentence), `EmptyContent` with the primary action |
+| Page cannot load | `Alert` `variant="destructive"` in the page body, with the server message and a Retry `Button` |
+| Field invalid | `FieldError` under the control |
+| Action failed (not a field) | `Alert` `variant="destructive"` at the top of the dialog or card that ran it |
+| Action succeeded | `Sonner` toast with a past-tense sentence ("Level renamed"), no toast for routine saves that are visible on screen |
+| Notice or limitation ("coming soon", "time is generated") | `Alert` (default variant) with an `Info` icon |
+| Forbidden | `Empty` with a `ShieldAlert` icon and a link back |
+
+- Errors that need reading never go only in a toast.
+
+### 10.9 Buttons, icons and badges
+
+- **Button sizes**
+  - `default` in `PageHeader`s, dialogs and form footers.
+  - `sm` in `CardAction`s and toolbars.
+  - `icon-sm` in rows and table cells.
+- **Variants**
+  - One primary (`default` variant) button per view.
+  - `outline` for secondary actions.
+  - `ghost` for icon buttons in rows and toolbars.
+  - `destructive` only inside `ConfirmDialog` and for destructive menu items.
+  - `link` for inline text actions.
+- **Icons**
+  - Lucide icons only, at `size-4` in buttons and menus, and at `EmptyMedia`'s default size in
+    empty states.
+  - Every icon-only button has an `aria-label` and a `Tooltip` with the same words.
+  - Decorative icons get `aria-hidden`.
+- **Badges**
+  - `secondary` for kinds and roles (Time, Leaf, Admin).
+  - `outline` for codes.
+  - `destructive` only for error states.
+  - Badges never stand in for buttons.
+
+### 10.10 Page layouts
+
+| Page | Container | Layout |
+|---|---|---|
+| Worksheet list `/` | `default` | `PageHeader` "Worksheets" with a search `InputGroup` in the actions. A grid of `Card`s (`grid gap-4 sm:grid-cols-2 xl:grid-cols-3`): the title links to the worksheet; the description gives the cube and the number of measures, and the footer the last opened time. `Empty` when there are none: admins get a "Create worksheet" action, planners a note to ask an admin. |
+| Admin overview `/admin` | `default` | `PageHeader` "Administration". A grid of area `Card`s with an icon, title, one-line description and count `Badge`; the whole card is a link. |
+| Dimensions `/admin/dimensions` | `default` | `PageHeader` with "New dimension" (`Dialog`: code, name, first levels). `DataTable` columns: Name, Code, Levels (count, with the names in a `Tooltip`), Members, Kind (`Badge` for Time), `RowActions` (Open, Rename, Delete). |
+| Dimension detail `/admin/dimensions/:id` | `wide` | `PageHeader` with the name, code `Badge` and level and member counts, plus `RowActions` (Rename, Delete). `Tabs`: Levels, Members, Import. The time dimension shows an info `Alert` ("Generated from the time configuration") and read-only tabs. |
+| Levels tab | `wide`, one column `max-w-3xl` | One `Card` "Levels" (description: "Top to leaf. The root member All sits above the first level."). An `ItemGroup` with one `Item` per level: the ordinal in `ItemMedia`, the name, a `Badge` "Leaf" on the last level, the member count in `ItemDescription`, and `RowActions` (Rename inline, Delete). The `CardFooter` holds the add-level `InputGroup` with "Add level", disabled with a `FieldDescription` at the maximum. The reorder notice is an info `Alert` above the list until #92. |
+| Members tab | `wide` | `grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]`. Left, a `Card` "Members" whose `CardAction` is "Add member". Its toolbar row holds a search `InputGroup`, Expand all and Collapse all (`ButtonGroup` of `outline` `sm` buttons), and the tree. Tree rows are 32 px: indent, chevron `Button` (`icon-sm`, ghost), name (truncate), code (`font-mono text-xs` muted), level `Badge`, then `RowActions` on hover and focus (Add child, Rename, Move…, Delete). Right, a `Card` "Attributes of <member>" with `Field`s, an add-attribute row and a `FormFooter`, or `Empty` "Select a member". Below `lg` the attributes card stacks under the tree. |
+| Import tab | `wide`, `max-w-3xl` | `Card` "Import members from CSV": a `FieldDescription` on the format with a link to a sample, the file `Field`, the type `RadioGroup`, and "Upload and validate" with a `Spinner`. During the job, a `Progress` with a status line. A report `Card`: a summary `Alert` (success or destructive) and a `DataTable` of row, column and message. |
+| Time `/admin/time` | `default` | `PageHeader` "Time". `Card` "Calendar" (`responsive` fields: week start, fiscal year start, pattern, horizon, all `NativeSelect` and `Input` with a `FormFooter`). `Card` "Generated years" with a `DataTable` (Year, Starts, Ends, Weeks with a `Badge` "53 weeks"). `Card` "Closed through" with a date `Field` and Save. |
+| Cubes `/admin/cubes` and `/admin/cubes/:id` | `default` | List: `PageHeader` with "New cube" (`Dialog`) and a `DataTable` (Name, Dimensions as `Badge`s, Intersections count, `RowActions`). Detail: `PageHeader`, then `Card` "Dimensions" (`ItemGroup`), then `Card` "Intersections" (`DataTable`, with "Add intersections" opening the member picker in a `Dialog`), then `Card` "Danger zone" with a `destructive` outline button that opens a `ConfirmDialog`. |
+| Measures `/admin/measures`, `/admin/measures/:id` | list `default`, form `narrow` | List: `DataTable` (Name, Code, Cube, Rule `Badge`, Editable `Badge`, `RowActions`). Form: `PageHeader`, then `Card`s per `FieldSet`: General; Aggregation (default rule, per-dimension overrides as an `ItemGroup` with `RowActions`, evaluation order); Editing (editable `Switch`, editable levels `Checkbox` list, spread fallback `RadioGroup`); Validation; Number format (fields with a live preview in a muted box). Sticky `FormFooter`. |
+| Worksheets and scenarios `/admin/worksheets`, `/admin/scenarios` | list `default`, form `narrow` | Worksheets: `DataTable` and form pages as for measures (`Card`s: General, Rows and slicers, Measures, Horizon, Default view). Scenarios: `DataTable` (Name, Based on, Created, `RowActions`: Rename, Copy, Delete), with "New scenario" in a `Dialog`. |
+| Reason codes `/admin/reason-codes` (#106) | `default` | `DataTable` (Code, Name, Active `Badge`, order) with `RowActions` (Rename, Move up, Move down, Deactivate or Activate). "New reason code" opens a `Dialog`. |
+| Sign-in, not found, error | centred, `max-w-sm` | A `Card` with the product mark, title, one sentence and the action (Google sign-in `Button`, Back to worksheets, Retry). The legal links sit under the card (`text-xs text-muted-foreground`). |
+| Health gate (waking up) | centred, `max-w-sm` | A `Card` with a `Spinner`, "Waking up DemandPro…" and a muted line on why. It becomes an error `Alert` with Retry after the timeout. |
+| Legal pages | `narrow` | §3.5. |
+
+### 10.11 Responsive and density
+
+- Admin pages are designed for widths of 1024 px and up. Below `lg`, two-column layouts stack.
+  Tables scroll horizontally inside their card, using the container of shadcn's `Table`. The
+  `PageHeader` actions wrap under the title.
+- Below 768 px, admin pages stay usable for reading. Forms are single column and dialogs are
+  full width.
+
+## 11. Anti-patterns (review checklist)
+
+A PR that adds or changes UI is checked against this list. The issue routine checks its own
+work against it before opening a PR. Browser screenshot tests (#114) cover each page at 1280 px
+and 1024 px, in light and dark mode.
+
+1. **Wrapping actions.** Buttons in a list row, table cell or toolbar wrap onto a new line, or
+   overlap neighbouring rows. Use `RowActions`, fixed row heights, and `min-w-0 truncate` on the
+   text.
+2. **Row names in repeated button labels.** "Rename Category" and "Delete Category" are
+   visible on every row. Put verbs in `RowActions`; the row name goes only in the accessible
+   name.
+3. **Unconfirmed or scattered destructive actions.** A delete runs on one click, or a row shows
+   more than one destructive button. Destructive actions go in the menu and through
+   `ConfirmDialog`.
+4. **Hand-built controls.** `<label>` wrapping an input, a raw `<select>`, `<fieldset>` or
+   `<legend>`, raw `<h2>` and `<h3>` for section titles, raw `<ul>` or `<ol>` for interactive
+   lists, `role="dialog"` or `role="alertdialog"` divs. Use `Field`, `NativeSelect` or
+   `Select`, `FieldSet`, `CardTitle`, `ItemGroup`, `Dialog` or `AlertDialog`.
+5. **Non-shadcn components.** A component library other than shadcn/ui, or an edited copy of a
+   shadcn component in `components/ui/` (§10.1).
+6. **Off-scale styling.** Hard-coded colours, arbitrary values (`mt-[13px]`, `text-[15px]`),
+   spacing outside §10.3, inline `style` for layout, or legacy global classes.
+7. **Unstructured pages.** No `PageHeader`, sections without a `Card` and title, or content
+   wider than its container variant.
+8. **Bare-text feedback.** A paragraph for a notice, an error or an empty state. Use `Alert`,
+   `FieldError` or `Empty`.
+9. **Stretched controls.** Full-width inputs for short values on wide pages.
+10. **Clipped or overlapping text.** Missing `min-w-0`, no truncation, or `leading-none` on
+    text that can wrap.
+11. **Vague actions.** Buttons labelled "Submit", "OK" or "Yes", or two primary buttons in one
+    view.
+12. **Silent pending states.** A button that can be pressed twice, or a page with no skeleton
+    while it loads.

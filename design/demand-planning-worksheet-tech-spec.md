@@ -1573,14 +1573,23 @@ When an issue and this list disagree, the issue is authoritative.
 106. `[FEATURE]` Worksheet override and hold UX: markers, reason popover, context menu, history sheet
 107. `[FEATURE]` Public Terms of Service and Privacy Policy pages, without sign-in
 
+**Phase 9 — UI quality** (added 2026-12-12, #115)
+112. `[BUG]` Sidebar logo and account icon misaligned and clipped when the sidebar is collapsed
+114. `[FEATURE]` Playwright browser tests for the app shell, themes and public pages
+115. `[FEATURE]` UI spec: page layout, spacing and shadcn-only composition rules
+116. `[FEATURE]` shadcn building blocks for page layout: Field, Item, Empty, dialogs, PageHeader, DataTable, RowActions
+117. `[FEATURE]` Redesign dimension pages: list, levels, member tree, attributes and CSV import
+118. `[FEATURE]` Redesign time, cube and general pages: worksheet list, admin overview, sign-in and error states
+119. `[FEATURE]` Redesign measure, worksheet and scenario admin pages
+
 **Priorities.** Issues carry a `priority: P0`–`priority: P3` label. The issue
 routine works in priority order, then by issue number, and only on issues whose
 "blocked by" links are all closed or have an open PR to stack on.
 
 | Priority | Issues |
 |---|---|
-| P0 | #101, #102, #103 |
-| P1 | #10, #23, #104, #105, #107 |
+| P0 | #101, #102, #103, #115, #116 |
+| P1 | #10, #23, #104, #105, #107, #112, #114, #117, #118, #119 |
 | P2 | #24–#29, #33, #34, #106 |
 | P3 | #35, #36, #92, #96 |
 
@@ -1600,7 +1609,7 @@ routine works in priority order, then by issue number, and only on issues whose
 | #10 | #6, #7, #9, #102 | | #32 | #12, #13, #20 |
 | #11 | #1, #2 | | #33 | #8, #12, #20, #103, #104 |
 | #12 | #11 | | #34 | #12, #20, #103 |
-| #13 | #9, #11 | | #35 | #24–#34 |
+| #13 | #9, #11 | | #35 | #24–#34, #114 |
 | #14 | #4, #8, #11 | | #36 | #9, #14, #23, #43 |
 | #15 | #14 | | #37 | #1 |
 | #16 | #12, #14 | | #38 | #37 |
@@ -1610,11 +1619,14 @@ routine works in priority order, then by issue number, and only on issues whose
 | #20 | #1, #2 | | #42 | #37 |
 | #21 | #5, #6, #7, #20 | | #43 | #14, #37 |
 | #22 | #17, #21 | | #44 | #16, #20 |
-| #92 | #30, #102 | | #96 | #33 |
+| #92 | #30, #102, #117 | | #96 | #33, #119 |
 | #101 | none | | #104 | #18, #101 |
 | #102 | #101 | | #105 | #104 |
-| #103 | #102 | | #106 | #23, #27, #103, #104, #105 |
-| | | | #107 | #102 |
+| #103 | #102 | | #106 | #23, #27, #103, #104, #105, #116 |
+| #112 | none | | #107 | #102 |
+| #114 | #103, #107, #112 | | #115 | none |
+| #116 | #115 | | #117 | #114, #116 |
+| #118 | #114, #116 | | #119 | #114, #116 |
 
 **Critical path:**
 - **Backend:** #1 → #2 → #4 → #8 → #11 → #14 → #15 / #43 → #18 → #27
