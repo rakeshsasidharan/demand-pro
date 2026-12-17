@@ -2,9 +2,9 @@
 
 Issue #10 · Tech spec §11 · Problem statement §9.4 · Date 2026-12-17
 
-> **Product owner approval: pending.** The recommendation below needs the
-> product owner's sign-off before worksheet UI work (#23, #24, #26, #27)
-> builds on it. Record the decision in the last section.
+> **Product owner approval: approved on 2026-12-17. TanStack Table + Virtual
+> is the selected library** (see §6). Worksheet UI work (#23, #24, #26, #27)
+> builds on it.
 
 ## 1. Recommendation
 
