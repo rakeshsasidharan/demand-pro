@@ -43,13 +43,41 @@ describe('fake backend', () => {
   });
 
   it('answers 501 for an endpoint it does not fake, so a test cannot pass by accident', () => {
-    expect(get('/api/model', { kind: 'admin' })).toMatchObject({
+    expect(get('/api/admin/cubes', { kind: 'admin' })).toMatchObject({
       status: 501,
       body: { error: { code: 'not_faked' } },
     });
     expect(
       respond({ method: 'POST', pathname: '/api/worksheets' }, { kind: 'admin' }),
     ).toMatchObject({ status: 501 });
+  });
+
+  it('answers the large worksheet: its definition, model, members, intersections and cells', () => {
+    expect(get('/api/worksheets/30', { kind: 'admin' })).toMatchObject({
+      body: { name: 'Large plan' },
+    });
+    expect(get('/api/model', { kind: 'admin' })).toMatchObject({ status: 200 });
+    const members = get('/api/dimensions/product/members', { kind: 'admin' }) as {
+      body: { members: { ids: string[] } };
+    };
+    expect(members.body.members.ids).toHaveLength(1 + 50 + 2000);
+    expect(get('/api/dimensions/nope/members', { kind: 'admin' })).toMatchObject({ status: 501 });
+    expect(get('/api/cubes/demand/intersections', { kind: 'admin' })).toMatchObject({
+      body: { intersections: { count: 2000 } },
+    });
+    const cells = respond(
+      { method: 'POST', pathname: '/api/cells/query' },
+      { kind: 'admin' },
+      {
+        rows: [{ members: { product: 'p-c1-i1' } }],
+        measureIds: ['units', 'price'],
+        periodIds: ['q-2026-1', 'q-2027-1'],
+      },
+    ) as { body: { values: Array<Array<Array<number | null>>> } };
+    expect(cells.body.values[0]?.[0]?.every((value) => value !== null)).toBe(true);
+    // The price has no value in 2027, so the grid shows the null display.
+    expect(cells.body.values[0]?.[1]?.[1]).toBeNull();
+    expect(get('/api/versions', { kind: 'admin' })).toMatchObject({ body: { model: 1 } });
   });
 
   it('accepts a sign out', () => {

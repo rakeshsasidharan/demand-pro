@@ -39,7 +39,12 @@ export const test = base.extend<Fixtures>({
           const url = new URL(route.request().url());
           const request = { method: route.request().method(), pathname: url.pathname };
           requests.push(request);
-          const answer = respond(request, scenario);
+          const posted = route.request().postData();
+          const answer = respond(
+            request,
+            scenario,
+            posted === null ? undefined : (JSON.parse(posted) as unknown),
+          );
           if (answer.kind === 'abort') {
             await route.abort('connectionrefused');
             return;

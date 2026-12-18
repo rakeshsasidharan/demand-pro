@@ -1,0 +1,101 @@
+import type { HeaderBand, HeaderCell, TimeColumn } from '@demandpro/hierarchy';
+import { describe, expect, it } from 'vitest';
+import { setup } from '../test_support';
+import {
+  cellName,
+  headerCellName,
+  headerCellPath,
+  memberRowName,
+  visibleHeaderCells,
+} from './grid_layout';
+
+function cell(overrides: Partial<HeaderCell>): HeaderCell {
+  return {
+    key: 'g:x',
+    kind: 'group',
+    band: 0,
+    colStart: 0,
+    colSpan: 1,
+    rowSpan: 1,
+    periodId: 'x',
+    label: 'X',
+    partial: false,
+    ...overrides,
+  };
+}
+
+describe('visibleHeaderCells', () => {
+  const band: HeaderBand = {
+    band: 0,
+    levelName: 'Year',
+    cells: [
+      cell({ key: 'a', colStart: 0, colSpan: 3 }),
+      cell({ key: 'b', colStart: 3, colSpan: 2 }),
+      cell({ key: 'c', colStart: 5, colSpan: 4 }),
+    ],
+  };
+
+  it('keeps the cells that intersect the visible range, including wide ones that start before it', () => {
+    expect(visibleHeaderCells(band, { first: 2, last: 3 }).map((c) => c.key)).toEqual(['a', 'b']);
+    expect(visibleHeaderCells(band, { first: 6, last: 7 }).map((c) => c.key)).toEqual(['c']);
+    expect(visibleHeaderCells(band, { first: 9, last: 12 })).toEqual([]);
+  });
+});
+
+describe('headerCellPath', () => {
+  it('uses the column path for a period cell and rebuilds the node of an expanded period', () => {
+    const { controller } = setup();
+    controller.expandAll();
+    const model = controller.getViewModel();
+    const quarter = model.bands
+      .flatMap((band) => band.cells)
+      .find((c) => c.kind === 'group' && c.periodId === 'q1');
+    expect(quarter).toBeDefined();
+    const path = headerCellPath(quarter as HeaderCell, model.columns);
+    expect(path).toHaveLength(1);
+    expect(path[0]).toMatchObject({ dimensionId: controller.timeAxisId, memberId: 'q1' });
+    // The node must be the one the projection itself uses, or toggling would not find it.
+    const week = model.columns.find((c) => c.periodId === 'w1') as TimeColumn;
+    const ownCell = cell({
+      kind: 'period',
+      colStart: model.columns.indexOf(week),
+      band: week.band,
+    });
+    expect(headerCellPath(ownCell, model.columns)).toBe(week.path);
+    expect(path[0]?.depth).toBe(week.depth - 1);
+  });
+
+  it('rejects a cell outside the columns', () => {
+    expect(() => headerCellPath(cell({ colStart: 4 }), [])).toThrow(RangeError);
+  });
+});
+
+describe('accessible names', () => {
+  it('names members, cells and headers as the tech spec says', () => {
+    expect(memberRowName('Laptops', 'Product', 'Category', 'expanded')).toBe(
+      'Laptops, Product Category, expanded',
+    );
+    expect(memberRowName('Item', 'Product', 'Item', undefined)).toBe('Item, Product Item');
+    expect(
+      cellName({
+        measure: 'Forecast',
+        path: 'Laptops, EMEA',
+        period: 'Q2 2027',
+        value: '1,250',
+        editable: false,
+      }),
+    ).toBe('Forecast for Laptops, EMEA, Q2 2027: 1,250, read-only');
+    expect(
+      cellName({
+        measure: 'Forecast',
+        path: 'Laptops',
+        period: 'Q2',
+        value: undefined,
+        editable: true,
+      }),
+    ).toBe('Forecast for Laptops, Q2: loading');
+    expect(headerCellName(cell({ label: 'Q2' }), true)).toBe('Q2, expanded');
+    expect(headerCellName(cell({ kind: 'period', label: 'Q3' }), true)).toBe('Q3, collapsed');
+    expect(headerCellName(cell({ kind: 'period', label: 'W1' }), false)).toBe('W1');
+  });
+});

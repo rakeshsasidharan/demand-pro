@@ -1,12 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import { Info } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ApiError } from '../api/api_error';
 import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
+import { WorksheetView } from './worksheet_view';
 import { recordWorksheetOpened } from '../shell/recent_worksheets';
 
 export function WorksheetPage() {
@@ -48,10 +47,7 @@ export function WorksheetPage() {
   return (
     <section aria-labelledby="worksheet-heading">
       <h2 id="worksheet-heading">{query.data.name}</h2>
-      <Alert role="note">
-        <Info aria-hidden="true" />
-        <AlertDescription>The worksheet grid is coming soon.</AlertDescription>
-      </Alert>
+      <WorksheetView worksheet={query.data} />
     </section>
   );
 }
