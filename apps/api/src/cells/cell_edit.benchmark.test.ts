@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { recordResult } from '@demandpro/bench';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app';
@@ -175,6 +176,11 @@ describe.skipIf(!enabled || database === undefined)('cell edit benchmark', () =>
     }
     const result = p95(samples);
     console.info(`leaf edit p95 ${result.toFixed(1)} ms over ${samples.length} edits`);
+    recordResult(
+      'leaf_edit_p95',
+      result,
+      `${samples.length} edits, ${leafCells} leaf cells in the cube`,
+    );
     expect(result).toBeLessThanOrEqual(LEAF_EDIT_P95_BUDGET_MS);
   });
 
@@ -204,6 +210,7 @@ describe.skipIf(!enabled || database === undefined)('cell edit benchmark', () =>
         .map((s) => s.toFixed(0))
         .join(', ')} ms`,
     );
+    recordResult('spread_500k_p95', result, `${leafCells} leaf cells, ${samples.length} edits`);
     expect(result).toBeLessThanOrEqual(SPREAD_500K_P95_BUDGET_MS);
   });
 });

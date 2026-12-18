@@ -17,6 +17,9 @@
       "path": "./tools/datagen"
     },
     {
+      "path": "./tools/bench"
+    },
+    {
       "path": "./tools/importer"
     },
     {

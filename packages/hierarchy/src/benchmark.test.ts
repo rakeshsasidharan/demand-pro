@@ -1,3 +1,4 @@
+import { recordResult } from '@demandpro/bench';
 import { describe, expect, it } from 'vitest';
 import {
   buildDimensionIndex,
@@ -114,7 +115,9 @@ bench('benchmark: row projection at scale', () => {
     const { input } = scenario();
     const rows = projectRows(input); // warm up
     expect(rows.length).toBeGreaterThan(300_000);
-    expect(best(5, () => projectRows(input))).toBeLessThanOrEqual(75);
+    const elapsed = best(5, () => projectRows(input));
+    recordResult('row_projection', elapsed, `${rows.length} rows, best of 5`);
+    expect(elapsed).toBeLessThanOrEqual(75);
   });
 
   it('updates a single toggle on that layout within one frame (16 ms)', () => {

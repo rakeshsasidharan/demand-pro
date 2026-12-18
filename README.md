@@ -69,6 +69,7 @@ data and leave stored values alone.
 | `pnpm test`         | Runs every Vitest project once                                     |
 | `pnpm test:watch`   | Runs Vitest in watch mode                                          |
 | `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)                |
+| `pnpm e2e:bench`    | Runs the browser performance budgets                               |
 | `pnpm e2e`          | Builds the web app and runs the Playwright browser tests           |
 | `pnpm build`        | Type-checks, then runs each package's `build` script               |
 | `pnpm dev`          | Runs each package's `dev` script in parallel                       |
@@ -76,6 +77,15 @@ data and leave stored values alone.
 | `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume             |
 | `pnpm db:migrate`   | Applies the database migrations to `DATABASE_URL` (default: local) |
 | `pnpm db:seed`      | Loads the demo model into the local database                       |
+
+## Performance benchmarks
+
+Every budget of tech spec section 12 is measured by `tools/bench`. `pnpm test:bench` (needs PostgreSQL, see
+Database) runs the server and library benchmarks, `pnpm e2e:bench` the browser ones; both append to
+`bench-results/results.jsonl`. `pnpm --filter @demandpro/bench report` writes `design/benchmark-report.md` from them and
+`pnpm --filter @demandpro/bench check` fails on a budget miss or a result more than 25% worse than
+`tools/bench/baseline.json` (empty until the first nightly run; commit its numbers with
+`pnpm --filter @demandpro/bench baseline`). The nightly workflow runs all of this.
 
 ## Browser tests
 

@@ -37,6 +37,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@demandpro/bench": "workspace:*",
     "@testcontainers/postgresql": "^12.2.2",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^22.20.7",

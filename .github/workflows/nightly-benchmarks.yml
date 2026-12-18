@@ -1,0 +1,81 @@
+name: Nightly benchmarks
+
+# Measures every performance budget of tech spec section 12 (tools/bench), fails when one is
+# exceeded or a result is more than 25% worse than tools/bench/baseline.json, and uploads
+# design/benchmark-report.md as an artifact. Run it by hand after a performance change, then
+# commit the regenerated report (and the baseline, when the numbers moved on purpose).
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-benchmarks
+  cancel-in-progress: false
+
+jobs:
+  benchmarks:
+    name: Budgets and regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: demandpro
+          POSTGRES_USER: demandpro
+          POSTGRES_PASSWORD: demandpro_local
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U demandpro -d demandpro"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DEMANDPRO_BENCH: '1'
+      DEMANDPRO_TEST_DATABASE_URL: postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Server and library benchmarks
+        run: pnpm test:bench
+
+      - name: Install Chromium and its system libraries
+        run: pnpm --filter @demandpro/web exec playwright install --with-deps chromium
+
+      - name: Client benchmarks
+        run: pnpm --filter @demandpro/web e2e:bench
+
+      - name: Write the report
+        if: always()
+        run: pnpm --filter @demandpro/bench report
+
+      - name: Upload the report and raw results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-report
+          path: |
+            design/benchmark-report.md
+            bench-results/results.jsonl
+
+      - name: Check budgets and regressions
+        run: pnpm --filter @demandpro/bench check --require-all

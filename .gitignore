@@ -28,3 +28,6 @@ cdk.out/
 
 # Local mode import uploads
 .local/
+
+# Benchmark output
+bench-results/
