@@ -7,7 +7,7 @@ import type {
   TimeColumn,
 } from '@demandpro/hierarchy';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
-import { formatMeasureValue } from '../../format/number_format';
+import { formatMeasureValue, userLocale } from '../../format/number_format';
 import type { CellCache } from '../cell_cache';
 import type { CellAddress, InteractionStore } from '../interaction_store';
 import type { WorksheetController } from '../worksheet_controller';
@@ -38,6 +38,8 @@ export interface WorksheetGridViewProps {
   readonly measures: ReadonlyMap<string, GridMeasure>;
   /** Periods that are fully closed (D13); their cells use the locked style. */
   readonly closedPeriodIds?: ReadonlySet<string>;
+  /** The locale of the numbers; defaults to the browser's. */
+  readonly locale?: string;
 }
 
 /**
@@ -55,6 +57,7 @@ export function WorksheetGridView({
   timeIndex,
   measures,
   closedPeriodIds,
+  locale = userLocale(),
 }: WorksheetGridViewProps) {
   const model = useSyncExternalStore(
     useCallback((listener) => controller.subscribe(listener), [controller]),
@@ -125,7 +128,7 @@ export function WorksheetGridView({
         return undefined;
       }
       return {
-        text: formatMeasureValue(cached.value, measure.numberFormat),
+        text: formatMeasureValue(cached.value, measure.numberFormat, locale),
         isNull: cached.value === null,
         editable: cached.meta.editable,
         reason:
@@ -135,7 +138,16 @@ export function WorksheetGridView({
         rejection: undefined,
       };
     };
-  }, [cache, cellsVersion, closedPeriodIds, isAggregatePath, measures, scenarioId, slicers]);
+  }, [
+    cache,
+    cellsVersion,
+    closedPeriodIds,
+    isAggregatePath,
+    locale,
+    measures,
+    scenarioId,
+    slicers,
+  ]);
 
   return (
     <WorksheetGrid
