@@ -428,6 +428,9 @@ export function WorksheetGrid({
             if (row === undefined) {
               return null;
             }
+            // Shared by every cell of the row, so built once per row, not once per cell (#127).
+            const measureName = row.kind === 'measure' ? labels.measureName(row.measureId) : '';
+            const pathName = row.kind === 'measure' ? labels.pathName(row.path) : '';
             return (
               <div
                 key={row.key}
@@ -460,8 +463,8 @@ export function WorksheetGrid({
                           rowIndex={virtualRow.index}
                           columnIndex={virtualColumn.index}
                           name={cellName({
-                            measure: labels.measureName(row.measureId),
-                            path: labels.pathName(row.path),
+                            measure: measureName,
+                            path: pathName,
                             period: labels.periodName(column),
                             value: cell?.text,
                             editable: cell?.editable ?? false,
