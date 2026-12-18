@@ -14,7 +14,17 @@ import {
 } from '../api_fixtures';
 import { createWorksheetRuntime } from '../runtime';
 import { createMemoryStorage } from '../storage';
+import { formatMeasureValue, userLocale } from '../../format/number_format';
 import { WorksheetGridView, NOT_EDITABLE_REASONS } from './worksheet_grid_view';
+
+vi.mock('../../format/number_format', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../format/number_format')>();
+  return {
+    ...actual,
+    userLocale: vi.fn(actual.userLocale),
+    formatMeasureValue: vi.fn(actual.formatMeasureValue),
+  };
+});
 
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
@@ -134,6 +144,51 @@ describe('WorksheetGridView', () => {
     // Quarters are leaves in the fixture, so there is nothing to expand; the headers still show.
     expect(screen.getByRole('columnheader', { name: 'Q1 2026' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Expand Q1/ })).toBeNull();
+  });
+
+  it('resolves the browser locale once per mounted view, not on every render', async () => {
+    vi.mocked(userLocale).mockClear();
+    const { runtime } = mount();
+    await screen.findAllByRole('gridcell', { name: /: 200\.00, editable$/ });
+    await act(async () => {
+      const laptops = runtime.controller
+        .getViewModel()
+        .rows.find((r) => r.kind === 'member' && r.memberId === 'p-laptops')!;
+      runtime.controller.toggleMember(laptops.path);
+    });
+    await screen.findAllByText('n/a');
+    expect(userLocale).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not rebuild unchanged cells when the grid repaints', async () => {
+    const { runtime } = mount();
+    await screen.findAllByRole('gridcell', { name: /: 200\.00, editable$/ });
+    vi.mocked(formatMeasureValue).mockClear();
+    // Selecting a cell repaints the grid without changing any cached value.
+    const row = runtime.controller.getViewModel().rows.find((r) => r.kind === 'measure')!;
+    act(() => runtime.interaction.getState().selectCell({ rowKey: row.key, columnKey: 't:q2' }));
+    expect(await screen.findByRole('gridcell', { selected: true })).toBeInTheDocument();
+    expect(formatMeasureValue).not.toHaveBeenCalled();
+  });
+
+  it('builds only the newly arrived cells when the cache notifies', async () => {
+    const { runtime } = mount();
+    await screen.findAllByRole('gridcell', { name: /: 200\.00, editable$/ });
+    // A cell's accessible name identifies it (measure, member path, period).
+    const names = () => new Set(screen.getAllByRole('gridcell').map((cell) => cell.ariaLabel));
+    const before = names();
+    vi.mocked(formatMeasureValue).mockClear();
+    await act(async () => {
+      const laptops = runtime.controller
+        .getViewModel()
+        .rows.find((r) => r.kind === 'member' && r.memberId === 'p-laptops')!;
+      runtime.controller.toggleMember(laptops.path);
+    });
+    await waitFor(() => expect(screen.queryAllByRole('gridcell', { busy: true })).toHaveLength(0));
+    const added = [...names()].filter((name) => !before.has(name));
+    expect(added.length).toBeGreaterThan(0);
+    // Cells still on screen are reused; only the ones that just arrived are formatted.
+    expect(formatMeasureValue).toHaveBeenCalledTimes(added.length);
   });
 
   it('selects a clicked cell in the interaction store and focuses it', async () => {

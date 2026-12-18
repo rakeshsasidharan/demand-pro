@@ -7,8 +7,8 @@ import type {
   TimeColumn,
 } from '@demandpro/hierarchy';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
-import { formatMeasureValue, userLocale } from '../../format/number_format';
-import type { CellCache } from '../cell_cache';
+import { DEFAULT_LOCALE, formatMeasureValue, userLocale } from '../../format/number_format';
+import type { CachedCell, CellCache } from '../cell_cache';
 import type { CellAddress, InteractionStore } from '../interaction_store';
 import type { WorksheetController } from '../worksheet_controller';
 import { WorksheetGrid, type GridCell, type GridLabels } from './worksheet_grid';
@@ -20,6 +20,30 @@ export const NOT_EDITABLE_REASONS: Readonly<Record<NotEditableReason, string>> =
   level_not_editable: 'This measure cannot be edited at this level',
   not_spreadable: 'This value cannot be spread to the cells below',
 };
+
+/**
+ * Display cells by cached cell and column key. Cache entries are immutable (a new value is a new
+ * entry), so a display cell stays valid until its entry is replaced, and entries the cache drops
+ * are released with it.
+ */
+class DisplayCellCache {
+  private readonly cells = new WeakMap<CachedCell, Map<string, GridCell>>();
+
+  /** The display cell of `cached` in a column, built with `build` the first time. */
+  get(cached: CachedCell, columnKey: string, build: () => GridCell): GridCell {
+    let byColumn = this.cells.get(cached);
+    if (byColumn === undefined) {
+      byColumn = new Map();
+      this.cells.set(cached, byColumn);
+    }
+    let cell = byColumn.get(columnKey);
+    if (cell === undefined) {
+      cell = build();
+      byColumn.set(columnKey, cell);
+    }
+    return cell;
+  }
+}
 
 export interface GridMeasure {
   readonly name: string;
@@ -57,8 +81,12 @@ export function WorksheetGridView({
   timeIndex,
   measures,
   closedPeriodIds,
-  locale = userLocale(),
+  locale: localeProp,
 }: WorksheetGridViewProps) {
+  // The browser's locale is resolved once per mounted view: `userLocale` asks Intl which
+  // locales it supports, which is too slow to repeat on every scroll frame (#127).
+  const [browserLocale] = useState(() => (localeProp === undefined ? userLocale() : undefined));
+  const locale = localeProp ?? browserLocale ?? DEFAULT_LOCALE;
   const model = useSyncExternalStore(
     useCallback((listener) => controller.subscribe(listener), [controller]),
     () => controller.getViewModel(),
@@ -114,9 +142,20 @@ export function WorksheetGridView({
 
   const scenarioId = model.scenarioId;
   const slicers = model.slicers;
+  // Display cells are reused until their cached cell is replaced, so a cache notification only
+  // builds the cells that arrived (#127). The column key is part of the key because a period
+  // total and its period share an entry but differ in style. Anything else a display cell
+  // depends on starts a fresh cache.
+  const displayCells = useMemo(() => {
+    void measures;
+    void locale;
+    void closedPeriodIds;
+    void isAggregatePath;
+    return new DisplayCellCache();
+  }, [measures, locale, closedPeriodIds, isAggregatePath]);
   const cellAt = useMemo(() => {
     // `cellsVersion` is a dependency on purpose: a new function makes the grid repaint whenever
-    // the cache changed.
+    // the cache changed. Unchanged cells come back from `displayCells` as the same objects.
     void cellsVersion;
     return (row: MeasureRow, column: TimeColumn): GridCell | undefined => {
       if (scenarioId === undefined) {
@@ -127,7 +166,7 @@ export function WorksheetGridView({
       if (cached === undefined || measure === undefined) {
         return undefined;
       }
-      return {
+      return displayCells.get(cached, column.key, () => ({
         text: formatMeasureValue(cached.value, measure.numberFormat, locale),
         isNull: cached.value === null,
         editable: cached.meta.editable,
@@ -136,12 +175,13 @@ export function WorksheetGridView({
         aggregate: column.kind === 'total' || column.hasChildren || isAggregatePath(row.path),
         locked: closedPeriodIds?.has(column.periodId) ?? false,
         rejection: undefined,
-      };
+      }));
     };
   }, [
     cache,
     cellsVersion,
     closedPeriodIds,
+    displayCells,
     isAggregatePath,
     locale,
     measures,

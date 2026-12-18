@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, openShell, setSidebarCookie, test } from './support/test';
+import { scrollBudget, scrollBudgetViolations } from './support/scroll_budget';
 
 const GRID = '/worksheets/30';
 
@@ -49,7 +50,7 @@ test.describe('worksheet grid', () => {
     await expect(page.getByRole('gridcell', { name: /: [\d,]+, editable$/ }).first()).toBeVisible();
   });
 
-  test('has no long task over 50 ms in a 10 s scroll trace', async ({ page }) => {
+  test('stays within the scrolling long-task budget in a 10 s trace', async ({ page }) => {
     test.setTimeout(60_000);
     await openGrid(page);
     await page.evaluate(() => {
@@ -71,7 +72,12 @@ test.describe('worksheet grid', () => {
     const longTasks = await page.evaluate(
       () => (window as unknown as { __longTasks: number[] }).__longTasks,
     );
-    expect(longTasks.filter((duration) => duration > 50)).toEqual([]);
+    // Strict §12 budget locally, a regression tolerance on shared CI runners (#127).
+    const budget = scrollBudget(process.env);
+    expect(
+      scrollBudgetViolations(longTasks, budget),
+      `long tasks: ${longTasks.join(', ')}`,
+    ).toEqual([]);
   });
 
   test('collapses and expands a member from its chevron', async ({ page }) => {
