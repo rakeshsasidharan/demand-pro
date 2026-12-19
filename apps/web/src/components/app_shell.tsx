@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { useEndpoints } from '../api/api_context';
 import {
@@ -17,6 +17,7 @@ import { MODEL_KEY } from '../admin/use_admin_mutation';
 import { browserNavigation } from '../shell/browser_navigation';
 import { breadcrumbsFor, type CrumbNames } from '../shell/breadcrumbs';
 import { PageActionsProvider, PageActionsSlot } from '../shell/page_actions';
+import { readSidebarCookie } from '../shell/sidebar_cookie';
 import { AppSidebar } from './app_sidebar';
 
 /** Where the browser goes after signing out; the auth Lambda redirects here too. */
@@ -56,6 +57,7 @@ export function AppShell() {
   const { pathname } = useLocation();
   const names = useCrumbNames(pathname);
   const crumbs = breadcrumbsFor(pathname, names);
+  const [sidebarOpen] = useState(readSidebarCookie);
 
   function signOut(): void {
     void endpoints
@@ -66,9 +68,10 @@ export function AppShell() {
 
   return (
     <TooltipProvider>
-      <SidebarProvider>
+      <SidebarProvider defaultOpen={sidebarOpen}>
         <AppSidebar onSignOut={signOut} />
-        <SidebarInset>
+        {/* The registry SidebarInset is the main landmark; the top bar sits inside it. */}
+        <SidebarInset aria-label="Demand planning workspace">
           <PageActionsProvider>
             <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-4">
               <SidebarTrigger className="-ml-1" />
@@ -93,9 +96,9 @@ export function AppShell() {
               </Breadcrumb>
               <PageActionsSlot className="ml-auto flex items-center gap-2" />
             </header>
-            <main aria-label="Demand planning workspace" className="page-content flex-1 p-4">
+            <div className="page-content flex-1 p-4">
               <Outlet />
-            </main>
+            </div>
           </PageActionsProvider>
         </SidebarInset>
       </SidebarProvider>

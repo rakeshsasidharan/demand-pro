@@ -43,9 +43,14 @@ describe('app shell navigation', () => {
 
   it('highlights the current admin page, including scenarios under Worksheets & scenarios', async () => {
     renderApp({ route: '/admin/scenarios', routes: SESSION(ADMIN) });
-    const link = await screen.findByRole('link', { name: 'Worksheets & scenarios' });
+    // The breadcrumb's current page is also a link (role="link"), so look in the sidebar only.
+    const link = await within(
+      await screen.findByRole('navigation', { name: 'Primary' }),
+    ).findByRole('link', { name: 'Worksheets & scenarios' });
     expect(link).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Cubes' })).not.toHaveAttribute('aria-current');
+    expect(within(sidebar()).getByRole('link', { name: 'Cubes' })).not.toHaveAttribute(
+      'aria-current',
+    );
   });
 
   it('shows the breadcrumb of the current route', async () => {

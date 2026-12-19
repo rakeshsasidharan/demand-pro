@@ -22,8 +22,9 @@ test.describe('keyboard', () => {
     expect(order.slice(0, 3)).toEqual(['DemandPro dev', 'Worksheets', 'All worksheets']);
     expect(order).toContain('Dimensions');
     expect(order).toContain('A ada@example.test Admin');
-    expect(order).toContain('Toggle sidebar');
-    expect(order.indexOf('A ada@example.test Admin')).toBeLessThan(order.indexOf('Toggle sidebar'));
+    // The trigger's screen-reader label comes from the shadcn registry.
+    expect(order).toContain('Toggle Sidebar');
+    expect(order.indexOf('A ada@example.test Admin')).toBeLessThan(order.indexOf('Toggle Sidebar'));
   });
 
   test('keeps a visible focus ring on the sidebar items and the trigger', async ({ page }) => {

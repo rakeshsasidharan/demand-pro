@@ -162,8 +162,11 @@ test.describe('breadcrumb', () => {
     await openShell(page, '/worksheets/7');
     const crumbs = page.getByRole('navigation', { name: 'breadcrumb' });
     await expect(crumbs.getByRole('link', { name: 'Worksheets' })).toHaveAttribute('href', '/');
-    await expect(crumbs.getByRole('link', { name: 'Demand review' })).toHaveCount(0);
-    await expect(crumbs.getByText('Demand review')).toHaveAttribute('aria-current', 'page');
+    // The registry marks the current page as a disabled link with no href, so it cannot be followed.
+    const current = crumbs.getByRole('link', { name: 'Demand review' });
+    await expect(current).toHaveAttribute('aria-current', 'page');
+    await expect(current).toHaveAttribute('aria-disabled', 'true');
+    await expect(current).not.toHaveAttribute('href');
   });
 
   test('shows section and page on an admin route', async ({ page }) => {
@@ -176,7 +179,8 @@ test.describe('breadcrumb', () => {
   test('the worksheet list is the home page and lists the worksheets', async ({ page }) => {
     await openShell(page);
     await expect(page.getByRole('heading', { name: 'Worksheets', level: 2 })).toBeVisible();
-    await expect(page.getByRole('main').getByRole('link')).toHaveText([
+    // The main landmark also holds the top bar, so read the links of the list itself.
+    await expect(page.getByRole('region', { name: 'Worksheets' }).getByRole('link')).toHaveText([
       'Demand review',
       'Weekly supply plan',
     ]);
@@ -194,7 +198,7 @@ test.describe('below 768 px', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
     await trigger(page).click();
-    const sheet = page.getByRole('dialog', { name: 'Navigation' });
+    const sheet = page.getByRole('dialog', { name: 'Sidebar' });
     await expect(sheet).toBeVisible();
     expect((await box(sheet)).width).toBe(288);
     await sheet.getByRole('link', { name: 'Dimensions' }).click();

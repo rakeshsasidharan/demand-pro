@@ -40,7 +40,7 @@ export function RowActions({ name, actions }: RowActionsProps) {
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label={label}>
+            <Button variant="ghost" size="icon-sm" aria-label={label}>
               <MoreHorizontalIcon aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
