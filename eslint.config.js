@@ -167,6 +167,14 @@ export default defineConfig(
     rules: reactHooks.configs.recommended.rules,
   },
   {
+    // Registry code is re-pulled with the shadcn CLI, never edited (UI spec §10.1). The
+    // sidebar's menu skeleton picks a random width once per mount, which the purity rule refuses.
+    files: ['apps/web/src/components/ui/**'],
+    rules: {
+      'react-hooks/purity': 'off',
+    },
+  },
+  {
     files: ['apps/web/src/**/*.{ts,tsx}'],
     ignores: ['apps/web/src/components/ui/**', 'apps/web/src/grid/**'],
     rules: {

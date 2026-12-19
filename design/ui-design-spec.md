@@ -356,7 +356,19 @@ one scale, and nothing overlaps or wraps by accident.
 - **Every UI component comes from the shadcn/ui registry.** It is added with the shadcn CLI
   (`npx shadcn@latest add <name>`, style `new-york`) into `apps/web/src/components/ui/`. The
   only edit allowed is the repo's snake_case file name and formatting. Upstream updates are
-  re-pulled with the CLI, never edited by hand.
+  re-pulled with the CLI, never edited by hand. When re-pulling (#130), keep these and nothing
+  else:
+  - `sonner.tsx` reads the theme from `@/theme/use_theme` instead of `next-themes`; the app has
+    its own theme provider (§6). The two changed lines carry a comment.
+  - `sidebar.tsx` imports the repo's `@/hooks/use_mobile`; the CLI's `use-mobile.ts` copy is
+    deleted, not kept.
+  - Revert any change the CLI makes to `globals.css`: the theme tokens live in
+    `src/styles/theme.css` (§6.1).
+  - App code supplies what the registry leaves to it. The shell reads the `sidebar_state`
+    cookie and passes it to `SidebarProvider` as `defaultOpen`, and `SidebarInset` is the
+    labelled main landmark.
+  - ESLint turns `react-hooks/purity` off for `components/ui/`, because the sidebar's menu
+    skeleton picks a random width on each mount.
 - **No other component libraries.** Use no MUI, Mantine, Chakra, Ant, React Aria, Headless UI
   or other date picker or select libraries. Allowed non-component packages are the ones shadcn
   itself builds on or recommends:
