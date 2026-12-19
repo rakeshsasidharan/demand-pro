@@ -1,211 +1,204 @@
-import { CopyScenarioSchema, CreateScenarioSchema, type ReadScenario } from '@demandpro/domain';
+import type { ReadScenario } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { GitBranchIcon, PlusIcon } from 'lucide-react';
+import { useState } from 'react';
+import { toast } from 'sonner';
 import { useEndpoints } from '../api/api_context';
+import { CodeBadge } from '../components/code_badge';
+import { ConfirmDialog } from '../components/confirm_dialog';
+import { DataTable, type DataTableColumn } from '../components/data_table';
 import { ErrorPage } from '../components/error_page';
+import { PageContainer } from '../components/page_container';
+import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
+import { RowActions, type RowAction } from '../components/row_actions';
 import { MutationError } from './blocking_errors';
+import { CopyScenarioDialog, NewScenarioDialog, RenameScenarioDialog } from './scenario_dialogs';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 
-/** `/admin/scenarios`: create, copy from another scenario, archive and restore. */
+type Open =
+  | {
+      kind: 'rename' | 'copy' | 'archive';
+      scenario: ReadScenario;
+      trigger: HTMLButtonElement | null;
+    }
+  | undefined;
+
+const COLUMNS: readonly DataTableColumn<ReadScenario>[] = [
+  {
+    id: 'code',
+    header: 'Code',
+    value: (scenario) => scenario.code,
+    cell: (scenario) => <CodeBadge code={scenario.code} />,
+  },
+  {
+    id: 'status',
+    header: 'Status',
+    value: (scenario) => (scenario.status === 'archived' ? 'Archived' : 'Active'),
+    cell: (scenario) => (
+      <span className="flex items-center gap-2">
+        {scenario.isDefault ? <Badge variant="secondary">Default</Badge> : null}
+        <Badge variant="outline">{scenario.status === 'archived' ? 'Archived' : 'Active'}</Badge>
+      </span>
+    ),
+  },
+];
+
+/**
+ * `/admin/scenarios` (UI spec §10.10): every scenario in a `DataTable`. "New scenario", Rename and
+ * Copy open a `Dialog`; archiving goes through `ConfirmDialog`.
+ */
 export function ScenariosPage() {
   const endpoints = useEndpoints();
+  const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState<Open>();
   const query = useQuery({ queryKey: MODEL_KEY, queryFn: ({ signal }) => endpoints.model(signal) });
-  const [copying, setCopying] = useState<ReadScenario | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
   const update = useAdminMutation(
     (input: { id: string; body: { status?: 'active' | 'archived'; isDefault?: true } }) =>
       endpoints.admin.updateScenario(input.id, input.body),
   );
   if (query.isPending) {
-    return <PageSkeleton label="Loading scenarios" />;
+    return (
+      <PageContainer>
+        <PageSkeleton label="Loading scenarios" />
+      </PageContainer>
+    );
   }
   if (query.isError) {
     return (
-      <ErrorPage
-        title="Scenarios could not be loaded"
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        retrying={query.isFetching}
-      />
+      <PageContainer>
+        <ErrorPage
+          title="Scenarios could not be loaded"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          retrying={query.isFetching}
+        />
+      </PageContainer>
     );
   }
-  const scenarios = query.data.scenarios;
-  return (
-    <section aria-labelledby="scenarios-heading">
-      <p>
-        <Link to="/admin">Model administration</Link>
-      </p>
-      <h2 id="scenarios-heading">Scenarios</h2>
-      <p>
-        Every value belongs to a scenario. The selector on a worksheet appears once there is more
-        than one active scenario.
-      </p>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">Name</TableHead>
-            <TableHead scope="col">Code</TableHead>
-            <TableHead scope="col">Status</TableHead>
-            <TableHead scope="col">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {scenarios.map((scenario) => (
-            <TableRow key={scenario.id}>
-              <TableHead scope="row">
-                {scenario.name}
-                {scenario.isDefault ? ' (default)' : ''}
-              </TableHead>
-              <TableCell>{scenario.code}</TableCell>
-              <TableCell>{scenario.status === 'archived' ? 'Archived' : 'Active'}</TableCell>
-              <TableCell className="row-inline">
-                <Button
-                  type="button"
-                  onClick={() => {
-                    update.reset();
-                    setCopying(scenario);
-                  }}
-                >
-                  Copy {scenario.name}
-                </Button>
-                {scenario.status === 'active' ? (
-                  <Button
-                    type="button"
-                    disabled={update.isPending || scenario.isDefault}
-                    title={
-                      scenario.isDefault ? 'The default scenario cannot be archived' : undefined
-                    }
-                    onClick={() => update.mutate({ id: scenario.id, body: { status: 'archived' } })}
-                  >
-                    Archive {scenario.name}
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    disabled={update.isPending}
-                    onClick={() => update.mutate({ id: scenario.id, body: { status: 'active' } })}
-                  >
-                    Restore {scenario.name}
-                  </Button>
-                )}
-                {scenario.isDefault || scenario.status === 'archived' ? null : (
-                  <Button
-                    type="button"
-                    disabled={update.isPending}
-                    onClick={() => update.mutate({ id: scenario.id, body: { isDefault: true } })}
-                  >
-                    Make {scenario.name} the default
-                  </Button>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      <MutationError error={update.error} />
-      <ScenarioForm
-        key={copying?.id ?? 'new'}
-        {...(copying === undefined ? {} : { source: copying })}
-        onCancel={() => setCopying(undefined)}
-        onDone={(message) => {
-          setNotice(message);
-          setCopying(undefined);
-        }}
-      />
-      {notice === undefined ? null : <p role="status">{notice}</p>}
-    </section>
-  );
-}
 
-function ScenarioForm({
-  source,
-  onDone,
-  onCancel,
-}: {
-  source?: ReadScenario;
-  onDone: (message: string) => void;
-  onCancel: () => void;
-}) {
-  const endpoints = useEndpoints();
-  const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [problems, setProblems] = useState<string[]>([]);
-  const save = useAdminMutation((body: { code: string; name: string }) =>
-    source === undefined
-      ? endpoints.admin.createScenario(body)
-      : endpoints.admin.copyScenario(source.id, body),
-  );
-  const heading = source === undefined ? 'New scenario' : `Copy ${source.name}`;
-
-  function submit(event: FormEvent): void {
-    event.preventDefault();
-    const parsed = (source === undefined ? CreateScenarioSchema : CopyScenarioSchema).safeParse({
-      code,
-      name,
-    });
-    if (!parsed.success) {
-      setProblems(parsed.error.issues.map((issue) => `${issue.path.join(' ')}: ${issue.message}`));
-      return;
-    }
-    setProblems([]);
-    save.mutate(parsed.data, {
-      onSuccess: () => {
-        setCode('');
-        setName('');
-        onDone(
-          `Scenario “${parsed.data.name}” ${source === undefined ? 'created' : `created with the values of ${source.name}`}.`,
-        );
+  function actionsFor(scenario: ReadScenario): RowAction[] {
+    const actions: RowAction[] = [
+      {
+        label: 'Rename',
+        onSelect: (trigger) => {
+          update.reset();
+          setOpen({ kind: 'rename', scenario, trigger });
+        },
       },
-    });
+      {
+        label: 'Copy',
+        onSelect: (trigger) => {
+          update.reset();
+          setOpen({ kind: 'copy', scenario, trigger });
+        },
+      },
+    ];
+    if (scenario.status === 'active' && !scenario.isDefault) {
+      actions.push({
+        label: 'Make default',
+        disabled: update.isPending,
+        onSelect: () => {
+          update.reset();
+          update.mutate({ id: scenario.id, body: { isDefault: true } });
+        },
+      });
+    }
+    if (scenario.status === 'archived') {
+      actions.push({
+        label: 'Restore',
+        disabled: update.isPending,
+        onSelect: () => {
+          update.reset();
+          update.mutate({ id: scenario.id, body: { status: 'active' } });
+        },
+      });
+    } else {
+      actions.push({
+        label: scenario.isDefault ? 'Archive (the default cannot be archived)' : 'Archive',
+        destructive: true,
+        disabled: scenario.isDefault,
+        onSelect: (trigger) => {
+          update.reset();
+          setOpen({ kind: 'archive', scenario, trigger });
+        },
+      });
+    }
+    return actions;
   }
 
+  const newScenario = (
+    <Button onClick={() => setCreating(true)}>
+      <PlusIcon aria-hidden="true" />
+      New scenario
+    </Button>
+  );
+  const close = (next: boolean): void => setOpen(next ? open : undefined);
   return (
-    <form onSubmit={submit} className="form-stack" aria-label={heading}>
-      <h3>{heading}</h3>
-      {source === undefined ? null : (
-        <p>
-          The copy starts with exactly the values of {source.name}. Later edits do not affect either
-          one.
-        </p>
-      )}
-      <label>
-        Scenario code
-        <Input value={code} onChange={(event) => setCode(event.target.value)} />
-      </label>
-      <label>
-        Scenario name
-        <Input value={name} onChange={(event) => setName(event.target.value)} />
-      </label>
-      {problems.length > 0 ? (
-        <ul role="alert" aria-label="Form problems">
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
+    <PageContainer>
+      <PageHeader
+        title="Scenarios"
+        description="Every value belongs to a scenario. A selector appears once two are active."
+        actions={newScenario}
+      />
+      {open?.kind === 'archive' ? null : <MutationError error={update.error} />}
+      <DataTable
+        label="Scenarios"
+        data={query.data.scenarios}
+        getRowId={(scenario) => scenario.id}
+        name={{ header: 'Name', value: (scenario) => scenario.name }}
+        columns={COLUMNS}
+        actions={(scenario) => <RowActions name={scenario.name} actions={actionsFor(scenario)} />}
+        empty={{
+          icon: <GitBranchIcon aria-hidden="true" />,
+          title: 'No scenarios yet',
+          description: 'Create a scenario to hold a set of values, such as a baseline plan.',
+          action: newScenario,
+        }}
+      />
+      <NewScenarioDialog open={creating} onOpenChange={setCreating} />
+      {open?.kind === 'rename' ? (
+        <RenameScenarioDialog
+          scenario={open.scenario}
+          open
+          returnFocus={open.trigger}
+          onOpenChange={close}
+        />
       ) : null}
-      <MutationError error={save.error} />
-      <div className="row-inline">
-        <Button type="submit" disabled={save.isPending}>
-          {source === undefined ? 'Create scenario' : 'Create copy'}
-        </Button>
-        {source === undefined ? null : (
-          <Button variant="outline" type="button" onClick={onCancel}>
-            Cancel copy
-          </Button>
-        )}
-      </div>
-    </form>
+      {open?.kind === 'copy' ? (
+        <CopyScenarioDialog
+          source={open.scenario}
+          open
+          returnFocus={open.trigger}
+          onOpenChange={close}
+        />
+      ) : null}
+      {open?.kind === 'archive' ? (
+        <ConfirmDialog
+          open
+          onOpenChange={close}
+          title={`Archive scenario ${open.scenario.name}?`}
+          description={`${open.scenario.name} is hidden from the scenario selector on worksheets. Its values are kept, and you can restore it at any time.`}
+          confirmLabel="Archive scenario"
+          destructive={false}
+          returnFocus={open.trigger}
+          pending={update.isPending}
+          alert={<MutationError error={update.error} />}
+          onConfirm={() =>
+            update.mutate(
+              { id: open.scenario.id, body: { status: 'archived' } },
+              {
+                onSuccess: () => {
+                  setOpen(undefined);
+                  toast.success(`Scenario ${open.scenario.name} archived`);
+                },
+              },
+            )
+          }
+        />
+      ) : null}
+    </PageContainer>
   );
 }

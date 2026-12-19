@@ -164,8 +164,15 @@ describe('lint fails on warnings', () => {
 describe('shadcn/ui only guard (UI spec §10.1, #116)', () => {
   const PAGE = 'apps/web/src/pages/guard_fixture.tsx';
   const UI_COMPONENT = 'apps/web/src/components/ui/guard_fixture.tsx';
-  const PENDING_PAGE = 'apps/web/src/admin/scenarios_page.tsx';
-  const PENDING_PAGE_WITH_DIALOG = 'apps/web/src/admin/measure_form_page.tsx';
+  // Pages that were exempt until their redesign (#117 to #119) landed.
+  const REDESIGNED_PAGES = [
+    'apps/web/src/admin/cube_detail_page.tsx',
+    'apps/web/src/admin/dimension_detail_page.tsx',
+    'apps/web/src/admin/measure_form_page.tsx',
+    'apps/web/src/admin/scenarios_page.tsx',
+    'apps/web/src/admin/time_page.tsx',
+    'apps/web/src/admin/worksheet_form_page.tsx',
+  ];
 
   const component = (jsx: string) => `export function Fixture() {\n  return (${jsx});\n}\n`;
 
@@ -222,26 +229,17 @@ describe('shadcn/ui only guard (UI spec §10.1, #116)', () => {
     expect(messages).toEqual([]);
   });
 
-  it('lets a page pending redesign keep wrapping labels and legacy utilities', async () => {
-    const messages = await lint(
-      PENDING_PAGE,
-      component('<div className="row-inline"><label>Name <input /></label></div>'),
-    );
+  it.each(REDESIGNED_PAGES)(
+    'holds %s to the whole rule now that its redesign has landed',
+    async (page) => {
+      const messages = await lint(
+        page,
+        component(
+          '<div className="row-inline"><label>Name <input /></label><div role="dialog" /></div>',
+        ),
+      );
 
-    expect(messages).toEqual([]);
-  });
-
-  it('still refuses raw selects and dialogs on a page pending redesign', async () => {
-    const messages = await lint(PENDING_PAGE, component('<><select /><div role="dialog" /></>'));
-
-    expect(ruleIds(messages).filter((id) => id === 'no-restricted-syntax')).toHaveLength(2);
-  });
-
-  it('lets only the listed pages keep their hand-built dialogs, never a raw select', async () => {
-    const dialog = await lint(PENDING_PAGE_WITH_DIALOG, component('<div role="dialog" />'));
-    const select = await lint(PENDING_PAGE_WITH_DIALOG, component('<select />'));
-
-    expect(dialog).toEqual([]);
-    expect(ruleIds(select)).toContain('no-restricted-syntax');
-  });
+      expect(ruleIds(messages).filter((id) => id === 'no-restricted-syntax')).toHaveLength(3);
+    },
+  );
 });

@@ -366,7 +366,7 @@ function CalendarCards({ saved }: { saved: TimeConfiguration | null }) {
           <FormFooter
             submitLabel={saved === null ? 'Generate calendar' : 'Save configuration'}
             pending={save.isPending && !confirming}
-            disabled={!result.ok}
+            submitDisabled={!result.ok}
           />
         </form>
       </Card>
@@ -524,7 +524,7 @@ function ExtendHorizonCard({ saved }: { saved: TimeConfiguration }) {
         <FormFooter
           submitLabel="Extend horizon"
           pending={extend.isPending}
-          disabled={problem !== undefined}
+          submitDisabled={problem !== undefined}
         />
       </form>
     </Card>
@@ -599,7 +599,7 @@ function ClosedThroughCard({ saved }: { saved: TimeConfiguration }) {
         <FormFooter
           submitLabel="Set closed-through date"
           pending={update.isPending && !reopening}
-          disabled={!valid}
+          submitDisabled={!valid}
         />
       </form>
       <ConfirmDialog

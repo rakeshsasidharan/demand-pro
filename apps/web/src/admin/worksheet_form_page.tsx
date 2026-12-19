@@ -1,11 +1,19 @@
-import type { Dimension } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { ExternalLinkIcon, InfoIcon } from 'lucide-react';
+import { useState } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
+import { FormFooter } from '../components/form_footer';
+import { PageContainer } from '../components/page_container';
+import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
+import { RowActions } from '../components/row_actions';
 import { MutationError } from './blocking_errors';
+import { DeleteWorksheetDialog } from './delete_dialogs';
+import { CheckboxField, CheckboxOption, FormSection, SelectField, TextField } from './form_fields';
+import { MissingObject } from './missing_object';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
 import {
   TIME_LEVEL_NAMES,
@@ -18,11 +26,24 @@ import {
   type WorksheetContext,
   type WorksheetDraft,
 } from './worksheet_rules';
-import { WORKSHEETS_KEY } from './worksheets_page';
+import { WORKSHEETS_KEY, worksheetPath } from './worksheets_page';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { FieldLegend, FieldSet } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native_select';
+import { FieldDescription, FieldLegend, FieldSet } from '@/components/ui/field';
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from '@/components/ui/item';
+
+/** What the form edits: the worksheet draft and the level the horizon pickers list. */
+interface WorksheetFormValues extends WorksheetDraft {
+  /** Which time level the first and last period are picked at (1 = Year). */
+  horizonLevel: number;
+}
 
 /** `/admin/worksheets/new` and `/admin/worksheets/:worksheetId`. */
 export function WorksheetFormPage() {
@@ -50,16 +71,22 @@ export function WorksheetFormPage() {
   });
   const queries = [model, worksheets, ...(timeId === undefined ? [] : [periods])];
   if (queries.some((query) => query.isPending)) {
-    return <PageSkeleton label="Loading the worksheet" />;
+    return (
+      <PageContainer width="narrow">
+        <PageSkeleton label="Loading the worksheet" />
+      </PageContainer>
+    );
   }
   const failed = queries.find((query) => query.isError);
   if (failed !== undefined) {
     return (
-      <ErrorPage
-        title="The worksheet could not be loaded"
-        error={failed.error}
-        onRetry={() => queries.forEach((query) => void query.refetch())}
-      />
+      <PageContainer width="narrow">
+        <ErrorPage
+          title="The worksheet could not be loaded"
+          error={failed.error}
+          onRetry={() => queries.forEach((query) => void query.refetch())}
+        />
+      </PageContainer>
     );
   }
   const existing =
@@ -68,10 +95,11 @@ export function WorksheetFormPage() {
       : worksheets.data?.find((candidate) => candidate.id === worksheetId);
   if (worksheetId !== undefined && existing === undefined) {
     return (
-      <section>
-        <h2>Worksheet not found</h2>
-        <Link to="/admin/worksheets">Back to worksheets</Link>
-      </section>
+      <MissingObject
+        title="Worksheet not found"
+        backTo="/admin/worksheets"
+        backLabel="Back to worksheets"
+      />
     );
   }
   return (
@@ -112,13 +140,21 @@ function WorksheetForm({
 }) {
   const endpoints = useEndpoints();
   const navigate = useNavigate();
-  const [draft, setDraft] = useState(initial);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState<{ trigger: HTMLButtonElement | null }>();
   const startLevel = context.periods.find(
     (period) => period.id === initial.startPeriodId,
   )?.levelIndex;
-  const [horizonLevel, setHorizonLevel] = useState(startLevel ?? 3);
-  const set = (patch: Partial<WorksheetDraft>): void => setDraft({ ...draft, ...patch });
+  const form = useForm<WorksheetFormValues>({
+    defaultValues: { ...initial, horizonLevel: startLevel ?? 3 },
+  });
+  const values = useWatch({ control: form.control }) as WorksheetFormValues;
+  const { horizonLevel, ...draft } = values;
+  const { isDirty } = form.formState;
+  const set = (patch: Partial<WorksheetFormValues>): void => {
+    for (const key of Object.keys(patch) as Array<keyof WorksheetFormValues>) {
+      form.setValue(key, patch[key] as never, { shouldDirty: true });
+    }
+  };
   const done = (): void => void navigate('/admin/worksheets');
   const save = useAdminMutation(
     (body: NonNullable<ReturnType<typeof checkWorksheetDraft>['payload']>) =>
@@ -127,15 +163,26 @@ function WorksheetForm({
         : endpoints.admin.updateWorksheet(worksheetId, body),
     { onSuccess: done },
   );
-  const remove = useAdminMutation(() => endpoints.admin.deleteWorksheet(worksheetId ?? ''), {
-    onSuccess: done,
-  });
   const check = checkWorksheetDraft(draft, context);
   const dimensions = planningDimensions(context.dimensions);
   const nameOf = (id: string): string => dimensions.find((d) => d.id === id)?.name ?? id;
-  const dimensionById = (id: string): Dimension | undefined => dimensions.find((d) => d.id === id);
   const measureCubes = new Map(cubes.map((cube) => [cube.id, cube.name]));
   const levelPeriods = context.periods.filter((period) => period.levelIndex === horizonLevel);
+  const timeLevels = TIME_LEVEL_NAMES.map((name, index) => (
+    <option key={name} value={index + 1}>
+      {name}
+    </option>
+  ));
+  const periodOptions = (
+    <>
+      <option value="">Choose a period…</option>
+      {levelPeriods.map((period) => (
+        <option key={period.id} value={period.id}>
+          {period.name} ({period.startDate} to {period.endDate})
+        </option>
+      ))}
+    </>
+  );
 
   function toggleRow(id: string, on: boolean): void {
     if (on) {
@@ -154,276 +201,323 @@ function WorksheetForm({
     }
   }
 
-  function submit(event: FormEvent): void {
-    event.preventDefault();
+  const submit = form.handleSubmit(() => {
     if (check.payload !== undefined) {
       save.mutate(check.payload);
     }
-  }
+  });
 
   return (
-    <section aria-labelledby="worksheet-heading">
-      <p>
-        <Link to="/admin/worksheets">Worksheets</Link>
-      </p>
-      <h2 id="worksheet-heading">
-        {worksheetId === undefined ? 'New worksheet' : `Edit ${initial.name}`}
-      </h2>
-      {worksheetId === undefined ? null : (
-        <p>
-          <Link to={`/worksheets/${encodeURIComponent(worksheetId)}`}>Open this worksheet</Link>
-        </p>
-      )}
-      <form onSubmit={submit} className="form-stack" aria-label="Worksheet definition">
-        <label>
-          Worksheet name
-          <Input value={draft.name} onChange={(event) => set({ name: event.target.value })} />
-        </label>
-
-        <FieldSet>
-          <FieldLegend>Row dimensions (time is always the columns)</FieldLegend>
-          {dimensions.map((dimension) => (
-            <label key={dimension.id}>
-              <input
-                type="checkbox"
-                checked={draft.rowDimensionIds.includes(dimension.id)}
-                onChange={(event) => toggleRow(dimension.id, event.target.checked)}
-              />
-              {dimension.name}
-            </label>
-          ))}
-          {draft.rowDimensionIds.length > 1 ? (
+    <PageContainer width="narrow">
+      <PageHeader
+        title={worksheetId === undefined ? 'New worksheet' : `Edit ${initial.name}`}
+        description={
+          worksheetId === undefined
+            ? 'Choose what the worksheet shows and for which periods.'
+            : 'Changes apply to everyone who opens this worksheet.'
+        }
+        actions={
+          worksheetId === undefined ? undefined : (
             <>
-              <p>Nesting order, outermost first:</p>
-              <ol aria-label="Row nesting order">
-                {draft.rowDimensionIds.map((id, index) => (
-                  <li key={id} className="row-inline">
-                    {nameOf(id)}
-                    <Button
-                      variant="outline"
-                      type="button"
-                      disabled={index === 0}
-                      onClick={() =>
-                        set({ rowDimensionIds: move(draft.rowDimensionIds, index, -1) })
-                      }
-                    >
-                      Move {nameOf(id)} up
-                    </Button>
-                    <Button
-                      variant="outline"
-                      type="button"
-                      disabled={index === draft.rowDimensionIds.length - 1}
-                      onClick={() =>
-                        set({ rowDimensionIds: move(draft.rowDimensionIds, index, 1) })
-                      }
-                    >
-                      Move {nameOf(id)} down
-                    </Button>
-                  </li>
-                ))}
-              </ol>
+              <Button asChild variant="outline">
+                <Link to={worksheetPath({ id: worksheetId })}>
+                  <ExternalLinkIcon aria-hidden="true" />
+                  Open this worksheet
+                </Link>
+              </Button>
+              <RowActions
+                name={initial.name}
+                actions={[
+                  {
+                    label: 'Delete',
+                    destructive: true,
+                    onSelect: (trigger) => setDeleting({ trigger }),
+                  },
+                ]}
+              />
             </>
-          ) : null}
-        </FieldSet>
+          )
+        }
+      />
+      <form
+        onSubmit={(event) => void submit(event)}
+        noValidate
+        aria-label="Worksheet definition"
+        className="flex flex-col gap-6"
+      >
+        <MutationError error={save.error} />
 
-        <FieldSet>
-          <FieldLegend>Slicers (dimensions chosen once for the whole sheet)</FieldLegend>
-          {dimensions
-            .filter((dimension) => !draft.rowDimensionIds.includes(dimension.id))
-            .map((dimension) => (
-              <label key={dimension.id}>
-                <input
-                  type="checkbox"
-                  checked={draft.slicerDimensionIds.includes(dimension.id)}
-                  onChange={(event) =>
-                    set({
-                      slicerDimensionIds: event.target.checked
-                        ? [...draft.slicerDimensionIds, dimension.id]
-                        : draft.slicerDimensionIds.filter((id) => id !== dimension.id),
-                    })
-                  }
-                />
-                {dimension.name}
-              </label>
-            ))}
-        </FieldSet>
+        <FormSection title="General" description="The name planners see in the worksheet list.">
+          <TextField control={form.control} name="name" label="Worksheet name" width="max-w-sm" />
+        </FormSection>
 
-        <FieldSet>
-          <FieldLegend>Measures</FieldLegend>
-          {context.measures.map((measure) => {
-            const notBy = draft.rowDimensionIds.filter((id) =>
-              isNotDimensioned(measure, id, cubes),
-            );
-            return (
-              <div key={measure.id}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.measureIds.includes(measure.id)}
-                    onChange={(event) =>
-                      set({
-                        measureIds: event.target.checked
-                          ? [...draft.measureIds, measure.id]
-                          : draft.measureIds.filter((id) => id !== measure.id),
-                      })
-                    }
+        <FormSection
+          title="Rows and slicers"
+          description="Rows nest the dimensions down the sheet. A slicer fixes a dimension for the whole sheet."
+        >
+          <Controller
+            name="rowDimensionIds"
+            control={form.control}
+            render={({ field }) => (
+              <FieldSet className="min-w-0 gap-3">
+                <FieldLegend variant="label" className="mb-0">
+                  Row dimensions (time is always the columns)
+                </FieldLegend>
+                {dimensions.map((dimension) => (
+                  <CheckboxOption
+                    key={dimension.id}
+                    label={dimension.name}
+                    checked={field.value.includes(dimension.id)}
+                    onCheckedChange={(checked) => toggleRow(dimension.id, checked)}
                   />
-                  {measure.name}{' '}
-                  <span className="text-xs text-muted-foreground">
-                    {measureCubes.get(measure.cubeId)}
-                  </span>
-                </label>
-                {notBy.length > 0 && draft.measureIds.includes(measure.id) ? (
-                  <p className="text-xs text-muted-foreground">
-                    Not by {notBy.map(nameOf).join(', ')}: shown at its higher level under each row
-                    {draft.hideNonDimensionedMeasures ? ', but hidden by the option below' : ''}.
-                  </p>
+                ))}
+              </FieldSet>
+            )}
+          />
+          {draft.rowDimensionIds.length > 1 ? (
+            <FieldSet className="min-w-0 gap-3">
+              <FieldLegend variant="label" className="mb-0">
+                Nesting order, outermost first
+              </FieldLegend>
+              <ItemGroup aria-label="Row nesting order" className="gap-2">
+                {draft.rowDimensionIds.map((id, index) => (
+                  <Item
+                    key={id}
+                    role="listitem"
+                    variant="outline"
+                    size="sm"
+                    className="flex-nowrap"
+                  >
+                    <ItemMedia variant="icon" className="text-xs font-medium tabular-nums">
+                      {index + 1}
+                    </ItemMedia>
+                    <ItemContent className="min-w-0">
+                      <ItemTitle className="w-full min-w-0">
+                        <span className="min-w-0 truncate">{nameOf(id)}</span>
+                      </ItemTitle>
+                    </ItemContent>
+                    <ItemActions>
+                      <RowActions
+                        name={nameOf(id)}
+                        actions={[
+                          {
+                            label: 'Move up',
+                            disabled: index === 0,
+                            onSelect: () =>
+                              set({ rowDimensionIds: move(draft.rowDimensionIds, index, -1) }),
+                          },
+                          {
+                            label: 'Move down',
+                            disabled: index === draft.rowDimensionIds.length - 1,
+                            onSelect: () =>
+                              set({ rowDimensionIds: move(draft.rowDimensionIds, index, 1) }),
+                          },
+                        ]}
+                      />
+                    </ItemActions>
+                  </Item>
+                ))}
+              </ItemGroup>
+            </FieldSet>
+          ) : null}
+          <Controller
+            name="slicerDimensionIds"
+            control={form.control}
+            render={({ field }) => (
+              <FieldSet className="min-w-0 gap-3">
+                <FieldLegend variant="label" className="mb-0">
+                  Slicers (dimensions chosen once for the whole sheet)
+                </FieldLegend>
+                {dimensions.every((dimension) => draft.rowDimensionIds.includes(dimension.id)) ? (
+                  <FieldDescription>Every dimension is already a row.</FieldDescription>
                 ) : null}
-              </div>
-            );
-          })}
-          <label>
-            <input
-              type="checkbox"
-              checked={draft.hideNonDimensionedMeasures}
-              onChange={(event) => set({ hideNonDimensionedMeasures: event.target.checked })}
-            />
-            Hide measures that are not defined over a row dimension
-          </label>
-        </FieldSet>
+                {dimensions
+                  .filter((dimension) => !draft.rowDimensionIds.includes(dimension.id))
+                  .map((dimension) => (
+                    <CheckboxOption
+                      key={dimension.id}
+                      label={dimension.name}
+                      checked={field.value.includes(dimension.id)}
+                      onCheckedChange={(checked) =>
+                        field.onChange(
+                          checked
+                            ? [...field.value, dimension.id]
+                            : field.value.filter((id) => id !== dimension.id),
+                        )
+                      }
+                    />
+                  ))}
+              </FieldSet>
+            )}
+          />
+        </FormSection>
 
-        <FieldSet>
-          <FieldLegend>Horizon</FieldLegend>
-          <label>
-            Pick periods by
-            <NativeSelect
-              value={horizonLevel}
-              onChange={(event) => {
-                setHorizonLevel(Number(event.target.value));
-                set({ startPeriodId: '', endPeriodId: '' });
-              }}
-            >
-              {TIME_LEVEL_NAMES.map((name, index) => (
-                <option key={name} value={index + 1}>
-                  {name}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <PeriodSelect
+        <FormSection
+          title="Measures"
+          description="The measures the worksheet shows, in this order."
+        >
+          <Controller
+            name="measureIds"
+            control={form.control}
+            render={({ field }) => (
+              <FieldSet className="min-w-0 gap-3">
+                <FieldLegend variant="label" className="sr-only">
+                  Measures to show
+                </FieldLegend>
+                {context.measures.map((measure) => {
+                  const notBy = draft.rowDimensionIds.filter((id) =>
+                    isNotDimensioned(measure, id, cubes),
+                  );
+                  const chosen = field.value.includes(measure.id);
+                  return (
+                    <CheckboxOption
+                      key={measure.id}
+                      label={measure.name}
+                      description={
+                        <>
+                          <span className="block">{measureCubes.get(measure.cubeId)}</span>
+                          {notBy.length > 0 && chosen ? (
+                            <span className="block">
+                              Not by {notBy.map(nameOf).join(', ')}: shown at its higher level under
+                              each row
+                              {draft.hideNonDimensionedMeasures
+                                ? ', but hidden by the option below'
+                                : ''}
+                              .
+                            </span>
+                          ) : null}
+                        </>
+                      }
+                      checked={chosen}
+                      onCheckedChange={(checked) =>
+                        field.onChange(
+                          checked
+                            ? [...field.value, measure.id]
+                            : field.value.filter((id) => id !== measure.id),
+                        )
+                      }
+                    />
+                  );
+                })}
+              </FieldSet>
+            )}
+          />
+          <CheckboxField
+            control={form.control}
+            name="hideNonDimensionedMeasures"
+            label="Hide measures that are not defined over a row dimension"
+          />
+        </FormSection>
+
+        <FormSection title="Horizon" description="The first and last period the worksheet shows.">
+          {context.periods.length === 0 ? (
+            <Alert role="note">
+              <InfoIcon aria-hidden="true" />
+              <AlertTitle>Time is not configured</AlertTitle>
+              <AlertDescription>
+                <p>
+                  Periods exist once time is configured under <Link to="/admin/time">Time</Link>.
+                </p>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          <SelectField
+            control={form.control}
+            name="horizonLevel"
+            label="Pick periods by"
+            numeric
+            width="max-w-56"
+            onValueChange={() => set({ startPeriodId: '', endPeriodId: '' })}
+          >
+            {timeLevels}
+          </SelectField>
+          <SelectField
+            control={form.control}
+            name="startPeriodId"
             label="First period"
-            value={draft.startPeriodId}
-            periods={levelPeriods}
-            onChange={(startPeriodId) => set({ startPeriodId })}
-          />
-          <PeriodSelect
+            width="max-w-80"
+          >
+            {periodOptions}
+          </SelectField>
+          <SelectField
+            control={form.control}
+            name="endPeriodId"
             label="Last period"
-            value={draft.endPeriodId}
-            periods={levelPeriods}
-            onChange={(endPeriodId) => set({ endPeriodId })}
-          />
-        </FieldSet>
+            width="max-w-80"
+          >
+            {periodOptions}
+          </SelectField>
+        </FormSection>
 
-        <FieldSet>
-          <FieldLegend>Default depths</FieldLegend>
+        <FormSection
+          title="Default view"
+          description="How far each axis is expanded when someone opens the worksheet."
+        >
+          {draft.rowDimensionIds.length === 0 ? (
+            <FieldDescription>Choose row dimensions to set their default depth.</FieldDescription>
+          ) : null}
           {draft.rowDimensionIds.map((id) => (
-            <label key={id}>
-              {nameOf(id)} shows down to
-              <NativeSelect
-                value={draft.rowDepths[id] ?? 1}
-                onChange={(event) =>
-                  set({ rowDepths: { ...draft.rowDepths, [id]: Number(event.target.value) } })
-                }
-              >
-                {(dimensionById(id)?.levels ?? []).map((level, index) => (
+            <SelectField
+              key={id}
+              control={form.control}
+              name={`rowDepths.${id}`}
+              label={`${nameOf(id)} shows down to`}
+              numeric
+              fallback={1}
+              width="max-w-56"
+            >
+              {(dimensions.find((dimension) => dimension.id === id)?.levels ?? []).map(
+                (level, index) => (
                   <option key={level.id} value={index + 1}>
                     {level.name}
                   </option>
-                ))}
-              </NativeSelect>
-            </label>
+                ),
+              )}
+            </SelectField>
           ))}
-          <label>
-            Time shows down to
-            <NativeSelect
-              value={draft.timeDepth}
-              onChange={(event) => set({ timeDepth: Number(event.target.value) })}
-            >
-              {TIME_LEVEL_NAMES.map((name, index) => (
-                <option key={name} value={index + 1}>
-                  {name}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-        </FieldSet>
+          <SelectField
+            control={form.control}
+            name="timeDepth"
+            label="Time shows down to"
+            numeric
+            width="max-w-56"
+          >
+            {timeLevels}
+          </SelectField>
+        </FormSection>
 
         {check.problems.length > 0 ? (
-          <ul role="alert" aria-label="Problems with this worksheet">
-            {check.problems.map((problem) => (
-              <li key={problem}>{problem}</li>
-            ))}
-          </ul>
+          <Alert role="alert" aria-label="Problems with this worksheet">
+            <InfoIcon aria-hidden="true" />
+            <AlertTitle>Fix these before saving</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-4">
+                {check.problems.map((problem) => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
         ) : null}
-        <MutationError error={save.error} />
-        <Button type="submit" disabled={check.payload === undefined || save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save worksheet'}
-        </Button>
+        <FormFooter
+          variant="sticky"
+          submitLabel="Save worksheet"
+          pending={save.isPending}
+          submitDisabled={check.payload === undefined}
+          dirty={isDirty}
+          onCancel={done}
+        />
       </form>
-
-      {worksheetId === undefined ? null : (
-        <>
-          <Button variant="destructive" type="button" onClick={() => setConfirmDelete(true)}>
-            Delete worksheet
-          </Button>
-          {confirmDelete ? (
-            <div
-              role="alertdialog"
-              aria-labelledby="delete-worksheet-heading"
-              className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
-            >
-              <h4 id="delete-worksheet-heading">Delete {initial.name}?</h4>
-              <Button
-                type="button"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(undefined)}
-              >
-                Confirm delete worksheet
-              </Button>
-              <Button variant="outline" type="button" onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </Button>
-              <MutationError error={remove.error} />
-            </div>
-          ) : null}
-        </>
+      {deleting === undefined || worksheetId === undefined ? null : (
+        <DeleteWorksheetDialog
+          id={worksheetId}
+          name={initial.name}
+          open
+          returnFocus={deleting.trigger}
+          onOpenChange={(next) => setDeleting(next ? deleting : undefined)}
+          onDeleted={done}
+        />
       )}
-    </section>
-  );
-}
-
-function PeriodSelect({
-  label,
-  value,
-  periods,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  periods: readonly Period[];
-  onChange: (id: string) => void;
-}) {
-  return (
-    <label>
-      {label}
-      <NativeSelect value={value} onChange={(event) => onChange(event.target.value)}>
-        <option value="">Choose a period…</option>
-        {periods.map((period) => (
-          <option key={period.id} value={period.id}>
-            {period.name} ({period.startDate} to {period.endDate})
-          </option>
-        ))}
-      </NativeSelect>
-    </label>
+    </PageContainer>
   );
 }
