@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
-import { ADMIN, json, renderApp } from '../test_utils';
+import { describe, expect, it, vi } from 'vitest';
+import { ADMIN, errorResponse, json, renderApp } from '../test_utils';
 
 const dim = (id: string, name: string, time = false) => ({
   id,
@@ -77,21 +77,61 @@ const READS = {
   'GET /api/worksheets': json([WORKSHEET]),
   'GET /api/dimensions/9/members': json(TIME),
 };
-const bodyOf = (calls: Array<{ key: string; init: RequestInit }>, key: string) =>
+type Calls = Array<{ key: string; init: RequestInit }>;
+const bodyOf = (calls: Calls, key: string) =>
   JSON.parse(String(calls.find((call) => call.key === key)?.init.body));
+const called = (calls: Calls, key: string) => calls.some((call) => call.key === key);
+
+/** Opens a row's `⋯` menu and picks one of its verbs. */
+async function choose(user: ReturnType<typeof userEvent.setup>, row: string, verb: string) {
+  await user.click(await screen.findByRole('button', { name: `Actions for ${row}` }));
+  await user.click(await screen.findByRole('menuitem', { name: verb }));
+}
+const BLOCKED = (description: string) =>
+  json(
+    {
+      error: {
+        code: 'model_constraint',
+        message: 'In use',
+        details: { blocking: [{ kind: 'view', count: 3, description }] },
+      },
+    },
+    409,
+  );
 
 describe('worksheet list', () => {
-  it('lists worksheets with their rows and a link to open each', async () => {
+  it('lists worksheets with their rows and measure count, in a table with a New worksheet link', async () => {
     renderApp({ route: '/admin/worksheets', routes: READS });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Worksheets' })).toBeVisible();
     expect(await screen.findByRole('link', { name: 'Demand review' })).toHaveAttribute(
       'href',
       '/admin/worksheets/7',
     );
-    expect(screen.getByText('Product › Location')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Demand review' })).toHaveAttribute(
+    const row = screen.getByRole('link', { name: 'Demand review' }).closest('tr') as HTMLElement;
+    expect(within(row).getByText('Product › Location')).toBeInTheDocument();
+    expect(within(row).getByText('1')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'New worksheet' })).toHaveAttribute(
       'href',
-      '/worksheets/7',
+      '/admin/worksheets/new',
     );
+  });
+
+  it('opens the worksheet itself, or its definition, from the row menu', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/worksheets',
+      routes: { ...READS, 'GET /api/worksheets/7': json(WORKSHEET) },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Actions for Demand review' }));
+    expect(
+      within(await screen.findByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Edit', 'Open worksheet', 'Delete']);
+    await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Edit Demand review' }),
+    ).toBeVisible();
   });
 
   it('asks for a measure first when there is none', async () => {
@@ -100,6 +140,71 @@ describe('worksheet list', () => {
       routes: { ...READS, 'GET /api/model': json({ ...MODEL, measures: [] }) },
     });
     expect(await screen.findByRole('note')).toHaveTextContent('Create a measure');
+    expect(screen.queryByRole('link', { name: 'New worksheet' })).not.toBeInTheDocument();
+  });
+
+  it('shows an empty state when there are no worksheets', async () => {
+    renderApp({
+      route: '/admin/worksheets',
+      routes: { ...READS, 'GET /api/worksheets': json([]) },
+    });
+    expect(await screen.findByText('No worksheets yet')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('shows an alert with Retry when the worksheets cannot be loaded', async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    renderApp({
+      route: '/admin/worksheets',
+      routes: {
+        ...READS,
+        'GET /api/worksheets': () => {
+          attempts += 1;
+          return attempts === 1
+            ? errorResponse(500, 'internal', 'Worksheets are unavailable')
+            : json([WORKSHEET]);
+        },
+      },
+    });
+    expect(await screen.findByText('Worksheets could not be loaded')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('link', { name: 'Demand review' })).toBeInTheDocument();
+  });
+
+  it('deletes after a confirmation that names the worksheet, with a toast', async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn(() => json({ data: {}, modelVersion: 5 }));
+    renderApp({
+      route: '/admin/worksheets',
+      routes: { ...READS, 'DELETE /api/admin/worksheets/7': remove },
+    });
+    await choose(user, 'Demand review', 'Delete');
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Delete worksheet Demand review?',
+    });
+    expect(remove).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Delete worksheet' }));
+    await waitFor(() => expect(remove).toHaveBeenCalled());
+    expect(await screen.findByText('Worksheet Demand review deleted')).toBeInTheDocument();
+  });
+
+  it('lists what blocks a refused delete and keeps the dialog open', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/worksheets',
+      routes: {
+        ...READS,
+        'DELETE /api/admin/worksheets/7': BLOCKED('3 users saved views of it'),
+      },
+    });
+    await choose(user, 'Demand review', 'Delete');
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete worksheet' }));
+    expect(await within(dialog).findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
+      '3 users saved views',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Delete worksheet' })).toBeDisabled();
   });
 });
 
@@ -149,16 +254,12 @@ describe('worksheet form', () => {
     });
     await fill(user);
     await user.click(rowGroup().getByLabelText('Location'));
-    await user.click(screen.getByRole('button', { name: 'Move Location up' }));
+    await choose(user, 'Location', 'Move up');
     expect(
       within(screen.getByRole('list', { name: 'Row nesting order' }))
         .getAllByRole('listitem')
-        .map((li) => li.textContent?.replace(/Move.*$/, '').trim()),
-    ).toEqual(
-      ['Location Move Location up', 'Product Move Product up'].map((t) =>
-        t.replace(/Move.*$/, '').trim(),
-      ),
-    );
+        .map((li) => li.textContent),
+    ).toEqual(['1Location', '2Product']);
     await user.selectOptions(screen.getByLabelText('Product shows down to'), 'Item');
     await user.selectOptions(screen.getByLabelText('Time shows down to'), 'Month');
     await user.click(screen.getByRole('button', { name: 'Save worksheet' }));
@@ -237,7 +338,102 @@ describe('worksheet form', () => {
 
   it('says so for an unknown worksheet and warns when time is not configured', async () => {
     renderApp({ route: '/admin/worksheets/99', routes: READS });
-    expect(await screen.findByRole('heading', { name: 'Worksheet not found' })).toBeInTheDocument();
+    expect(await screen.findByText('Worksheet not found')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to worksheets' })).toHaveAttribute(
+      'href',
+      '/admin/worksheets',
+    );
+  });
+
+  it('groups the fields into one titled card per section', async () => {
+    renderApp({ route: '/admin/worksheets/new', routes: READS });
+    await screen.findByLabelText('Worksheet name');
+    expect(
+      screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual(['General', 'Rows and slicers', 'Measures', 'Horizon', 'Default view']);
+  });
+
+  it('shows the cube of each measure and lets the default view follow the rows', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/worksheets/new', routes: READS });
+    await screen.findByLabelText('Worksheet name');
+    expect(screen.getByText('Prices')).toBeInTheDocument();
+    expect(screen.getByText('Choose row dimensions to set their default depth.')).toBeVisible();
+    await user.click(rowGroup().getByLabelText('Product'));
+    expect(screen.getByLabelText('Product shows down to')).toHaveValue('1');
+  });
+
+  it('says Unsaved changes once edited, and Cancel returns to the list', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/worksheets/7', routes: READS });
+    const name = await screen.findByLabelText('Worksheet name');
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+    await user.type(name, '!');
+    expect(await screen.findByText('Unsaved changes')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Worksheets' })).toBeVisible();
+  });
+
+  it('shows a destructive alert when saving fails, not only a toast', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/worksheets/7',
+      routes: {
+        ...READS,
+        'PATCH /api/admin/worksheets/7': errorResponse(409, 'conflict', 'Someone else changed it'),
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Save worksheet' }));
+    expect(await screen.findByText('Someone else changed it')).toBeInTheDocument();
+  });
+
+  it('disables Save and Cancel while saving', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    renderApp({
+      route: '/admin/worksheets/7',
+      routes: {
+        ...READS,
+        'PATCH /api/admin/worksheets/7': async () => {
+          await gate;
+          return json({ data: {}, modelVersion: 5 });
+        },
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Save worksheet' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save worksheet' })).toBeDisabled(),
+    );
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    release();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Worksheets' })).toBeVisible();
+  });
+
+  it('shows an alert with Retry when the worksheet cannot be loaded', async () => {
+    renderApp({
+      route: '/admin/worksheets/7',
+      routes: { ...READS, 'GET /api/model': errorResponse(500, 'internal', 'Model unavailable') },
+    });
+    expect(await screen.findByText('The worksheet could not be loaded')).toBeInTheDocument();
+  });
+
+  it('deletes from the header menu after a confirmation, then returns to the list', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({
+      route: '/admin/worksheets/7',
+      routes: {
+        ...READS,
+        'DELETE /api/admin/worksheets/7': () => json({ data: {}, modelVersion: 5 }),
+      },
+    });
+    await choose(user, 'Demand review', 'Delete');
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Delete worksheet Demand review?',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete worksheet' }));
+    await waitFor(() => expect(called(calls, 'DELETE /api/admin/worksheets/7')).toBe(true));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Worksheets' })).toBeVisible();
   });
 
   it('shows what blocks a refused delete', async () => {
@@ -246,52 +442,99 @@ describe('worksheet form', () => {
       route: '/admin/worksheets/7',
       routes: {
         ...READS,
-        'DELETE /api/admin/worksheets/7': json(
-          {
-            error: {
-              code: 'model_constraint',
-              message: 'In use',
-              details: {
-                blocking: [{ kind: 'view', count: 3, description: '3 users saved views of it' }],
-              },
-            },
-          },
-          409,
-        ),
+        'DELETE /api/admin/worksheets/7': BLOCKED('3 users saved views of it'),
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Delete worksheet' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm delete worksheet' }));
-    expect(await screen.findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
+    await choose(user, 'Demand review', 'Delete');
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete worksheet' }));
+    expect(await within(dialog).findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
       '3 users saved views',
     );
   });
 });
 
 describe('scenarios', () => {
-  it('lists scenarios with status and default', async () => {
+  const patch = () => json({ data: {}, modelVersion: 5 });
+
+  it('lists scenarios with their code and status badges', async () => {
     renderApp({ route: '/admin/scenarios', routes: READS });
-    expect(await screen.findByText('Baseline (default)')).toBeInTheDocument();
-    expect(screen.getByText('Archived')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Scenarios' })).toBeVisible();
+    const baseline = (await screen.findByText('Baseline')).closest('tr') as HTMLElement;
+    expect(within(baseline).getByText('baseline')).toBeInTheDocument();
+    expect(within(baseline).getByText('Default')).toHaveAttribute('data-slot', 'badge');
+    expect(within(baseline).getByText('Active')).toBeInTheDocument();
+    const old = screen.getByText('Old plan').closest('tr') as HTMLElement;
+    expect(within(old).getByText('Archived')).toBeInTheDocument();
+    expect(within(old).queryByText('Default')).not.toBeInTheDocument();
   });
 
-  it('creates a scenario', async () => {
+  it('offers the right verbs per scenario, with Archive last', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/scenarios', routes: READS });
+    const verbs = async (row: string) => {
+      await user.click(await screen.findByRole('button', { name: `Actions for ${row}` }));
+      const items = within(await screen.findByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent);
+      await user.keyboard('{Escape}');
+      return items;
+    };
+    expect(await verbs('Upside')).toEqual(['Rename', 'Copy', 'Make default', 'Archive']);
+    expect(await verbs('Baseline')).toEqual([
+      'Rename',
+      'Copy',
+      'Archive (the default cannot be archived)',
+    ]);
+    expect(await verbs('Old plan')).toEqual(['Rename', 'Copy', 'Restore']);
+  });
+
+  it('creates a scenario in a dialog, with a toast', async () => {
     const user = userEvent.setup();
     const { calls } = renderApp({
       route: '/admin/scenarios',
       routes: { ...READS, 'POST /api/admin/scenarios': json({ data: {}, modelVersion: 5 }, 201) },
     });
-    await user.type(await screen.findByLabelText('Scenario code'), 'down');
-    await user.type(screen.getByLabelText('Scenario name'), 'Downside');
-    await user.click(screen.getByRole('button', { name: 'Create scenario' }));
-    await waitFor(() =>
-      expect(calls.some((c) => c.key === 'POST /api/admin/scenarios')).toBe(true),
-    );
+    await user.click(await screen.findByRole('button', { name: 'New scenario' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New scenario' });
+    await user.type(within(dialog).getByLabelText('Scenario code'), 'down');
+    await user.type(within(dialog).getByLabelText('Scenario name'), 'Downside');
+    await user.click(within(dialog).getByRole('button', { name: 'Create scenario' }));
+    await waitFor(() => expect(called(calls, 'POST /api/admin/scenarios')).toBe(true));
     expect(bodyOf(calls, 'POST /api/admin/scenarios')).toEqual({ code: 'down', name: 'Downside' });
-    expect(await screen.findByText(/Scenario “Downside” created/)).toBeInTheDocument();
+    expect(await screen.findByText('Scenario Downside created')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('copies a scenario from another one', async () => {
+  it('validates the dialog before calling the server and names each field', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({ route: '/admin/scenarios', routes: READS });
+    await user.click(await screen.findByRole('button', { name: 'New scenario' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New scenario' });
+    await user.click(within(dialog).getByRole('button', { name: 'Create scenario' }));
+    expect(await within(dialog).findAllByRole('alert')).toHaveLength(2);
+    expect(within(dialog).getByLabelText('Scenario code')).toBeInvalid();
+    expect(called(calls, 'POST /api/admin/scenarios')).toBe(false);
+  });
+
+  it('shows a refusal from the server inside the dialog', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/scenarios',
+      routes: {
+        ...READS,
+        'POST /api/admin/scenarios': errorResponse(409, 'conflict', 'The code is already used'),
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'New scenario' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New scenario' });
+    await user.type(within(dialog).getByLabelText('Scenario code'), 'down');
+    await user.type(within(dialog).getByLabelText('Scenario name'), 'Downside');
+    await user.click(within(dialog).getByRole('button', { name: 'Create scenario' }));
+    expect(await within(dialog).findByText('The code is already used')).toBeInTheDocument();
+  });
+
+  it('copies a scenario from another one in a dialog', async () => {
     const user = userEvent.setup();
     const { calls } = renderApp({
       route: '/admin/scenarios',
@@ -300,32 +543,115 @@ describe('scenarios', () => {
         'POST /api/admin/scenarios/2::copy': json({ data: {}, modelVersion: 5 }, 201),
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Copy Upside' }));
-    expect(screen.getByText(/starts with exactly the values of Upside/)).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Scenario code'), 'upside2');
-    await user.type(screen.getByLabelText('Scenario name'), 'Upside v2');
-    await user.click(screen.getByRole('button', { name: 'Create copy' }));
-    await waitFor(() =>
-      expect(calls.some((c) => c.key === 'POST /api/admin/scenarios/2::copy')).toBe(true),
-    );
+    await choose(user, 'Upside', 'Copy');
+    const dialog = await screen.findByRole('dialog', { name: 'Copy Upside' });
+    expect(dialog).toHaveTextContent('starts with exactly the values of Upside');
+    await user.type(within(dialog).getByLabelText('Scenario code'), 'upside2');
+    await user.type(within(dialog).getByLabelText('Scenario name'), 'Upside v2');
+    await user.click(within(dialog).getByRole('button', { name: 'Create copy' }));
+    await waitFor(() => expect(called(calls, 'POST /api/admin/scenarios/2::copy')).toBe(true));
     expect(bodyOf(calls, 'POST /api/admin/scenarios/2::copy')).toEqual({
       code: 'upside2',
       name: 'Upside v2',
     });
-    expect(await screen.findByText(/created with the values of Upside/)).toBeInTheDocument();
+    expect(
+      await screen.findByText('Scenario Upside v2 created with the values of Upside'),
+    ).toBeInTheDocument();
   });
 
-  it('can cancel a copy', async () => {
+  it('cancels a copy and gives focus back to the row menu button', async () => {
     const user = userEvent.setup();
     renderApp({ route: '/admin/scenarios', routes: READS });
-    await user.click(await screen.findByRole('button', { name: 'Copy Upside' }));
-    await user.click(screen.getByRole('button', { name: 'Cancel copy' }));
-    expect(screen.getByRole('form', { name: 'New scenario' })).toBeInTheDocument();
+    await choose(user, 'Upside', 'Copy');
+    const dialog = await screen.findByRole('dialog', { name: 'Copy Upside' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Actions for Upside' })).toHaveFocus();
   });
 
-  it('archives, restores and makes a scenario the default; the default cannot be archived', async () => {
+  it('renames a scenario in a dialog and sends only what changed', async () => {
     const user = userEvent.setup();
-    const patch = () => json({ data: {}, modelVersion: 5 });
+    const { calls } = renderApp({
+      route: '/admin/scenarios',
+      routes: { ...READS, 'PATCH /api/admin/scenarios/2': patch },
+    });
+    await choose(user, 'Upside', 'Rename');
+    const dialog = await screen.findByRole('dialog', { name: 'Rename Upside' });
+    const name = within(dialog).getByLabelText('Scenario name');
+    expect(name).toHaveValue('Upside');
+    expect(within(dialog).getByLabelText('Scenario code')).toHaveValue('upside');
+    await user.clear(name);
+    await user.type(name, 'Best case');
+    await user.click(within(dialog).getByRole('button', { name: 'Rename scenario' }));
+    await waitFor(() => expect(called(calls, 'PATCH /api/admin/scenarios/2')).toBe(true));
+    expect(bodyOf(calls, 'PATCH /api/admin/scenarios/2')).toEqual({ name: 'Best case' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('closes the rename dialog without a request when nothing changed', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({ route: '/admin/scenarios', routes: READS });
+    await choose(user, 'Upside', 'Rename');
+    const dialog = await screen.findByRole('dialog', { name: 'Rename Upside' });
+    await user.click(within(dialog).getByRole('button', { name: 'Rename scenario' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(called(calls, 'PATCH /api/admin/scenarios/2')).toBe(false);
+  });
+
+  it('archives only after a confirmation that says what happens', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({
+      route: '/admin/scenarios',
+      routes: { ...READS, 'PATCH /api/admin/scenarios/2': patch },
+    });
+    await choose(user, 'Upside', 'Archive');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Archive scenario Upside?' });
+    expect(dialog).toHaveTextContent('hidden from the scenario selector');
+    expect(dialog).toHaveTextContent('Its values are kept');
+    expect(called(calls, 'PATCH /api/admin/scenarios/2')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Archive scenario' }));
+    await waitFor(() => expect(called(calls, 'PATCH /api/admin/scenarios/2')).toBe(true));
+    expect(bodyOf(calls, 'PATCH /api/admin/scenarios/2')).toEqual({ status: 'archived' });
+    expect(await screen.findByText('Scenario Upside archived')).toBeInTheDocument();
+  });
+
+  it('does not archive when the confirmation is cancelled, and returns focus', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({ route: '/admin/scenarios', routes: READS });
+    await choose(user, 'Upside', 'Archive');
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Actions for Upside' })).toHaveFocus();
+    expect(called(calls, 'PATCH /api/admin/scenarios/2')).toBe(false);
+  });
+
+  it('keeps the archive dialog open with the server message when it is refused', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/scenarios',
+      routes: {
+        ...READS,
+        'PATCH /api/admin/scenarios/2': errorResponse(409, 'conflict', 'Upside is in use'),
+      },
+    });
+    await choose(user, 'Upside', 'Archive');
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Archive scenario' }));
+    expect(await within(dialog).findByText('Upside is in use')).toBeInTheDocument();
+  });
+
+  it('disables archiving the default scenario', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/scenarios', routes: READS });
+    await user.click(await screen.findByRole('button', { name: 'Actions for Baseline' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Archive (the default cannot be archived)' }),
+    ).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('makes a scenario the default and restores an archived one', async () => {
+    const user = userEvent.setup();
     const { calls } = renderApp({
       route: '/admin/scenarios',
       routes: {
@@ -334,27 +660,42 @@ describe('scenarios', () => {
         'PATCH /api/admin/scenarios/3': patch,
       },
     });
-    expect(await screen.findByRole('button', { name: 'Archive Baseline' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: 'Archive Upside' }));
-    await waitFor(() =>
-      expect(calls.some((c) => c.key === 'PATCH /api/admin/scenarios/2')).toBe(true),
-    );
-    expect(bodyOf(calls, 'PATCH /api/admin/scenarios/2')).toEqual({ status: 'archived' });
-    await user.click(screen.getByRole('button', { name: 'Make Upside the default' }));
-    await waitFor(() =>
-      expect(calls.filter((c) => c.key === 'PATCH /api/admin/scenarios/2')).toHaveLength(2),
-    );
-    await user.click(screen.getByRole('button', { name: 'Restore Old plan' }));
-    await waitFor(() =>
-      expect(calls.some((c) => c.key === 'PATCH /api/admin/scenarios/3')).toBe(true),
-    );
+    await choose(user, 'Upside', 'Make default');
+    await waitFor(() => expect(called(calls, 'PATCH /api/admin/scenarios/2')).toBe(true));
+    expect(bodyOf(calls, 'PATCH /api/admin/scenarios/2')).toEqual({ isDefault: true });
+    await choose(user, 'Old plan', 'Restore');
+    await waitFor(() => expect(called(calls, 'PATCH /api/admin/scenarios/3')).toBe(true));
     expect(bodyOf(calls, 'PATCH /api/admin/scenarios/3')).toEqual({ status: 'active' });
   });
 
-  it('validates the form before calling the server', async () => {
+  it('shows the failure of a menu action in an alert above the table', async () => {
     const user = userEvent.setup();
-    renderApp({ route: '/admin/scenarios', routes: READS });
-    await user.click(await screen.findByRole('button', { name: 'Create scenario' }));
-    expect(await screen.findByRole('alert', { name: 'Form problems' })).toBeInTheDocument();
+    renderApp({
+      route: '/admin/scenarios',
+      routes: {
+        ...READS,
+        'PATCH /api/admin/scenarios/3': errorResponse(500, 'internal', 'Could not restore'),
+      },
+    });
+    await choose(user, 'Old plan', 'Restore');
+    expect(await screen.findByText('Could not restore')).toBeInTheDocument();
+  });
+
+  it('shows an alert with Retry when the scenarios cannot be loaded', async () => {
+    renderApp({
+      route: '/admin/scenarios',
+      routes: { ...READS, 'GET /api/model': errorResponse(500, 'internal', 'Model unavailable') },
+    });
+    expect(await screen.findByText('Scenarios could not be loaded')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('shows an empty state with the primary action when there are no scenarios', async () => {
+    renderApp({
+      route: '/admin/scenarios',
+      routes: { ...READS, 'GET /api/model': json({ ...MODEL, scenarios: [] }) },
+    });
+    expect(await screen.findByText('No scenarios yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'New scenario' })).toHaveLength(2);
   });
 });
