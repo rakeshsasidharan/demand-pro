@@ -35,6 +35,13 @@ export interface ConfirmDialogProps {
   readonly alert?: React.ReactNode;
   /** Disables confirm, for example while blocking data remains; say why in `alert`. */
   readonly blocked?: boolean;
+  /** Choices that shape the action, such as "Also delete its descendants", under the description. */
+  readonly children?: React.ReactNode;
+  /**
+   * Where focus goes when the dialog closes, for a dialog opened from a menu: by then the menu
+   * item that opened it is gone. Without it, focus returns to the trigger or what had focus.
+   */
+  readonly returnFocus?: HTMLElement | null;
   /** Runs the action. The dialog stays open; close it when the action succeeds. */
   readonly onConfirm: () => void;
 }
@@ -54,6 +61,8 @@ export function ConfirmDialog({
   pending = false,
   alert,
   blocked = false,
+  children,
+  returnFocus,
   onConfirm,
 }: ConfirmDialogProps) {
   const controlled = open === undefined ? {} : { open };
@@ -68,11 +77,19 @@ export function ConfirmDialog({
       }}
     >
       {trigger === undefined ? null : <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>}
-      <AlertDialogContent>
+      <AlertDialogContent
+        onCloseAutoFocus={(event) => {
+          if (returnFocus?.isConnected === true) {
+            event.preventDefault();
+            returnFocus.focus();
+          }
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {children}
         {alert}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>

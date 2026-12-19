@@ -4,8 +4,11 @@ import {
   buildMemberTree,
   flattenTree,
   isDescendant,
+  membersPerLevel,
+  membersSampleCsv,
   parentIds,
   pathOf,
+  searchTree,
   validNewParents,
   visibleWindow,
 } from './member_tree';
@@ -110,5 +113,57 @@ describe('visibleWindow', () => {
     expect(visibleWindow(0, 100, 10, 1000, 2)).toEqual({ start: 0, end: 12 });
     expect(visibleWindow(500, 100, 10, 1000, 2)).toEqual({ start: 48, end: 62 });
     expect(visibleWindow(9900, 100, 10, 1000, 2)).toEqual({ start: 988, end: 1000 });
+  });
+});
+
+describe('membersPerLevel', () => {
+  it('counts the members at each level, the root at index 0', () => {
+    expect(membersPerLevel(buildMemberTree(MEMBERS), 2)).toEqual([1, 3, 3]);
+  });
+
+  it('has a zero for a level with no members yet', () => {
+    expect(membersPerLevel(buildMemberTree(MEMBERS), 3)).toEqual([1, 3, 3, 0]);
+  });
+});
+
+describe('searchTree', () => {
+  const tree = buildMemberTree(MEMBERS);
+  const shown = (search: string) =>
+    searchTree(tree, search).map(
+      (row) => `${row.depth}:${row.member.name}${row.expanded ? '+' : ''}`,
+    );
+
+  it('shows the matches with their ancestors open, in tree order', () => {
+    expect(shown('a')).toEqual(['0:Toys+', '1:Ball', '0:Tools+', '1:Saw', '1:Hammer', '0:Games']);
+  });
+
+  it('matches codes as well as names, ignoring case', () => {
+    expect(shown('ham')).toEqual(['0:Tools+', '1:Hammer']);
+    expect(shown('BALL')).toEqual(['0:Toys+', '1:Ball']);
+  });
+
+  it('keeps a matching parent closed when none of its children match', () => {
+    expect(shown('tools')).toEqual(['0:Tools']);
+  });
+
+  it('finds nothing for no match, a blank search or the root', () => {
+    expect(shown('zzz')).toEqual([]);
+    expect(shown('  ')).toEqual([]);
+    expect(shown('all')).toEqual(['0:Toys+', '1:Ball']);
+  });
+});
+
+describe('membersSampleCsv', () => {
+  it('writes the import header and one member per level under the previous one', () => {
+    expect(
+      membersSampleCsv({ code: 'PRODUCT', levels: [{ name: 'Category' }, { name: 'Item, size' }] }),
+    ).toBe(
+      [
+        'dimension_code,code,name,parent_code,depth,sort_order,attributes',
+        'PRODUCT,EXAMPLE_1,Example Category,,0,1,',
+        'PRODUCT,EXAMPLE_2,"Example Item, size",EXAMPLE_1,1,1,"{""colour"":""grey""}"',
+        '',
+      ].join('\n'),
+    );
   });
 });

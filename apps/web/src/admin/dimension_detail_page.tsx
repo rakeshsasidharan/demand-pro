@@ -1,21 +1,56 @@
-import { useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import type { Dimension } from '@demandpro/domain';
+import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { InfoIcon, SearchXIcon } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useEndpoints } from '../api/api_context';
+import type { Endpoints } from '../api/endpoints';
+import { CodeBadge } from '../components/code_badge';
 import { ErrorPage } from '../components/error_page';
+import { PageContainer } from '../components/page_container';
+import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
-import { MutationError } from './blocking_errors';
+import { RowActions } from '../components/row_actions';
+import { DeleteDimensionDialog, plural, RenameDimensionDialog } from './dimension_dialogs';
 import { ImportPanel } from './import_panel';
 import { LevelEditor } from './level_editor';
+import { buildMemberTree, membersPerLevel, membersSampleCsv } from './member_tree';
 import { MemberTreeEditor } from './member_tree_editor';
-import { MODEL_KEY, membersKey, useAdminMutation } from './use_admin_mutation';
+import { MODEL_KEY, membersKey } from './use_admin_mutation';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-/** `/admin/dimensions/:dimensionId`: rename, levels, member tree and CSV import. */
+const TABS = ['levels', 'members', 'import'] as const;
+type Tab = (typeof TABS)[number];
+
+const isTab = (value: string | null): value is Tab =>
+  value !== null && (TABS as readonly string[]).includes(value);
+
+type MembersQuery = UseQueryResult<Awaited<ReturnType<Endpoints['members']>>>;
+
+type OpenDialog = { kind: 'rename' | 'delete'; trigger: HTMLButtonElement | null } | undefined;
+
+/**
+ * `/admin/dimensions/:dimensionId` (UI spec §10.10): the header with the code, counts and the
+ * dimension's actions, then the Levels, Members and Import tabs. The open tab is kept in the URL
+ * (`?tab=members`), so it survives a reload and can be linked to.
+ */
 export function DimensionDetailPage() {
   const { dimensionId = '' } = useParams();
   const endpoints = useEndpoints();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [dialog, setDialog] = useState<OpenDialog>();
   const model = useQuery({
     queryKey: MODEL_KEY,
     queryFn: ({ signal }) => endpoints.model(signal),
@@ -27,132 +62,181 @@ export function DimensionDetailPage() {
     queryFn: ({ signal }) => endpoints.members(dimensionId, signal),
     enabled: dimension !== undefined && !isTime,
   });
+  const counts = useMemo(
+    () =>
+      members.data === undefined || dimension === undefined
+        ? undefined
+        : membersPerLevel(buildMemberTree(members.data.members), dimension.levels.length),
+    [members.data, dimension],
+  );
 
   if (model.isPending) {
-    return <PageSkeleton label="Loading dimension" />;
+    return (
+      <PageContainer width="wide">
+        <PageSkeleton label="Loading dimension" />
+      </PageContainer>
+    );
   }
   if (model.isError) {
     return (
-      <ErrorPage
-        title="The dimension could not be loaded"
-        error={model.error}
-        onRetry={() => void model.refetch()}
-        retrying={model.isFetching}
-      />
+      <PageContainer width="wide">
+        <ErrorPage
+          title="The dimension could not be loaded"
+          error={model.error}
+          onRetry={() => void model.refetch()}
+          retrying={model.isFetching}
+        />
+      </PageContainer>
     );
   }
   if (dimension === undefined) {
     return (
-      <section>
-        <h2>Dimension not found</h2>
-        <Link to="/admin/dimensions">Back to dimensions</Link>
-      </section>
+      <PageContainer>
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <SearchXIcon aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>Dimension not found</EmptyTitle>
+            <EmptyDescription>It may have been deleted, or the link is wrong.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild variant="outline">
+              <Link to="/admin/dimensions">Back to dimensions</Link>
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </PageContainer>
     );
   }
+
+  const requested = searchParams.get('tab');
+  const tab: Tab = isTime ? 'levels' : isTab(requested) ? requested : 'levels';
+  const memberCount = counts === undefined ? undefined : counts.slice(1).reduce((a, b) => a + b, 0);
+  const description = [
+    plural(dimension.levels.length, 'level'),
+    ...(memberCount === undefined ? [] : [plural(memberCount, 'member')]),
+  ].join(' · ');
+
+  function selectTab(next: string): void {
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        if (next === 'levels') {
+          params.delete('tab');
+        } else {
+          params.set('tab', next);
+        }
+        return params;
+      },
+      { replace: true },
+    );
+  }
+
   return (
-    <section aria-labelledby="dimension-heading">
-      <p>
-        <Link to="/admin/dimensions">Dimensions</Link>
-      </p>
-      <h2 id="dimension-heading">{dimension.name}</h2>
-      {isTime ? (
-        <p role="note">
-          The time dimension is generated from the time configuration. Its members cannot be edited
-          here. Change the calendar in <Link to="/admin/time">Admin › Time</Link>.
-        </p>
-      ) : (
-        <>
-          <DimensionDetails dimension={dimension} />
-          <LevelEditor dimension={dimension} />
-          {members.isPending ? <PageSkeleton label="Loading members" /> : null}
-          {members.isError ? (
-            <ErrorPage
-              title="Members could not be loaded"
-              error={members.error}
-              onRetry={() => void members.refetch()}
-              retrying={members.isFetching}
+    <PageContainer width="wide">
+      <PageHeader
+        title={dimension.name}
+        badges={
+          <>
+            <CodeBadge code={dimension.code} />
+            {isTime ? <Badge variant="secondary">Time</Badge> : null}
+          </>
+        }
+        description={description}
+        actions={
+          isTime ? undefined : (
+            <RowActions
+              name={dimension.name}
+              actions={[
+                { label: 'Rename', onSelect: (trigger) => setDialog({ kind: 'rename', trigger }) },
+                {
+                  label: 'Delete',
+                  destructive: true,
+                  onSelect: (trigger) => setDialog({ kind: 'delete', trigger }),
+                },
+              ]}
             />
-          ) : null}
-          {members.data === undefined ? null : (
-            <MemberTreeEditor dimension={dimension} members={members.data.members} />
-          )}
-          <ImportPanel
-            type="members"
-            heading="Import members from CSV"
-            columns="dimension_code, code, name, parent_code, depth, sort_order, attributes"
-            fileLabel="Members CSV file"
-            refreshKeys={[membersKey(dimension.id)]}
-          />
-        </>
-      )}
-    </section>
+          )
+        }
+      />
+      {isTime ? (
+        <Alert role="note" className="max-w-3xl">
+          <InfoIcon aria-hidden="true" />
+          <AlertTitle>Generated from the time configuration</AlertTitle>
+          <AlertDescription>
+            <p>
+              Its levels and members cannot be edited here. Change the calendar in{' '}
+              <Link to="/admin/time">Admin › Time</Link>.
+            </p>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <Tabs value={tab} onValueChange={selectTab} className="gap-6">
+        <TabsList>
+          <TabsTrigger value="levels">Levels</TabsTrigger>
+          {isTime ? null : <TabsTrigger value="members">Members</TabsTrigger>}
+          {isTime ? null : <TabsTrigger value="import">Import</TabsTrigger>}
+        </TabsList>
+        <TabsContent value="levels">
+          <LevelEditor dimension={dimension} counts={counts} readOnly={isTime} />
+        </TabsContent>
+        {isTime ? null : (
+          <TabsContent value="members">
+            <MembersTab dimension={dimension} members={members} />
+          </TabsContent>
+        )}
+        {isTime ? null : (
+          <TabsContent value="import">
+            <ImportPanel
+              type="members"
+              heading="Import members from CSV"
+              columns="dimension_code, code, name, parent_code, depth, sort_order, attributes"
+              fileLabel="Members CSV file"
+              refreshKeys={[membersKey(dimension.id)]}
+              sample={{
+                fileName: `${dimension.code.toLowerCase()}_members_sample.csv`,
+                csv: membersSampleCsv(dimension),
+              }}
+            />
+          </TabsContent>
+        )}
+      </Tabs>
+      {dialog?.kind === 'rename' ? (
+        <RenameDimensionDialog
+          dimension={dimension}
+          open
+          returnFocus={dialog.trigger}
+          onOpenChange={(next) => setDialog(next ? dialog : undefined)}
+        />
+      ) : null}
+      {dialog?.kind === 'delete' ? (
+        <DeleteDimensionDialog
+          dimension={dimension}
+          memberCount={memberCount}
+          open
+          returnFocus={dialog.trigger}
+          onOpenChange={(next) => setDialog(next ? dialog : undefined)}
+          onDeleted={() => void navigate('/admin/dimensions')}
+        />
+      ) : null}
+    </PageContainer>
   );
 }
 
-function DimensionDetails({
-  dimension,
-}: {
-  dimension: { id: string; code: string; name: string };
-}) {
-  const endpoints = useEndpoints();
-  const navigate = useNavigate();
-  const [name, setName] = useState(dimension.name);
-  const [code, setCode] = useState(dimension.code);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const update = useAdminMutation(
-    (body: { name: string; code: string }) => endpoints.admin.updateDimension(dimension.id, body),
-    { dimensionId: dimension.id },
-  );
-  const remove = useAdminMutation(() => endpoints.admin.deleteDimension(dimension.id), {
-    onSuccess: () => void navigate('/admin/dimensions'),
-  });
-
-  function submit(event: FormEvent): void {
-    event.preventDefault();
-    update.mutate({ name: name.trim(), code: code.trim() });
+function MembersTab({ dimension, members }: { dimension: Dimension; members: MembersQuery }) {
+  if (members.isPending) {
+    return <PageSkeleton label="Loading members" />;
   }
-
-  return (
-    <section aria-labelledby="details-heading">
-      <h3 id="details-heading">Details</h3>
-      <form onSubmit={submit} className="form-stack">
-        <label>
-          Dimension name
-          <Input value={name} onChange={(event) => setName(event.target.value)} />
-        </label>
-        <label>
-          Dimension code
-          <Input value={code} onChange={(event) => setCode(event.target.value)} />
-        </label>
-        <Button type="submit" disabled={update.isPending}>
-          Save details
-        </Button>
-      </form>
-      <MutationError error={update.error} />
-      <Button variant="destructive" type="button" onClick={() => setConfirmDelete(true)}>
-        Delete dimension
-      </Button>
-      {confirmDelete ? (
-        <div
-          role="alertdialog"
-          aria-labelledby="delete-dim-heading"
-          className="max-w-lg rounded-lg border-2 bg-card p-4 my-4 shadow-sm [&_button]:mr-2"
-        >
-          <h4 id="delete-dim-heading">Delete {dimension.name}?</h4>
-          <p>The dimension and its members are removed unless cubes or values still use them.</p>
-          <Button
-            type="button"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate(undefined)}
-          >
-            Confirm delete dimension
-          </Button>
-          <Button variant="outline" type="button" onClick={() => setConfirmDelete(false)}>
-            Cancel
-          </Button>
-          <MutationError error={remove.error} />
-        </div>
-      ) : null}
-    </section>
-  );
+  if (members.isError) {
+    return (
+      <ErrorPage
+        title="Members could not be loaded"
+        error={members.error}
+        onRetry={() => void members.refetch()}
+        retrying={members.isFetching}
+      />
+    );
+  }
+  return <MemberTreeEditor dimension={dimension} members={members.data.members} />;
 }

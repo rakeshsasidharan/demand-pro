@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { RowActions } from './row_actions';
@@ -54,6 +55,66 @@ describe('RowActions', () => {
     expect(onSelect).toHaveBeenCalledWith('rename');
     expect(screen.queryByRole('menu')).toBeNull();
     expect(screen.getByRole('button', { name: 'Actions for Category' })).toHaveFocus();
+  });
+
+  it('hands the action its menu button, for a dialog to return focus to', async () => {
+    const onSelect = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <TooltipProvider>
+        <RowActions name="Category" actions={[{ label: 'Rename', onSelect }]} />
+      </TooltipProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Actions for Category' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    expect(onSelect).toHaveBeenCalledWith(
+      screen.getByRole('button', { name: 'Actions for Category' }),
+    );
+  });
+
+  it('runs the action only after the menu has closed and focus is back on its button', async () => {
+    const user = userEvent.setup();
+    const menuOpenWhenRun: boolean[] = [];
+    render(
+      <TooltipProvider>
+        <RowActions
+          name="Category"
+          actions={[
+            {
+              label: 'Rename',
+              onSelect: () =>
+                menuOpenWhenRun.push(document.querySelector('[role="menu"]') !== null),
+            },
+          ]}
+        />
+      </TooltipProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Actions for Category' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    expect(menuOpenWhenRun).toEqual([false]);
+  });
+
+  it('lets an action show an inline editor that takes focus', async () => {
+    function Row() {
+      const [editing, setEditing] = useState(false);
+      return editing ? (
+        <input aria-label="Inline name" autoFocus />
+      ) : (
+        <RowActions
+          name="Category"
+          actions={[{ label: 'Rename', onSelect: () => setEditing(true) }]}
+        />
+      );
+    }
+    const user = userEvent.setup();
+    render(
+      <TooltipProvider>
+        <Row />
+      </TooltipProvider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Actions for Category' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    expect(screen.getByRole('textbox', { name: 'Inline name' })).toHaveFocus();
   });
 
   it('leaves out the separator when there is no destructive action', async () => {

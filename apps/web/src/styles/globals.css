@@ -121,33 +121,37 @@
   gap: --spacing(2);
 }
 
-/* Prose defaults for page content, since Tailwind's reset removes them. */
+/*
+ * Prose defaults for page content, since Tailwind's reset removes them. Pages rebuilt on the
+ * UI spec §10 layout (inside a PageContainer) style every element through shadcn components, so
+ * they are left out; this block goes once every page is rebuilt (issues 117 to 119).
+ */
 @layer base {
-  .page-content :where(h2) {
+  .page-content :where(h2):not(:where([data-slot='page-container'] *)) {
     @apply mt-2 mb-3 text-xl font-semibold tracking-tight;
   }
-  .page-content :where(h3) {
+  .page-content :where(h3):not(:where([data-slot='page-container'] *)) {
     @apply mt-4 mb-2 text-base font-semibold;
   }
-  .page-content :where(h4) {
+  .page-content :where(h4):not(:where([data-slot='page-container'] *)) {
     @apply mt-3 mb-1 text-sm font-semibold;
   }
-  .page-content :where(p) {
+  .page-content :where(p):not(:where([data-slot='page-container'] *)) {
     @apply my-2;
   }
-  .page-content :where(ul, ol) {
+  .page-content :where(ul, ol):not(:where([data-slot='page-container'] *)) {
     @apply my-2 list-outside pl-5;
   }
-  .page-content :where(ul) {
+  .page-content :where(ul):not(:where([data-slot='page-container'] *)) {
     @apply list-disc;
   }
-  .page-content :where(ol) {
+  .page-content :where(ol):not(:where([data-slot='page-container'] *)) {
     @apply list-decimal;
   }
-  .page-content :where(a) {
+  .page-content :where(a):not(:where([data-slot='page-container'] *)) {
     @apply text-primary underline underline-offset-4 hover:text-primary/80;
   }
-  .page-content :where(table) {
+  .page-content :where(table):not(:where([data-slot='page-container'] *)) {
     @apply my-3;
   }
 }

@@ -35,6 +35,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
 /** Rows per page; paging appears once a list is longer (UI spec §10.4). */
@@ -55,11 +56,12 @@ export interface DataTableColumn<TData> {
   readonly align?: 'start' | 'end';
 }
 
-/** The first column: the row's name, linking to its detail page. */
+/** The first column: the row's name, linking to its detail page when there is one. */
 export interface DataTableNameColumn<TData> {
   readonly header: string;
   readonly value: (row: TData) => string;
-  readonly href: (row: TData) => string;
+  /** Leave out for rows with no page of their own, such as the lines of a report. */
+  readonly href?: (row: TData) => string;
 }
 
 export interface DataTableProps<TData> {
@@ -216,10 +218,20 @@ export function DataTable<TData extends RowData>({
         <TableBody>
           {table.getRowModel().rows.map((row) => (
             <TableRow key={row.id}>
-              <TableCell className="max-w-xs font-medium">
-                <Link to={name.href(row.original)} className="block truncate hover:underline">
-                  {name.value(row.original)}
-                </Link>
+              <TableCell className="max-w-64 font-medium">
+                {/* Long names truncate; the tooltip gives the whole name (UI spec §10.3). */}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    {name.href === undefined ? (
+                      <span className="block truncate">{name.value(row.original)}</span>
+                    ) : (
+                      <Link to={name.href(row.original)} className="block truncate hover:underline">
+                        {name.value(row.original)}
+                      </Link>
+                    )}
+                  </TooltipTrigger>
+                  <TooltipContent>{name.value(row.original)}</TooltipContent>
+                </Tooltip>
               </TableCell>
               {columns.map((column) => (
                 <TableCell
