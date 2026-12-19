@@ -7,6 +7,8 @@ export interface FormFooterProps {
   readonly submitLabel: string;
   /** While the form saves, both buttons are disabled and submit shows a spinner. */
   readonly pending?: boolean;
+  /** Keeps submit disabled while the form cannot be saved, for example until it is valid. */
+  readonly submitDisabled?: boolean;
   readonly onCancel?: () => void;
   /** The id of the form the submit button belongs to, when the footer sits outside it. */
   readonly form?: string;
@@ -23,6 +25,7 @@ export interface FormFooterProps {
 export function FormFooter({
   submitLabel,
   pending = false,
+  submitDisabled = false,
   onCancel,
   form,
   variant = 'card',
@@ -35,7 +38,7 @@ export function FormFooter({
           Cancel
         </Button>
       )}
-      <Button type="submit" form={form} disabled={pending}>
+      <Button type="submit" form={form} disabled={pending || submitDisabled}>
         {pending ? <Spinner aria-hidden="true" /> : null}
         {submitLabel}
       </Button>

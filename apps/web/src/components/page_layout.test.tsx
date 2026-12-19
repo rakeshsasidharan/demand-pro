@@ -71,6 +71,12 @@ describe('FormFooter', () => {
     expect(submit.querySelector('.animate-spin')).not.toBeNull();
   });
 
+  it('keeps submit disabled while the form cannot be saved, but leaves Cancel usable', () => {
+    render(<FormFooter submitLabel="Save measure" submitDisabled onCancel={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Save measure' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
   it('as a sticky bar, says when there are unsaved changes and targets its form', () => {
     render(<FormFooter submitLabel="Save measure" variant="sticky" dirty form="measure-form" />);
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
