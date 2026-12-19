@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
-import { ADMIN, json, renderApp } from '../test_utils';
+import { describe, expect, it, vi } from 'vitest';
+import { ADMIN, errorResponse, json, renderApp } from '../test_utils';
 
 const dim = (id: string, name: string, time = false) => ({
   id,
@@ -40,9 +40,29 @@ const model = (over: Record<string, unknown> = {}) =>
 const READS = { 'GET /api/me': json(ADMIN), 'GET /api/model': model() };
 const bodyOf = (calls: Array<{ key: string; init: RequestInit }>, key: string) =>
   JSON.parse(String(calls.find((call) => call.key === key)?.init.body));
+const called = (calls: Array<{ key: string; init: RequestInit }>, key: string) =>
+  calls.some((call) => call.key === key);
+
+/** Opens a row's `⋯` menu and picks one of its verbs. */
+async function choose(user: ReturnType<typeof userEvent.setup>, row: string, verb: string) {
+  await user.click(await screen.findByRole('button', { name: `Actions for ${row}` }));
+  await user.click(await screen.findByRole('menuitem', { name: verb }));
+}
+const BLOCKED = json(
+  {
+    error: {
+      code: 'model_constraint',
+      message: 'The measure has values',
+      details: {
+        blocking: [{ kind: 'values', count: 12400, description: 'Units has 12,400 values' }],
+      },
+    },
+  },
+  409,
+);
 
 describe('measure list', () => {
-  it('lists measures with cube, rule and formatted example', async () => {
+  it('lists measures with their cube and rule', async () => {
     renderApp({ route: '/admin/measures', routes: READS });
     expect(await screen.findByRole('link', { name: 'Units' })).toHaveAttribute(
       'href',
@@ -51,7 +71,32 @@ describe('measure list', () => {
     const row = screen.getByRole('link', { name: 'Units' }).closest('tr') as HTMLElement;
     expect(row).toHaveTextContent('Sales');
     expect(row).toHaveTextContent('Sum');
-    expect(row).toHaveTextContent('-1,235');
+  });
+
+  it('shows the title, a New measure link and badges for the rule and editing', async () => {
+    renderApp({ route: '/admin/measures', routes: READS });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Measures' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'New measure' })).toHaveAttribute(
+      'href',
+      '/admin/measures/new',
+    );
+    const row = screen.getByRole('link', { name: 'Units' }).closest('tr') as HTMLElement;
+    expect(within(row).getByText('UNITS')).toBeInTheDocument();
+    expect(within(row).getByText('Sum')).toHaveAttribute('data-slot', 'badge');
+    expect(within(row).getByText('Yes')).toHaveAttribute('data-slot', 'badge');
+  });
+
+  it('says when a measure has per-dimension overrides', async () => {
+    const overridden = { ...UNITS, aggregation: { default: 'sum', overrides: [] } };
+    const withOverride = {
+      ...overridden,
+      aggregation: { default: 'sum', overrides: [{ dimensionId: '9', rule: 'last' }] },
+    };
+    renderApp({
+      route: '/admin/measures',
+      routes: { ...READS, 'GET /api/model': model({ measures: [withOverride] }) },
+    });
+    expect(await screen.findByText('Sum with overrides')).toBeInTheDocument();
   });
 
   it('asks for a cube first when there is none', async () => {
@@ -61,6 +106,98 @@ describe('measure list', () => {
     });
     expect(await screen.findByRole('note')).toHaveTextContent('Create a cube');
     expect(screen.queryByRole('link', { name: 'New measure' })).not.toBeInTheDocument();
+  });
+
+  it('shows an empty state with the primary action when there are no measures', async () => {
+    renderApp({
+      route: '/admin/measures',
+      routes: { ...READS, 'GET /api/model': model({ measures: [] }) },
+    });
+    expect(await screen.findByText('No measures yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'New measure' })).toHaveLength(2);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('shows a skeleton while loading and an alert with Retry when it fails', async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    renderApp({
+      route: '/admin/measures',
+      routes: {
+        ...READS,
+        'GET /api/model': () => {
+          attempts += 1;
+          return attempts === 1 ? errorResponse(500, 'internal', 'The model is down') : model();
+        },
+      },
+    });
+    expect(await screen.findByText('Measures could not be loaded')).toBeInTheDocument();
+    expect(screen.getByText('The model is down')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('link', { name: 'Units' })).toBeInTheDocument();
+  });
+
+  it('offers Edit and Delete in the row menu, with Delete last', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/measures', routes: READS });
+    await user.click(await screen.findByRole('button', { name: 'Actions for Units' }));
+    const menu = await screen.findByRole('menu');
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Edit', 'Delete']);
+  });
+
+  it('opens a measure from its row menu', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/measures', routes: READS });
+    await choose(user, 'Units', 'Edit');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Edit Units' })).toBeVisible();
+  });
+
+  it('deletes after a confirmation that names the measure, with a toast', async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn(() => json({ data: {}, modelVersion: 5 }));
+    const { calls } = renderApp({
+      route: '/admin/measures',
+      routes: { ...READS, 'DELETE /api/admin/measures/70': remove },
+    });
+    await choose(user, 'Units', 'Delete');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete measure Units?' });
+    expect(dialog).toHaveTextContent('cannot be undone');
+    expect(called(calls, 'DELETE /api/admin/measures/70')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Delete measure' }));
+    await waitFor(() => expect(remove).toHaveBeenCalled());
+    expect(await screen.findByText('Measure Units deleted')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('keeps the dialog open with the blocking data when the server refuses a delete (D16)', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/measures',
+      routes: { ...READS, 'DELETE /api/admin/measures/70': BLOCKED },
+    });
+    await choose(user, 'Units', 'Delete');
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete measure' }));
+    expect(await within(dialog).findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
+      '12,400 values',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Delete measure' })).toBeDisabled();
+  });
+
+  it('gives focus back to the row menu button when the delete dialog is cancelled', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/measures', routes: READS });
+    await choose(user, 'Units', 'Delete');
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Actions for Units' })).toHaveFocus(),
+    );
   });
 });
 
@@ -146,7 +283,7 @@ describe('measure form', () => {
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual(['1. Product: sum', '2. Location: sum', '3. Time: last']);
-    await user.click(screen.getByRole('button', { name: 'Move Time up' }));
+    await choose(user, 'Time', 'Move up');
     expect(
       within(screen.getByRole('list', { name: 'How this measure is evaluated' })).getAllByRole(
         'listitem',
@@ -165,12 +302,12 @@ describe('measure form', () => {
     const user = userEvent.setup();
     renderApp({ route: '/admin/measures/new', routes: READS });
     await user.selectOptions(await screen.findByLabelText('Add an override for'), 'Time');
-    await user.click(screen.getByRole('button', { name: 'Move Time up' }));
+    await choose(user, 'Time', 'Move up');
     await user.click(screen.getByRole('button', { name: 'Reset to the default order' }));
     expect(
       screen.queryByRole('button', { name: 'Reset to the default order' }),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Remove override for Time' }));
+    await choose(user, 'Time override', 'Remove override');
     expect(screen.getByText(/No overrides/)).toBeInTheDocument();
   });
 
@@ -221,39 +358,138 @@ describe('measure form', () => {
 
   it('says so for an unknown measure', async () => {
     renderApp({ route: '/admin/measures/999', routes: READS });
-    expect(await screen.findByRole('heading', { name: 'Measure not found' })).toBeInTheDocument();
+    expect(await screen.findByText('Measure not found')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to measures' })).toHaveAttribute(
+      'href',
+      '/admin/measures',
+    );
   });
 
   it('shows what blocks a refused change (D16) and what blocks a delete', async () => {
     const user = userEvent.setup();
-    const refusal = json(
-      {
-        error: {
-          code: 'model_constraint',
-          message: 'The measure has values',
-          details: {
-            blocking: [{ kind: 'values', count: 12400, description: 'Units has 12,400 values' }],
-          },
-        },
-      },
-      409,
-    );
     renderApp({
       route: '/admin/measures/70',
       routes: {
         ...READS,
-        'PATCH /api/admin/measures/70': refusal,
-        'DELETE /api/admin/measures/70': refusal,
+        'PATCH /api/admin/measures/70': BLOCKED,
+        'DELETE /api/admin/measures/70': BLOCKED,
       },
     });
     await user.click(await screen.findByRole('button', { name: 'Save measure' }));
     expect(await screen.findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
       '12,400 values',
     );
-    await user.click(screen.getByRole('button', { name: 'Delete measure' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm delete measure' }));
+    await choose(user, 'Units', 'Delete');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete measure Units?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete measure' }));
+    expect(await within(dialog).findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
+      '12,400 values',
+    );
+  });
+
+  it('deletes an existing measure from the header menu and returns to the list', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({
+      route: '/admin/measures/70',
+      routes: {
+        ...READS,
+        'DELETE /api/admin/measures/70': () => json({ data: {}, modelVersion: 5 }),
+      },
+    });
+    await choose(user, 'Units', 'Delete');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete measure Units?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete measure' }));
+    await waitFor(() => expect(called(calls, 'DELETE /api/admin/measures/70')).toBe(true));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Measures' })).toBeVisible();
+  });
+
+  it('has no delete menu on a new measure', async () => {
+    renderApp({ route: '/admin/measures/new', routes: READS });
+    await screen.findByLabelText('Measure code');
+    expect(screen.queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument();
+  });
+
+  it('groups the fields into one titled card per section', async () => {
+    renderApp({ route: '/admin/measures/new', routes: READS });
+    await screen.findByLabelText('Measure code');
+    expect(
+      screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual(['General', 'Aggregation', 'Editing', 'Validation', 'Number format']);
+  });
+
+  it('says Unsaved changes in the footer once the form is edited, and Cancel leaves', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/measures/70', routes: READS });
+    const name = await screen.findByLabelText('Measure name');
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+    await user.type(name, 's');
+    expect(await screen.findByText('Unsaved changes')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Measures' })).toBeVisible();
+  });
+
+  it('disables Save and Cancel and shows a spinner while saving', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    renderApp({
+      route: '/admin/measures/70',
+      routes: {
+        ...READS,
+        'PATCH /api/admin/measures/70': async () => {
+          await gate;
+          return json({ data: {}, modelVersion: 5 });
+        },
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Save measure' }));
     await waitFor(() =>
-      expect(screen.getAllByRole('list', { name: 'Blocking data' })).toHaveLength(2),
+      expect(screen.getByRole('button', { name: 'Save measure' })).toBeDisabled(),
+    );
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    release();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Measures' })).toBeVisible();
+  });
+
+  it('shows a skeleton while loading and an alert with Retry when the model fails', async () => {
+    renderApp({
+      route: '/admin/measures/70',
+      routes: { ...READS, 'GET /api/model': errorResponse(500, 'internal', 'Model unavailable') },
+    });
+    expect(await screen.findByText('The measure could not be loaded')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('lists the overrides as items with a rule picker and a menu, one dimension each', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/measures/new', routes: READS });
+    await user.selectOptions(await screen.findByLabelText('Add an override for'), 'Time');
+    const overrides = screen.getByRole('list', { name: 'Per-dimension overrides' });
+    const item = within(overrides).getByRole('listitem');
+    expect(item).toHaveTextContent('Time');
+    expect(within(item).getByLabelText('Rule for Time')).toHaveValue('sum');
+    await user.click(within(item).getByRole('button', { name: 'Actions for Time override' }));
+    expect(
+      within(await screen.findByRole('menu'))
+        .getAllByRole('menuitem')
+        .map((entry) => entry.textContent),
+    ).toEqual(['Remove override']);
+  });
+
+  it('disables Move up on the first and Move down on the last evaluation step', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/measures/new', routes: READS });
+    await user.selectOptions(await screen.findByLabelText('Add an override for'), 'Time');
+    await user.click(screen.getByRole('button', { name: 'Actions for Product' }));
+    expect(await screen.findByRole('menuitem', { name: 'Move up' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Actions for Time' }));
+    expect(await screen.findByRole('menuitem', { name: 'Move down' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
     );
   });
 });
