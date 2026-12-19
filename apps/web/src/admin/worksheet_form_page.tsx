@@ -20,7 +20,7 @@ import {
 } from './worksheet_rules';
 import { WORKSHEETS_KEY } from './worksheets_page';
 import { Button } from '@/components/ui/button';
-import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native_select';
 
@@ -180,8 +180,8 @@ function WorksheetForm({
           <Input value={draft.name} onChange={(event) => set({ name: event.target.value })} />
         </label>
 
-        <Fieldset>
-          <Legend>Row dimensions (time is always the columns)</Legend>
+        <FieldSet>
+          <FieldLegend>Row dimensions (time is always the columns)</FieldLegend>
           {dimensions.map((dimension) => (
             <label key={dimension.id}>
               <input
@@ -224,10 +224,10 @@ function WorksheetForm({
               </ol>
             </>
           ) : null}
-        </Fieldset>
+        </FieldSet>
 
-        <Fieldset>
-          <Legend>Slicers (dimensions chosen once for the whole sheet)</Legend>
+        <FieldSet>
+          <FieldLegend>Slicers (dimensions chosen once for the whole sheet)</FieldLegend>
           {dimensions
             .filter((dimension) => !draft.rowDimensionIds.includes(dimension.id))
             .map((dimension) => (
@@ -246,10 +246,10 @@ function WorksheetForm({
                 {dimension.name}
               </label>
             ))}
-        </Fieldset>
+        </FieldSet>
 
-        <Fieldset>
-          <Legend>Measures</Legend>
+        <FieldSet>
+          <FieldLegend>Measures</FieldLegend>
           {context.measures.map((measure) => {
             const notBy = draft.rowDimensionIds.filter((id) =>
               isNotDimensioned(measure, id, cubes),
@@ -290,10 +290,10 @@ function WorksheetForm({
             />
             Hide measures that are not defined over a row dimension
           </label>
-        </Fieldset>
+        </FieldSet>
 
-        <Fieldset>
-          <Legend>Horizon</Legend>
+        <FieldSet>
+          <FieldLegend>Horizon</FieldLegend>
           <label>
             Pick periods by
             <NativeSelect
@@ -322,10 +322,10 @@ function WorksheetForm({
             periods={levelPeriods}
             onChange={(endPeriodId) => set({ endPeriodId })}
           />
-        </Fieldset>
+        </FieldSet>
 
-        <Fieldset>
-          <Legend>Default depths</Legend>
+        <FieldSet>
+          <FieldLegend>Default depths</FieldLegend>
           {draft.rowDimensionIds.map((id) => (
             <label key={id}>
               {nameOf(id)} shows down to
@@ -356,7 +356,7 @@ function WorksheetForm({
               ))}
             </NativeSelect>
           </label>
-        </Fieldset>
+        </FieldSet>
 
         {check.problems.length > 0 ? (
           <ul role="alert" aria-label="Problems with this worksheet">

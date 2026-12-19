@@ -1,0 +1,126 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { DatabaseIcon } from 'lucide-react';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { Button } from '@/components/ui/button';
+import { DataTable, type DataTableColumn } from './data_table';
+
+interface Dimension {
+  readonly id: string;
+  readonly name: string;
+  readonly code: string;
+  readonly members: number;
+}
+
+const dimension = (n: number): Dimension => ({
+  id: `d${n}`,
+  name: `Dimension ${String(n).padStart(2, '0')}`,
+  code: `D${n}`,
+  members: (n * 37) % 100,
+});
+
+const COLUMNS: readonly DataTableColumn<Dimension>[] = [
+  { id: 'code', header: 'Code', value: (row) => row.code },
+  { id: 'members', header: 'Members', value: (row) => row.members, align: 'end' },
+];
+
+function renderTable(data: readonly Dimension[]) {
+  render(
+    <MemoryRouter>
+      <DataTable
+        label="Dimensions"
+        data={data}
+        getRowId={(row) => row.id}
+        name={{ header: 'Name', value: (row) => row.name, href: (row) => `/admin/d/${row.id}` }}
+        columns={COLUMNS}
+        actions={(row) => <Button aria-label={`Actions for ${row.name}`}>…</Button>}
+        empty={{
+          icon: <DatabaseIcon />,
+          title: 'No dimensions yet',
+          description: 'Create a dimension to start modelling.',
+          action: <Button>New dimension</Button>,
+        }}
+      />
+    </MemoryRouter>,
+  );
+}
+
+/** The names in the body, in display order. */
+const names = () =>
+  within(screen.getByRole('table', { name: 'Dimensions' }))
+    .getAllByRole('link')
+    .map((link) => link.textContent);
+
+describe('DataTable', () => {
+  it('links the name to the detail page and ends each row with its actions', () => {
+    renderTable([dimension(1), dimension(2)]);
+    expect(screen.getByRole('link', { name: 'Dimension 01' })).toHaveAttribute(
+      'href',
+      '/admin/d/d1',
+    );
+    expect(screen.getByRole('button', { name: 'Actions for Dimension 02' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument();
+    // Short lists have no filter and no paging.
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+  });
+
+  it('sorts by a header, ascending then descending, and marks the sorted column', async () => {
+    renderTable([dimension(3), dimension(1), dimension(2)]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Name' }));
+    expect(names()).toEqual(['Dimension 01', 'Dimension 02', 'Dimension 03']);
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    );
+    await user.click(screen.getByRole('button', { name: 'Name' }));
+    expect(names()).toEqual(['Dimension 03', 'Dimension 02', 'Dimension 01']);
+    expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+  });
+
+  it('filters rows on any column once the list is longer than 10', async () => {
+    renderTable(Array.from({ length: 12 }, (_, i) => dimension(i + 1)));
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('searchbox', { name: 'Filter dimensions' }), 'D11');
+    expect(names()).toEqual(['Dimension 11']);
+  });
+
+  it('shows an empty state when the filter matches nothing', async () => {
+    renderTable(Array.from({ length: 12 }, (_, i) => dimension(i + 1)));
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('searchbox', { name: 'Filter dimensions' }), 'zzz');
+    expect(screen.getByText('No matches')).toBeInTheDocument();
+    expect(screen.getByText('No dimensions match “zzz”.')).toBeInTheDocument();
+  });
+
+  it('pages 20 rows at a time above 20 rows, with a caption', async () => {
+    renderTable(Array.from({ length: 45 }, (_, i) => dimension(i + 1)));
+    const user = userEvent.setup();
+    expect(names()).toHaveLength(20);
+    expect(screen.getByText('Showing 1–20 of 45')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByText('Showing 41–45 of 45')).toBeInTheDocument();
+    expect(names()).toHaveLength(5);
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+  });
+
+  it('shows Empty with the primary action instead of the table when there are no rows', () => {
+    renderTable([]);
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByText('No dimensions yet')).toBeInTheDocument();
+    expect(screen.getByText('Create a dimension to start modelling.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New dimension' })).toBeInTheDocument();
+  });
+
+  it('right-aligns numeric columns', () => {
+    renderTable([dimension(1)]);
+    expect(screen.getByRole('cell', { name: '37' })).toHaveClass('text-right', 'tabular-nums');
+  });
+});

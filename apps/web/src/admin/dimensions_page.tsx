@@ -8,7 +8,7 @@ import { PageSkeleton } from '../components/page_skeleton';
 import { MutationError } from './blocking_errors';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
 import { Button } from '@/components/ui/button';
-import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
   Table,
@@ -120,8 +120,8 @@ function CreateDimensionForm() {
         Name
         <Input value={name} onChange={(event) => setName(event.target.value)} />
       </label>
-      <Fieldset>
-        <Legend>Levels, top to leaf (the root “All” is added for you)</Legend>
+      <FieldSet>
+        <FieldLegend>Levels, top to leaf (the root “All” is added for you)</FieldLegend>
         {levels.map((level, index) => (
           <div key={index} className="row-inline">
             <label>
@@ -147,7 +147,7 @@ function CreateDimensionForm() {
         <Button variant="outline" type="button" onClick={() => setLevels([...levels, ''])}>
           Add level
         </Button>
-      </Fieldset>
+      </FieldSet>
       {problems.length > 0 ? (
         <ul role="alert" aria-label="Form problems">
           {problems.map((problem) => (

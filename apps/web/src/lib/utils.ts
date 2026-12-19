@@ -1,7 +1,6 @@
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-
-/** shadcn helper: join class names and resolve Tailwind conflicts. */
-export function cn(...inputs: ClassValue[]): string {
-  return twMerge(clsx(inputs));
-}
+/**
+ * shadcn's class-name helper: joins class names and resolves Tailwind conflicts. The registry
+ * components import it from the `cn` package (shadcn's drop-in replacement for clsx +
+ * tailwind-merge); this re-export keeps `@/lib/utils` working for the rest of the app.
+ */
+export { cn } from 'cn';

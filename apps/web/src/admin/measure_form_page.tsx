@@ -21,7 +21,7 @@ import {
 } from './measure_rules';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
 import { Button } from '@/components/ui/button';
-import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native_select';
 import {
@@ -206,8 +206,8 @@ function MeasureForm({
           <Input value={draft.name} onChange={(event) => set({ name: event.target.value })} />
         </label>
 
-        <Fieldset>
-          <Legend>Aggregation</Legend>
+        <FieldSet>
+          <FieldLegend>Aggregation</FieldLegend>
           <RuleSelect
             label="Default rule"
             value={draft.defaultRule}
@@ -359,10 +359,10 @@ function MeasureForm({
               </NativeSelect>
             </label>
           ) : null}
-        </Fieldset>
+        </FieldSet>
 
-        <Fieldset>
-          <Legend>Editing</Legend>
+        <FieldSet>
+          <FieldLegend>Editing</FieldLegend>
           <label>
             <input
               type="checkbox"
@@ -373,8 +373,10 @@ function MeasureForm({
           </label>
           {draft.editable ? (
             <>
-              <Fieldset>
-                <Legend>Spread fallback when the existing values are all zero or empty</Legend>
+              <FieldSet>
+                <FieldLegend>
+                  Spread fallback when the existing values are all zero or empty
+                </FieldLegend>
                 <label>
                   <input
                     type="radio"
@@ -393,7 +395,7 @@ function MeasureForm({
                   />
                   Reject the edit
                 </label>
-              </Fieldset>
+              </FieldSet>
               <EditableLevels
                 dimensions={dimensionIds
                   .map((id) => context.dimensions.find((d) => d.id === id))
@@ -403,10 +405,10 @@ function MeasureForm({
               />
             </>
           ) : null}
-        </Fieldset>
+        </FieldSet>
 
-        <Fieldset>
-          <Legend>Validation of entered values</Legend>
+        <FieldSet>
+          <FieldLegend>Validation of entered values</FieldLegend>
           <label>
             Minimum
             <Input
@@ -431,10 +433,10 @@ function MeasureForm({
             />
             Whole numbers only
           </label>
-        </Fieldset>
+        </FieldSet>
 
-        <Fieldset>
-          <Legend>Number format</Legend>
+        <FieldSet>
+          <FieldLegend>Number format</FieldLegend>
           <label>
             Decimals
             <Input
@@ -496,7 +498,7 @@ function MeasureForm({
               ))}
             </TableBody>
           </Table>
-        </Fieldset>
+        </FieldSet>
 
         {check.problems.length > 0 ? (
           <ul role="alert" aria-label="Problems with this measure">
@@ -586,11 +588,11 @@ function EditableLevels({
   onChange: (next: Record<string, string[]>) => void;
 }) {
   return (
-    <Fieldset>
-      <Legend>Levels where editing is allowed (none ticked means every level)</Legend>
+    <FieldSet>
+      <FieldLegend>Levels where editing is allowed (none ticked means every level)</FieldLegend>
       {dimensions.map((dimension) => (
-        <Fieldset key={dimension.id}>
-          <Legend>{dimension.name}</Legend>
+        <FieldSet key={dimension.id}>
+          <FieldLegend>{dimension.name}</FieldLegend>
           {dimension.levels.map((level) => (
             <label key={level.id}>
               <input
@@ -609,8 +611,8 @@ function EditableLevels({
               {level.name}
             </label>
           ))}
-        </Fieldset>
+        </FieldSet>
       ))}
-    </Fieldset>
+    </FieldSet>
   );
 }

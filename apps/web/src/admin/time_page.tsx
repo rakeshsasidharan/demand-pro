@@ -13,7 +13,7 @@ import { MutationError } from './blocking_errors';
 import { previewCalendar } from './calendar_preview';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
 import { Button } from '@/components/ui/button';
-import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native_select';
 import {
@@ -166,8 +166,8 @@ function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
         </NativeSelect>
       </label>
       {fiscal ? (
-        <Fieldset>
-          <Legend>Fiscal year starts on the first…</Legend>
+        <FieldSet>
+          <FieldLegend>Fiscal year starts on the first…</FieldLegend>
           <label>
             Weekday
             <NativeSelect
@@ -194,7 +194,7 @@ function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
               ))}
             </NativeSelect>
           </label>
-        </Fieldset>
+        </FieldSet>
       ) : null}
       <label>
         Week starts on
