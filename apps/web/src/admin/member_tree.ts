@@ -169,3 +169,84 @@ export function visibleWindow(
     end: Math.min(total, first + count + overscan),
   };
 }
+
+/**
+ * Members at each level, indexed like `levelIndex` (0 is the root "All", 1 the first level), for
+ * the counts shown with the levels.
+ */
+export function membersPerLevel(tree: MemberTree, levelCount: number): number[] {
+  const counts = Array.from({ length: levelCount + 1 }, () => 0);
+  for (const member of tree.byId.values()) {
+    if (member.levelIndex >= 0 && member.levelIndex <= levelCount) {
+      counts[member.levelIndex] = (counts[member.levelIndex] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+/**
+ * The rows that match a search on name or code, case ignored, with every ancestor of a match
+ * shown open so the match is reached in place. Rows keep tree order; the root stays implicit.
+ */
+export function searchTree(tree: MemberTree, search: string): VisibleRow[] {
+  const needle = search.trim().toLowerCase();
+  const root = tree.rootId === undefined ? undefined : tree.byId.get(tree.rootId);
+  if (root === undefined || needle === '') {
+    return [];
+  }
+  const keep = new Set<string>();
+  const open = new Set<string>();
+  for (const member of tree.byId.values()) {
+    if (member.id === tree.rootId) {
+      continue;
+    }
+    if (member.name.toLowerCase().includes(needle) || member.code.toLowerCase().includes(needle)) {
+      keep.add(member.id);
+      let cursor = member.parentId;
+      while (cursor !== undefined && cursor !== tree.rootId) {
+        keep.add(cursor);
+        open.add(cursor);
+        cursor = tree.byId.get(cursor)?.parentId;
+      }
+    }
+  }
+  const rows: VisibleRow[] = [];
+  const visit = (id: string, depth: number): void => {
+    const member = tree.byId.get(id);
+    if (member === undefined || !keep.has(id)) {
+      return;
+    }
+    const isOpen = open.has(id);
+    rows.push({ member, depth, expanded: isOpen, hasChildren: member.childIds.length > 0 });
+    if (isOpen) {
+      for (const child of member.childIds) {
+        visit(child, depth + 1);
+      }
+    }
+  };
+  for (const child of root.childIds) {
+    visit(child, 0);
+  }
+  return rows;
+}
+
+/** A small, valid members CSV for one dimension: one member per level, each under the last. */
+export function membersSampleCsv(dimension: {
+  code: string;
+  levels: ReadonlyArray<{ name: string }>;
+}): string {
+  const quote = (value: string): string =>
+    /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  const lines = ['dimension_code,code,name,parent_code,depth,sort_order,attributes'];
+  dimension.levels.forEach((level, depth) => {
+    const code = `EXAMPLE_${depth + 1}`;
+    const parent = depth === 0 ? '' : `EXAMPLE_${depth}`;
+    const attributes = depth === dimension.levels.length - 1 ? '{"colour":"grey"}' : '';
+    lines.push(
+      [dimension.code, code, `Example ${level.name}`, parent, String(depth), '1', attributes]
+        .map(quote)
+        .join(','),
+    );
+  });
+  return `${lines.join('\n')}\n`;
+}

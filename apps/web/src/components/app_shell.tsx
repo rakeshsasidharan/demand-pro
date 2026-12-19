@@ -96,7 +96,8 @@ export function AppShell() {
               </Breadcrumb>
               <PageActionsSlot className="ml-auto flex items-center gap-2" />
             </header>
-            <div className="page-content flex-1 p-4">
+            {/* A page rebuilt on PageContainer brings its own padding (UI spec §10.2). */}
+            <div className="page-content flex-1 p-4 has-[>[data-slot=page-container]]:p-0">
               <Outlet />
             </div>
           </PageActionsProvider>

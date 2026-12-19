@@ -56,6 +56,50 @@ describe('ConfirmDialog', () => {
     expect(confirm).toHaveClass('bg-destructive');
   });
 
+  it('shows the choices that shape the action between the description and the buttons', async () => {
+    render(
+      <WithTrigger>
+        <Button variant="outline">Also delete its 2 descendants</Button>
+      </WithTrigger>,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Delete level' }));
+    const dialog = await screen.findByRole('alertdialog');
+    const choice = screen.getByRole('button', { name: 'Also delete its 2 descendants' });
+    expect(dialog).toContainElement(choice);
+    const confirm = screen.getAllByRole('button', { name: 'Delete level' }).at(-1)!;
+    expect(choice.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('returns focus to the given element when opened from somewhere that is gone', async () => {
+    function FromMenu() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <Button id="row-menu">Actions for Category</Button>
+          <Button onClick={() => setOpen(true)}>Open</Button>
+          <ConfirmDialog
+            open={open}
+            onOpenChange={setOpen}
+            title="Delete level Category?"
+            description="It will be deleted."
+            confirmLabel="Delete level"
+            returnFocus={document.getElementById('row-menu')}
+            onConfirm={vi.fn()}
+          />
+        </>
+      );
+    }
+    render(<FromMenu />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await screen.findByRole('alertdialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Actions for Category' })).toHaveFocus(),
+    );
+  });
+
   it('traps focus inside the dialog', async () => {
     render(<WithTrigger />);
     const user = userEvent.setup();

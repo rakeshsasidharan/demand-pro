@@ -1,70 +1,99 @@
-import { useState } from 'react';
+import { PlusIcon, TagsIcon, Trash2Icon } from 'lucide-react';
+import { useId } from 'react';
+import { Controller, useFieldArray, useForm, useWatch } from 'react-hook-form';
+import { z } from 'zod';
 import { useEndpoints } from '../api/api_context';
+import { FormFooter } from '../components/form_footer';
 import { MutationError } from './blocking_errors';
 import type { TreeMember } from './member_tree';
 import { useAdminMutation } from './use_admin_mutation';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native_select';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty';
+import { Field, FieldError, FieldGroup, FieldLabel, FieldSeparator } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native_select';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { zodResolver } from '@/lib/zod_resolver';
 
-type AttributeType = 'text' | 'number' | 'yes_no';
 type Attributes = TreeMember['attributes'];
 
-interface Row {
-  key: number;
-  name: string;
-  type: AttributeType;
-  value: string;
-}
+const AttributeRowSchema = z.object({
+  name: z.string(),
+  type: z.enum(['text', 'number', 'yes_no']),
+  value: z.string(),
+});
+type AttributeRow = z.infer<typeof AttributeRowSchema>;
 
-function typeOf(value: Attributes[string]): AttributeType {
-  return typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'yes_no' : 'text';
-}
+/**
+ * The attribute rows, checked as a whole (names present and unique, numbers numeric) and turned
+ * into the API's attribute object; no attributes at all clear them (`null`).
+ */
+export const AttributesFormSchema = z
+  .object({ attributes: z.array(AttributeRowSchema) })
+  .superRefine((form, ctx) => {
+    const seen = new Set<string>();
+    form.attributes.forEach((row, index) => {
+      const name = row.name.trim();
+      if (name === '') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['attributes', index, 'name'],
+          message: 'every attribute needs a name',
+        });
+      } else if (seen.has(name)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['attributes', index, 'name'],
+          message: `the attribute “${name}” is listed more than once`,
+        });
+      }
+      seen.add(name);
+      if (
+        row.type === 'number' &&
+        (row.value.trim() === '' || !Number.isFinite(Number(row.value)))
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['attributes', index, 'value'],
+          message: `“${name === '' ? 'this attribute' : name}” must be a number`,
+        });
+      }
+    });
+  })
+  .transform((form): Attributes | null => {
+    const value: Attributes = {};
+    for (const row of form.attributes) {
+      const name = row.name.trim();
+      value[name] =
+        row.type === 'number'
+          ? Number(row.value)
+          : row.type === 'yes_no'
+            ? row.value === 'yes'
+            : row.value;
+    }
+    return Object.keys(value).length === 0 ? null : value;
+  });
+type AttributesForm = z.input<typeof AttributesFormSchema>;
 
-function toRows(attributes: Attributes): Row[] {
-  return Object.entries(attributes).map(([name, value], key) => ({
-    key,
+function toRows(attributes: Attributes): AttributeRow[] {
+  return Object.entries(attributes).map(([name, value]) => ({
     name,
-    type: typeOf(value),
-    value: String(value ?? ''),
+    type: typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'yes_no' : 'text',
+    value: typeof value === 'boolean' ? (value ? 'yes' : 'no') : String(value ?? ''),
   }));
 }
 
-/** Converts the rows to the API's attribute object, or the first problem found. */
-export function rowsToAttributes(rows: readonly Row[]): { value: Attributes } | { error: string } {
-  const value: Attributes = {};
-  for (const row of rows) {
-    const name = row.name.trim();
-    if (name === '') {
-      return { error: 'Every attribute needs a name.' };
-    }
-    if (name in value) {
-      return { error: `The attribute “${name}” is listed more than once.` };
-    }
-    if (row.type === 'number') {
-      const number = Number(row.value);
-      if (row.value.trim() === '' || !Number.isFinite(number)) {
-        return { error: `The attribute “${name}” must be a number.` };
-      }
-      value[name] = number;
-    } else if (row.type === 'yes_no') {
-      value[name] = row.value === 'yes';
-    } else {
-      value[name] = row.value;
-    }
-  }
-  return { value };
-}
-
-/** Editable name/value table for one member's attributes. */
+/**
+ * The attributes card of the selected member (UI spec §10.10): one compact row of `Field`s per
+ * attribute (name, type, value), an add-attribute row and a `FormFooter`.
+ */
 export function AttributeGrid({
   dimensionId,
   member,
@@ -73,115 +102,170 @@ export function AttributeGrid({
   member: TreeMember;
 }) {
   const endpoints = useEndpoints();
-  const [rows, setRows] = useState<Row[]>(() => toRows(member.attributes));
-  const [problem, setProblem] = useState<string | undefined>();
-  const [nextKey, setNextKey] = useState(rows.length);
+  const id = useId();
+  const form = useForm<AttributesForm, unknown, Attributes | null>({
+    resolver: zodResolver(AttributesFormSchema),
+    mode: 'onBlur',
+    defaultValues: { attributes: toRows(member.attributes) },
+  });
+  const rows = useFieldArray({ control: form.control, name: 'attributes' });
+  const live = useWatch({ control: form.control, name: 'attributes' });
   const save = useAdminMutation(
     (attributes: Attributes | null) =>
       endpoints.admin.updateMember(dimensionId, member.id, { attributes }),
     { dimensionId },
   );
-
-  function update(key: number, patch: Partial<Row>): void {
-    setRows(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
-  }
-
-  function submit(): void {
-    const result = rowsToAttributes(rows);
-    if ('error' in result) {
-      setProblem(result.error);
-      return;
-    }
-    setProblem(undefined);
-    save.mutate(Object.keys(result.value).length === 0 ? null : result.value);
-  }
+  const submit = form.handleSubmit((attributes) =>
+    save.mutate(attributes, { onSuccess: () => form.reset(form.getValues()) }),
+  );
+  const nameOf = (index: number): string => live[index]?.name.trim() || 'attribute';
 
   return (
-    <section aria-label={`Attributes of ${member.name}`}>
-      <h3>Attributes of {member.name}</h3>
-      {rows.length === 0 ? <p>No attributes yet.</p> : null}
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">Name</TableHead>
-            <TableHead scope="col">Type</TableHead>
-            <TableHead scope="col">Value</TableHead>
-            <TableHead scope="col">
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.key}>
-              <TableCell>
-                <Input
-                  aria-label="Attribute name"
-                  value={row.name}
-                  onChange={(event) => update(row.key, { name: event.target.value })}
-                />
-              </TableCell>
-              <TableCell>
-                <NativeSelect
-                  aria-label={`Type of ${row.name || 'attribute'}`}
-                  value={row.type}
-                  onChange={(event) =>
-                    update(row.key, { type: event.target.value as AttributeType, value: '' })
-                  }
-                >
-                  <option value="text">Text</option>
-                  <option value="number">Number</option>
-                  <option value="yes_no">Yes / no</option>
-                </NativeSelect>
-              </TableCell>
-              <TableCell>
-                {row.type === 'yes_no' ? (
-                  <NativeSelect
-                    aria-label={`Value of ${row.name || 'attribute'}`}
-                    value={row.value === 'yes' ? 'yes' : 'no'}
-                    onChange={(event) => update(row.key, { value: event.target.value })}
-                  >
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
-                  </NativeSelect>
-                ) : (
-                  <Input
-                    aria-label={`Value of ${row.name || 'attribute'}`}
-                    value={row.value}
-                    onChange={(event) => update(row.key, { value: event.target.value })}
+    <Card role="region" aria-labelledby={`${id}-title`}>
+      <CardHeader>
+        <CardTitle id={`${id}-title`} role="heading" aria-level={2} className="truncate">
+          Attributes of {member.name}
+        </CardTitle>
+        <CardDescription>Facts about the member, such as a colour or a size.</CardDescription>
+      </CardHeader>
+      <form onSubmit={(event) => void submit(event)} noValidate className="flex flex-col gap-6">
+        <CardContent className="flex flex-col gap-4">
+          <MutationError error={save.error} />
+          {rows.fields.length === 0 ? (
+            <Empty className="p-4">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <TagsIcon aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No attributes yet</EmptyTitle>
+                <EmptyDescription>Add one to describe {member.name}.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          ) : (
+            <FieldGroup className="gap-4">
+              {rows.fields.map((item, index) => (
+                <div key={item.id} className="flex flex-col gap-2">
+                  {index > 0 ? <FieldSeparator /> : null}
+                  <div className="flex items-start gap-2">
+                    <Controller
+                      name={`attributes.${index}.name`}
+                      control={form.control}
+                      render={({ field, fieldState }) => (
+                        <Field data-invalid={fieldState.invalid} className="min-w-0 flex-1">
+                          <FieldLabel htmlFor={`${id}-name-${index}`} className="sr-only">
+                            Attribute name
+                          </FieldLabel>
+                          <Input
+                            {...field}
+                            id={`${id}-name-${index}`}
+                            placeholder="Name"
+                            autoComplete="off"
+                            aria-invalid={fieldState.invalid}
+                          />
+                          <FieldError errors={[fieldState.error]} />
+                        </Field>
+                      )}
+                    />
+                    <Controller
+                      name={`attributes.${index}.type`}
+                      control={form.control}
+                      render={({ field }) => (
+                        <Field className="w-auto shrink-0">
+                          <FieldLabel htmlFor={`${id}-type-${index}`} className="sr-only">
+                            Type of {nameOf(index)}
+                          </FieldLabel>
+                          <NativeSelect
+                            {...field}
+                            id={`${id}-type-${index}`}
+                            className="w-28"
+                            onChange={(event) => {
+                              field.onChange(event);
+                              form.setValue(
+                                `attributes.${index}.value`,
+                                event.target.value === 'yes_no' ? 'no' : '',
+                              );
+                            }}
+                          >
+                            <NativeSelectOption value="text">Text</NativeSelectOption>
+                            <NativeSelectOption value="number">Number</NativeSelectOption>
+                            <NativeSelectOption value="yes_no">Yes / no</NativeSelectOption>
+                          </NativeSelect>
+                        </Field>
+                      )}
+                    />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Remove ${nameOf(index)}`}
+                          onClick={() => rows.remove(index)}
+                        >
+                          <Trash2Icon aria-hidden="true" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Remove {nameOf(index)}</TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <Controller
+                    name={`attributes.${index}.value`}
+                    control={form.control}
+                    render={({ field, fieldState }) => (
+                      <Field data-invalid={fieldState.invalid}>
+                        <FieldLabel htmlFor={`${id}-value-${index}`} className="sr-only">
+                          Value of {nameOf(index)}
+                        </FieldLabel>
+                        {live[index]?.type === 'yes_no' ? (
+                          <NativeSelect
+                            {...field}
+                            id={`${id}-value-${index}`}
+                            value={field.value === 'yes' ? 'yes' : 'no'}
+                          >
+                            <NativeSelectOption value="yes">Yes</NativeSelectOption>
+                            <NativeSelectOption value="no">No</NativeSelectOption>
+                          </NativeSelect>
+                        ) : (
+                          <Input
+                            {...field}
+                            id={`${id}-value-${index}`}
+                            placeholder="Value"
+                            autoComplete="off"
+                            inputMode={live[index]?.type === 'number' ? 'decimal' : undefined}
+                            className={
+                              live[index]?.type === 'number' ? 'text-right tabular-nums' : undefined
+                            }
+                            aria-invalid={fieldState.invalid}
+                          />
+                        )}
+                        <FieldError errors={[fieldState.error]} />
+                      </Field>
+                    )}
                   />
-                )}
-              </TableCell>
-              <TableCell>
-                <Button
-                  variant="destructive"
-                  type="button"
-                  onClick={() => setRows(rows.filter((r) => r.key !== row.key))}
-                >
-                  Remove {row.name || 'attribute'}
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      <div className="row-inline">
-        <Button
-          variant="outline"
-          type="button"
-          onClick={() => {
-            setRows([...rows, { key: nextKey, name: '', type: 'text', value: '' }]);
-            setNextKey(nextKey + 1);
+                </div>
+              ))}
+            </FieldGroup>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="self-start"
+            onClick={() => rows.append({ name: '', type: 'text', value: '' })}
+          >
+            <PlusIcon aria-hidden="true" />
+            Add attribute
+          </Button>
+        </CardContent>
+        <FormFooter
+          submitLabel="Save attributes"
+          pending={save.isPending}
+          onCancel={() => {
+            save.reset();
+            form.reset();
           }}
-        >
-          Add attribute
-        </Button>
-        <Button type="button" onClick={submit} disabled={save.isPending}>
-          Save attributes
-        </Button>
-      </div>
-      {problem === undefined ? null : <p role="alert">{problem}</p>}
-      <MutationError error={save.error} />
-    </section>
+        />
+      </form>
+    </Card>
   );
 }

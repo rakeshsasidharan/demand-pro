@@ -84,16 +84,9 @@ const LEGACY_UTILITY_SYNTAX = [
  * Raw <select>, <fieldset> and <legend> are refused even on these pages.
  */
 const PAGES_PENDING_REDESIGN = [
-  'apps/web/src/admin/attribute_grid.tsx',
   'apps/web/src/admin/cube_detail_page.tsx',
   'apps/web/src/admin/cubes_page.tsx',
-  'apps/web/src/admin/dimension_detail_page.tsx',
-  'apps/web/src/admin/dimensions_page.tsx',
-  'apps/web/src/admin/import_panel.tsx',
-  'apps/web/src/admin/level_editor.tsx',
   'apps/web/src/admin/measure_form_page.tsx',
-  'apps/web/src/admin/member_picker.tsx',
-  'apps/web/src/admin/member_tree_editor.tsx',
   'apps/web/src/admin/scenarios_page.tsx',
   'apps/web/src/admin/time_page.tsx',
   'apps/web/src/admin/worksheet_form_page.tsx',
@@ -102,9 +95,7 @@ const PAGES_PENDING_REDESIGN = [
 /** Of those, the pages that also still have hand-built role="dialog" panels. */
 const PAGES_WITH_HAND_BUILT_DIALOGS = [
   'apps/web/src/admin/cube_detail_page.tsx',
-  'apps/web/src/admin/dimension_detail_page.tsx',
   'apps/web/src/admin/measure_form_page.tsx',
-  'apps/web/src/admin/member_tree_editor.tsx',
   'apps/web/src/admin/worksheet_form_page.tsx',
 ];
 

@@ -4,6 +4,7 @@ import { DatabaseIcon } from 'lucide-react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { Button } from '@/components/ui/button';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { DataTable, type DataTableColumn } from './data_table';
 
 interface Dimension {
@@ -28,20 +29,22 @@ const COLUMNS: readonly DataTableColumn<Dimension>[] = [
 function renderTable(data: readonly Dimension[]) {
   render(
     <MemoryRouter>
-      <DataTable
-        label="Dimensions"
-        data={data}
-        getRowId={(row) => row.id}
-        name={{ header: 'Name', value: (row) => row.name, href: (row) => `/admin/d/${row.id}` }}
-        columns={COLUMNS}
-        actions={(row) => <Button aria-label={`Actions for ${row.name}`}>…</Button>}
-        empty={{
-          icon: <DatabaseIcon />,
-          title: 'No dimensions yet',
-          description: 'Create a dimension to start modelling.',
-          action: <Button>New dimension</Button>,
-        }}
-      />
+      <TooltipProvider>
+        <DataTable
+          label="Dimensions"
+          data={data}
+          getRowId={(row) => row.id}
+          name={{ header: 'Name', value: (row) => row.name, href: (row) => `/admin/d/${row.id}` }}
+          columns={COLUMNS}
+          actions={(row) => <Button aria-label={`Actions for ${row.name}`}>…</Button>}
+          empty={{
+            icon: <DatabaseIcon />,
+            title: 'No dimensions yet',
+            description: 'Create a dimension to start modelling.',
+            action: <Button>New dimension</Button>,
+          }}
+        />
+      </TooltipProvider>
     </MemoryRouter>,
   );
 }
@@ -64,6 +67,32 @@ describe('DataTable', () => {
     // Short lists have no filter and no paging.
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+  });
+
+  it('gives a truncated name its whole text in a tooltip', async () => {
+    const user = userEvent.setup();
+    renderTable([dimension(1)]);
+    await user.hover(screen.getByRole('link', { name: 'Dimension 01' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Dimension 01');
+  });
+
+  it('shows the name as plain text for rows with no page of their own', () => {
+    render(
+      <MemoryRouter>
+        <TooltipProvider>
+          <DataTable
+            label="Import issues"
+            data={[dimension(1)]}
+            getRowId={(row) => row.id}
+            name={{ header: 'File', value: (row) => row.name }}
+            empty={{ icon: <DatabaseIcon />, title: 'No issues', description: 'Nothing to fix.' }}
+          />
+        </TooltipProvider>
+      </MemoryRouter>,
+    );
+    const table = screen.getByRole('table', { name: 'Import issues' });
+    expect(within(table).queryByRole('link')).toBeNull();
+    expect(within(table).getByRole('cell', { name: 'Dimension 01' })).toBeInTheDocument();
   });
 
   it('sorts by a header, ascending then descending, and marks the sorted column', async () => {
