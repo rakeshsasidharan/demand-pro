@@ -30,7 +30,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
     test('the app shell has no serious or critical violations', async ({ page }) => {
       await openShell(page);
-      await expect(page.getByRole('heading', { name: 'Worksheets', level: 2 })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Worksheets', level: 1 })).toBeVisible();
       expect(await blockingViolations(page)).toEqual([]);
     });
 

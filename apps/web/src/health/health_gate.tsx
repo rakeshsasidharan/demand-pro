@@ -1,8 +1,9 @@
-import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
+import { CenteredPage, LegalLinks, StatusCard } from '../components/status_card';
+import { Spinner } from '@/components/ui/spinner';
 import { WakeUpTimeoutError, waitUntilAwake, type WakeUpOptions } from './wake_up';
 
 type GateState =
@@ -56,24 +57,18 @@ export function HealthGate({ children, timing }: HealthGateProps) {
     case 'ready':
       return <>{children}</>;
     case 'checking':
-      return <PageSkeleton label="Connecting to DemandPro" />;
+      return <PageSkeleton label="Connecting to DemandPro" shape="centered" />;
     case 'waking':
       return (
-        <section
-          role="status"
-          aria-live="polite"
-          className="mx-auto my-16 grid max-w-md gap-2 px-4 text-center"
-        >
-          <Loader2
-            className="mx-auto size-6 animate-spin motion-reduce:animate-none"
-            aria-hidden="true"
+        <CenteredPage fullScreen>
+          <StatusCard
+            mark={<Spinner aria-label="Waking up" className="size-8 text-primary" />}
+            title="Waking up DemandPro…"
+            description="The database was asleep to save cost. This usually takes about 20 seconds; the page continues by itself."
+            aria-live="polite"
           />
-          <h2 className="text-xl font-semibold">Waking up DemandPro…</h2>
-          <p className="text-muted-foreground">
-            The database was asleep to save cost. This usually takes about 20 seconds; the page
-            continues by itself.
-          </p>
-        </section>
+          <LegalLinks />
+        </CenteredPage>
       );
     case 'failed':
       return (
@@ -85,6 +80,7 @@ export function HealthGate({ children, timing }: HealthGateProps) {
           }
           error={state.error}
           onRetry={retry}
+          layout="page"
         />
       );
   }

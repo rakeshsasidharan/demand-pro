@@ -71,19 +71,22 @@ export function AppShell() {
       <SidebarProvider defaultOpen={sidebarOpen}>
         <AppSidebar onSignOut={signOut} />
         {/* The registry SidebarInset is the main landmark; the top bar sits inside it. */}
-        <SidebarInset aria-label="Demand planning workspace">
+        <SidebarInset aria-label="Demand planning workspace" className="min-w-0">
           <PageActionsProvider>
             <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-2 border-b bg-background px-4">
               <SidebarTrigger className="-ml-1" />
               <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
-              <Breadcrumb>
-                <BreadcrumbList>
+              {/* One line: a long name truncates (UI spec §10.3) and the full text is its title. */}
+              <Breadcrumb className="min-w-0">
+                <BreadcrumbList className="flex-nowrap">
                   {crumbs.map((crumb, index) => (
                     <Fragment key={`${index}-${crumb.label}`}>
                       {index > 0 ? <BreadcrumbSeparator /> : null}
-                      <BreadcrumbItem>
+                      <BreadcrumbItem className="min-w-0">
                         {crumb.to === undefined ? (
-                          <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
+                          <BreadcrumbPage className="truncate" title={crumb.label}>
+                            {crumb.label}
+                          </BreadcrumbPage>
                         ) : (
                           <BreadcrumbLink asChild>
                             <Link to={crumb.to}>{crumb.label}</Link>

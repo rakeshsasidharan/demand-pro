@@ -14,6 +14,8 @@ export interface FormFooterProps {
   readonly variant?: 'card' | 'sticky';
   /** The sticky bar says "Unsaved changes" while the form is dirty. */
   readonly dirty?: boolean;
+  /** Disables submit, for a form that cannot be saved as it stands. */
+  readonly disabled?: boolean;
 }
 
 /**
@@ -27,6 +29,7 @@ export function FormFooter({
   form,
   variant = 'card',
   dirty = false,
+  disabled = false,
 }: FormFooterProps) {
   const actions = (
     <>
@@ -35,7 +38,7 @@ export function FormFooter({
           Cancel
         </Button>
       )}
-      <Button type="submit" form={form} disabled={pending}>
+      <Button type="submit" form={form} disabled={pending || disabled}>
         {pending ? <Spinner aria-hidden="true" /> : null}
         {submitLabel}
       </Button>
