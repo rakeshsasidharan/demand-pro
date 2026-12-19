@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { recordResult } from '@demandpro/bench';
 import { describe, expect, it } from 'vitest';
 import { randomCube } from '../cube/test_support';
 import { decodeSnapshot, encodeSnapshot } from './snapshot_format';
@@ -50,6 +51,11 @@ describe.skipIf(!enabled)('snapshot benchmark: 50k intersections x 106 weeks x 5
     const median = timings[1] as number;
     console.info(
       `snapshot: ${(encoded.length / 1e6).toFixed(1)} MB compressed, decode median ${median.toFixed(0)} ms`,
+    );
+    recordResult(
+      'cold_start',
+      median,
+      `snapshot download-side decode of ${(encoded.length / 1e6).toFixed(0)} MB, 50k intersections × 106 weeks × 5 measures, median of 3 (catch-up and S3 transfer add to it)`,
     );
     expect(median).toBeLessThan(SNAPSHOT_DECODE_BUDGET_MS);
   });

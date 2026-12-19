@@ -96,6 +96,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@demandpro/bench':
+        specifier: workspace:*
+        version: link:../../tools/bench
       '@testcontainers/postgresql':
         specifier: ^12.2.2
         version: 12.2.2(bare-buffer@3.7.4)
@@ -206,6 +209,9 @@ importers:
       '@axe-core/playwright':
         specifier: ^4.14.1
         version: 4.14.1(playwright-core@1.63.0)
+      '@demandpro/bench':
+        specifier: workspace:*
+        version: link:../../tools/bench
       '@playwright/test':
         specifier: 1.63.0
         version: 1.63.0
@@ -286,9 +292,21 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@demandpro/bench':
+        specifier: workspace:*
+        version: link:../../tools/bench
       '@demandpro/calendar':
         specifier: workspace:*
         version: link:../calendar
+
+  tools/bench:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.7
+        version: 22.20.7
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
 
   tools/datagen:
     dependencies:
