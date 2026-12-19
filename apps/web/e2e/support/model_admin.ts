@@ -164,10 +164,31 @@ const TIME_MEMBERS = {
 /** Serves the model, worksheets and time members above, over the fake backend's own answers. */
 export async function useModelAdmin(
   page: Page,
-  overrides: { model?: unknown } = {},
+  overrides: { model?: unknown; worksheets?: unknown } = {},
 ): Promise<void> {
   // Routes added later are tried first, so these win over the fake backend's.
   await page.route('**/api/model', (route) => route.fulfill({ json: overrides.model ?? MODEL }));
-  await page.route('**/api/worksheets', (route) => route.fulfill({ json: WORKSHEETS }));
+  await page.route('**/api/worksheets', (route) =>
+    route.fulfill({ json: overrides.worksheets ?? WORKSHEETS }),
+  );
   await page.route('**/api/dimensions/9/members', (route) => route.fulfill({ json: TIME_MEMBERS }));
 }
+
+/**
+ * The same model with the long dimension and measure names cut to one line. A name that wraps
+ * onto a second line moves everything below it when the runner's fonts differ a little, so the
+ * long-form screenshot uses this one; truncation is checked separately with the long names.
+ */
+export const SHORT_NAMES_WORKSHEETS = WORKSHEETS.map((worksheet) =>
+  worksheet.id === '8' ? { ...worksheet, name: 'Weekly supply review' } : worksheet,
+);
+
+export const SHORT_NAMES_MODEL = {
+  ...MODEL,
+  dimensions: MODEL.dimensions.map((dimension) =>
+    dimension.id === '3' ? { ...dimension, name: 'Customer segment' } : dimension,
+  ),
+  measures: MODEL.measures.map((measure) =>
+    measure.id === '73' ? { ...measure, name: 'Adjusted forecast demand' } : measure,
+  ),
+};

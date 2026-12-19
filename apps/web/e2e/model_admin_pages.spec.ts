@@ -5,6 +5,8 @@ import {
   LONG_MEASURE_NAME,
   LONG_SCENARIO_NAME,
   LONG_WORKSHEET_NAME,
+  SHORT_NAMES_MODEL,
+  SHORT_NAMES_WORKSHEETS,
   useModelAdmin,
 } from './support/model_admin';
 import { expect, test } from './support/test';
@@ -40,8 +42,12 @@ const PAGES = {
 
 type PageName = keyof typeof PAGES;
 
-async function open(page: Page, name: PageName): Promise<void> {
-  await useModelAdmin(page);
+async function open(
+  page: Page,
+  name: PageName,
+  data: { model?: unknown; worksheets?: unknown } = {},
+): Promise<void> {
+  await useModelAdmin(page, data);
   await page.goto(PAGES[name].path);
   await expect(PAGES[name].ready(page)).toBeVisible();
 }
@@ -289,7 +295,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       for (const name of Object.keys(PAGES) as PageName[]) {
         test(`${name} looks as designed`, async ({ page }) => {
-          await open(page, name);
+          await open(
+            page,
+            name,
+            name === 'worksheet-form'
+              ? { model: SHORT_NAMES_MODEL, worksheets: SHORT_NAMES_WORKSHEETS }
+              : {},
+          );
           await page.evaluate(() => document.fonts.ready);
           await page.mouse.move(width - 20, 790);
           await page.waitForTimeout(300);
