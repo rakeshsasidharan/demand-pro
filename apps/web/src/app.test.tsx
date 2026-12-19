@@ -53,7 +53,18 @@ describe('routing', () => {
 
   it('says so when there are no worksheets', async () => {
     renderApp({ routes: { ...SESSION(PLANNER), 'GET /api/worksheets': json([]) } });
-    expect(await screen.findByText(/No worksheets have been set up yet/)).toBeInTheDocument();
+    expect(await screen.findByText('No worksheets yet')).toBeInTheDocument();
+    expect(screen.getByText(/Ask an administrator to create a worksheet/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Create worksheet' })).not.toBeInTheDocument();
+  });
+
+  it('offers an admin a way to create the first worksheet', async () => {
+    renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
+    expect(await screen.findByText('No worksheets yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create worksheet' })).toHaveAttribute(
+      'href',
+      '/admin/worksheets/new',
+    );
   });
 
   it('opens a worksheet by id and draws its grid with values from the API', async () => {
@@ -113,7 +124,7 @@ describe('routing', () => {
     );
     await user.click(screen.getByRole('link', { name: 'Admin' }));
     expect(
-      await screen.findByRole('heading', { name: 'Model administration' }),
+      await screen.findByRole('heading', { name: 'Administration', level: 1 }),
     ).toBeInTheDocument();
     await user.click(
       within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', {
@@ -128,7 +139,7 @@ describe('admin routes', () => {
   it('shows the Admin group and the admin areas to admins', async () => {
     renderApp({ route: '/admin', routes: SESSION(ADMIN) });
     expect(
-      await screen.findByRole('heading', { name: 'Model administration' }),
+      await screen.findByRole('heading', { name: 'Administration', level: 1 }),
     ).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Admin' })).toBeInTheDocument();
     expect(
@@ -152,7 +163,7 @@ describe('admin routes', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to worksheets' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('navigation', { name: 'Primary' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Model administration' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Administration' })).not.toBeInTheDocument();
   });
 });
 
@@ -200,7 +211,9 @@ describe('errors and Retry', () => {
       },
     });
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('We could not sign you in');
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'We could not sign you in' }),
+    ).toBeVisible();
     expect(alert).toHaveTextContent('Database is waking up');
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/No worksheets/)).toBeInTheDocument();

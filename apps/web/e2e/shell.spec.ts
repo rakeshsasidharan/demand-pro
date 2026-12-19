@@ -178,12 +178,11 @@ test.describe('breadcrumb', () => {
 
   test('the worksheet list is the home page and lists the worksheets', async ({ page }) => {
     await openShell(page);
-    await expect(page.getByRole('heading', { name: 'Worksheets', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Worksheets', level: 1 })).toBeVisible();
     // The main landmark also holds the top bar, so read the links of the list itself.
-    await expect(page.getByRole('region', { name: 'Worksheets' }).getByRole('link')).toHaveText([
-      'Demand review',
-      'Weekly supply plan',
-    ]);
+    await expect(
+      page.getByRole('main').getByRole('list', { name: 'Worksheets' }).getByRole('link'),
+    ).toHaveText(['Demand review', 'Weekly supply plan']);
   });
 });
 

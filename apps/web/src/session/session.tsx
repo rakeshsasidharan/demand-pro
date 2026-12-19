@@ -17,7 +17,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     queryFn: ({ signal }) => endpoints.session(signal),
   });
   if (query.isPending) {
-    return <PageSkeleton label="Loading your session" />;
+    return <PageSkeleton label="Loading your session" shape="centered" />;
   }
   if (query.isError) {
     return (
@@ -26,6 +26,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         error={query.error}
         onRetry={() => void query.refetch()}
         retrying={query.isFetching}
+        layout="page"
       />
     );
   }

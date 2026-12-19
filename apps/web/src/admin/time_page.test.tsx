@@ -33,24 +33,27 @@ describe('time page', () => {
   it('invites the admin to configure time when none exists, and generates the preview live', async () => {
     renderApp({ route: '/admin/time', routes: base(null) });
     expect(await screen.findByRole('note')).toHaveTextContent('Time has not been configured yet');
+    expect(screen.getByRole('heading', { level: 1, name: 'Time' })).toBeInTheDocument();
     expect(screen.getByRole('table', { name: 'Generated years' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Extend the horizon' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Generate calendar' })).toBeEnabled();
   });
 
-  it('shows the saved configuration and previews its years with 53-week years highlighted', async () => {
+  it('shows the saved configuration and marks 53-week years with a badge', async () => {
     renderApp({ route: '/admin/time', routes: base(CONFIG) });
     const table = await screen.findByRole('table', { name: 'Generated years' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(3);
-    const y2026 = within(table)
-      .getByRole('rowheader', { name: '2026' })
-      .closest('tr') as HTMLElement;
-    expect(y2026).toHaveAttribute('data-long-year', 'true');
-    expect(y2026).toHaveTextContent('53 (53-week year)');
+    const y2026 = within(table).getByRole('cell', { name: '2026' }).closest('tr') as HTMLElement;
+    expect(within(y2026).getByText('53 weeks')).toBeInTheDocument();
     expect(
-      within(table).getByRole('rowheader', { name: '2025' }).closest('tr'),
-    ).not.toHaveAttribute('data-long-year');
+      within(
+        within(table).getByRole('cell', { name: '2025' }).closest('tr') as HTMLElement,
+      ).queryByText('53 weeks'),
+    ).not.toBeInTheDocument();
+    for (const title of ['Calendar', 'Generated years', 'Extend the horizon', 'Closed through']) {
+      expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
+    }
     expect(screen.getByRole('list', { name: 'First weeks' }).children).toHaveLength(4);
     expect(screen.getByRole('list', { name: 'Last weeks' }).children).toHaveLength(4);
     expect(screen.getByLabelText('First year of the horizon')).toHaveValue(2025);
@@ -81,6 +84,7 @@ describe('time page', () => {
     );
     expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
     expect(screen.queryByRole('table', { name: 'Generated years' })).not.toBeInTheDocument();
+    expect(screen.getByText('Nothing to preview')).toBeInTheDocument();
   });
 
   it('saves the configuration with a PUT of the full configuration', async () => {
@@ -128,9 +132,47 @@ describe('time page', () => {
       screen.getByText(/Changing the calendar type regenerates every period/),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save configuration' }));
-    expect(await screen.findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
+    // Changing the type regenerates every period, so it is confirmed first (UI spec §10.7).
+    const dialog = await screen.findByRole('alertdialog', { name: 'Change the calendar type?' });
+    expect(dialog).toHaveTextContent('Fiscal 4-5-4');
+    await user.click(within(dialog).getByRole('button', { name: 'Change calendar type' }));
+    expect(await within(dialog).findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
       '12,400 values',
     );
+    expect(within(dialog).getByRole('button', { name: 'Change calendar type' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('saves a calendar type change after the confirmation', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({
+      route: '/admin/time',
+      routes: { ...base(CONFIG), 'PUT /api/admin/time-configuration': SAVED },
+    });
+    await screen.findByRole('table', { name: 'Generated years' });
+    await user.selectOptions(screen.getByLabelText('Calendar type'), 'fiscal_445');
+    await user.click(screen.getByRole('button', { name: 'Save configuration' }));
+    expect(calls.some((c) => c.key.startsWith('PUT'))).toBe(false);
+    await user.click(await screen.findByRole('button', { name: 'Change calendar type' }));
+    await waitFor(() => expect(calls.some((c) => c.key.startsWith('PUT'))).toBe(true));
+    expect(lastBody(calls)).toMatchObject({ type: 'fiscal_445', fiscalYearStart: { month: 2 } });
+  });
+
+  it('shows a refused save that needs no confirmation as an alert in the card', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/time',
+      routes: {
+        ...base(CONFIG),
+        'PUT /api/admin/time-configuration': errorResponse(400, 'validation_failed', 'Not saved'),
+      },
+    });
+    await screen.findByRole('table', { name: 'Generated years' });
+    await user.selectOptions(screen.getByLabelText('Week starts on'), '7');
+    await user.click(screen.getByRole('button', { name: 'Save configuration' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not saved');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
   it('extends the horizon by sending the same configuration with a later last year', async () => {
@@ -191,6 +233,9 @@ describe('time page', () => {
     });
     expect(await screen.findByText(/Closed through 2025-06-29/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reopen all periods' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Reopen all periods?' });
+    expect(calls.some((c) => c.key.startsWith('PUT'))).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Reopen all periods' }));
     await waitFor(() => expect(calls.some((c) => c.key.startsWith('PUT'))).toBe(true));
     expect(lastBody(calls)).toEqual(CONFIG);
   });
@@ -206,5 +251,33 @@ describe('time page', () => {
     expect(
       await screen.findByRole('heading', { name: 'The time configuration could not be loaded' }),
     ).toBeInTheDocument();
+  });
+
+  it('keeps the closed-through date when the reopen confirmation is cancelled', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({
+      route: '/admin/time',
+      routes: base({ ...CONFIG, closedThrough: '2025-06-29' }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Reopen all periods' }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }),
+    );
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(calls.some((c) => c.key.startsWith('PUT'))).toBe(false);
+    expect(screen.getByLabelText('Closed-through date')).toHaveValue('2025-06-29');
+  });
+
+  it('shows a refused extension as an alert in its card', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/time',
+      routes: {
+        ...base(CONFIG),
+        'PUT /api/admin/time-configuration': errorResponse(409, 'conflict', 'Changed elsewhere'),
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Extend horizon' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Changed elsewhere');
   });
 });

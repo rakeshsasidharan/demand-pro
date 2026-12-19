@@ -54,6 +54,8 @@ export interface DataTableColumn<TData> {
   readonly sortable?: boolean;
   /** Numbers are right-aligned. */
   readonly align?: 'start' | 'end';
+  /** Classes for the column's header and cells, such as a `max-w-40` that makes text truncate. */
+  readonly className?: string;
 }
 
 /** The first column: the row's name, linking to its detail page when there is one. */
@@ -177,23 +179,25 @@ export function DataTable<TData extends RowData>({
           <TableRow>
             {table.getAllLeafColumns().map((column) => {
               const sorted = column.getIsSorted();
-              const align = columns.find((c) => c.id === column.id)?.align ?? 'start';
+              const spec = columns.find((c) => c.id === column.id);
+              const align = spec?.align ?? 'start';
               return (
                 <TableHead
                   key={column.id}
                   aria-sort={
                     sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined
                   }
-                  className={cn(align === 'end' && 'text-right')}
+                  className={cn(align === 'end' && 'text-right', spec?.className)}
                 >
                   {column.getCanSort() ? (
                     <Button
                       variant="ghost"
                       size="sm"
-                      className={cn('-mx-2', align === 'end' && 'ml-auto')}
+                      className={cn('-mx-2 max-w-full', align === 'end' && 'ml-auto')}
                       onClick={column.getToggleSortingHandler()}
                     >
-                      {headerOf(column.id)}
+                      {/* A long header truncates; the button keeps its accessible name. */}
+                      <span className="truncate">{headerOf(column.id)}</span>
                       {sorted === 'asc' ? (
                         <ArrowUpIcon aria-hidden="true" />
                       ) : sorted === 'desc' ? (
@@ -236,7 +240,10 @@ export function DataTable<TData extends RowData>({
               {columns.map((column) => (
                 <TableCell
                   key={column.id}
-                  className={cn(column.align === 'end' && 'text-right tabular-nums')}
+                  className={cn(
+                    column.align === 'end' && 'text-right tabular-nums',
+                    column.className,
+                  )}
                 >
                   {column.cell === undefined
                     ? String(column.value(row.original))

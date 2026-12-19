@@ -78,20 +78,6 @@ const LEGACY_UTILITY_SYNTAX = [
   },
 ];
 
-/**
- * Pages built before the shadcn-only rule (#116). They still wrap controls in labels and use the
- * legacy utilities; the redesign issues (#117–#119) rebuild each one and remove it from here.
- * Raw <select>, <fieldset> and <legend> are refused even on these pages.
- */
-const PAGES_PENDING_REDESIGN = [
-  'apps/web/src/admin/cube_detail_page.tsx',
-  'apps/web/src/admin/cubes_page.tsx',
-  'apps/web/src/admin/time_page.tsx',
-];
-
-/** Of those, the pages that also still have hand-built role="dialog" panels. */
-const PAGES_WITH_HAND_BUILT_DIALOGS = ['apps/web/src/admin/cube_detail_page.tsx'];
-
 export default defineConfig(
   {
     ignores: [
@@ -173,19 +159,6 @@ export default defineConfig(
         ...RAW_DIALOG_SYNTAX,
         ...LEGACY_UTILITY_SYNTAX,
       ],
-    },
-  },
-  {
-    // Temporary (#116): legacy markup allowed until the page's redesign issue lands.
-    files: PAGES_PENDING_REDESIGN,
-    rules: {
-      'no-restricted-syntax': ['error', ...RAW_ELEMENT_SYNTAX, ...RAW_DIALOG_SYNTAX],
-    },
-  },
-  {
-    files: PAGES_WITH_HAND_BUILT_DIALOGS,
-    rules: {
-      'no-restricted-syntax': ['error', ...RAW_ELEMENT_SYNTAX],
     },
   },
   prettier,
