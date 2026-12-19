@@ -363,7 +363,9 @@ one scale, and nothing overlaps or wraps by accident.
   - `radix-ui`, used only inside `components/ui/`
   - `lucide-react`
   - `sonner`
-  - `class-variance-authority`, `clsx`, `tailwind-merge`
+  - `class-variance-authority`, and `cn`: shadcn's class-name helper, which the registry
+    components import and which replaces `clsx` and `tailwind-merge`. `@/lib/utils`
+    re-exports it for app code.
   - `react-hook-form` and `zod`
   - the headless `@tanstack/react-table` and `@tanstack/react-virtual`
 - **No hand-built look-alikes.** If shadcn has a component for a job, use it. Hand-rolled

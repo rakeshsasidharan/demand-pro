@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { TreeMember, MemberTree } from './member_tree';
 import { pathOf } from './member_tree';
 import { Button } from '@/components/ui/button';
-import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 
 /** At most this many matches are drawn; refine the search to see others. */
@@ -48,8 +48,8 @@ export function MemberPicker({
   }
 
   return (
-    <Fieldset className="my-2">
-      <Legend>{label}</Legend>
+    <FieldSet className="my-2">
+      <FieldLegend>{label}</FieldLegend>
       <label>
         Search {label}
         <Input value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -100,6 +100,6 @@ export function MemberPicker({
           Showing the first {shown.length} of {matches.length}. Type in the search box to narrow it.
         </p>
       ) : null}
-    </Fieldset>
+    </FieldSet>
   );
 }

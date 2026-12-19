@@ -8,7 +8,7 @@ import { PageSkeleton } from '../components/page_skeleton';
 import { MutationError } from './blocking_errors';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
 import { Button } from '@/components/ui/button';
-import { Fieldset, Legend } from '@/components/ui/fieldset';
+import { FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
   Table,
@@ -130,8 +130,8 @@ function CreateCubeForm({ dimensions }: { dimensions: Array<{ id: string; name: 
         Cube name
         <Input value={name} onChange={(event) => setName(event.target.value)} />
       </label>
-      <Fieldset>
-        <Legend>Dimensions (time is always included)</Legend>
+      <FieldSet>
+        <FieldLegend>Dimensions (time is always included)</FieldLegend>
         {dimensions.length === 0 ? <p>Create a dimension first.</p> : null}
         {dimensions.map((dimension) => (
           <label key={dimension.id}>
@@ -149,7 +149,7 @@ function CreateCubeForm({ dimensions }: { dimensions: Array<{ id: string; name: 
             {dimension.name}
           </label>
         ))}
-      </Fieldset>
+      </FieldSet>
       {chosen.length > 1 ? (
         <ol aria-label="Dimension order">
           {chosen.map((id, index) => (
