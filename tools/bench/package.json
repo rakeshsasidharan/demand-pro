@@ -1,0 +1,22 @@
+{
+  "name": "@demandpro/bench",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Performance budgets of tech spec section 12: result recording for the benchmarks, regression check against a stored baseline, and the design/benchmark-report.md writer.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "bench": "./src/cli.ts"
+  },
+  "scripts": {
+    "report": "tsx src/cli.ts report",
+    "check": "tsx src/cli.ts check",
+    "baseline": "tsx src/cli.ts baseline"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15"
+  }
+}

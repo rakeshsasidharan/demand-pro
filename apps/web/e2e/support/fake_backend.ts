@@ -1,4 +1,11 @@
 import { ADMIN, PLANNER, WORKSHEET } from '../../src/test_fixtures';
+import {
+  LARGE_INTERSECTIONS,
+  LARGE_MEMBERS,
+  LARGE_MODEL,
+  LARGE_WORKSHEET,
+  answerLargeCells,
+} from './large_worksheet';
 
 /** What the browser tests pretend the signed-in user is, and whether the backend answers. */
 export type Scenario =
@@ -39,7 +46,7 @@ function ok(body: unknown): FakeResponse {
  * and the worksheet list make. Anything else fails loudly with a 501, so a test that starts
  * needing another endpoint says so instead of silently getting an empty page.
  */
-export function respond(request: FakeRequest, scenario: Scenario): FakeResponse {
+export function respond(request: FakeRequest, scenario: Scenario, body?: unknown): FakeResponse {
   if (scenario.kind === 'backend_down') {
     return { kind: 'abort' };
   }
@@ -68,6 +75,25 @@ export function respond(request: FakeRequest, scenario: Scenario): FakeResponse 
   }
   if (method === 'GET' && pathname === '/api/worksheets/8') {
     return ok(SECOND_WORKSHEET);
+  }
+  if (method === 'GET' && pathname === '/api/worksheets/30') {
+    return ok(LARGE_WORKSHEET);
+  }
+  if (method === 'GET' && pathname === '/api/model') {
+    return ok(LARGE_MODEL);
+  }
+  const members = /^\/api\/dimensions\/([^/]+)\/members$/.exec(pathname);
+  if (method === 'GET' && members?.[1] !== undefined && members[1] in LARGE_MEMBERS) {
+    return ok(LARGE_MEMBERS[members[1]]);
+  }
+  if (method === 'GET' && pathname === '/api/cubes/demand/intersections') {
+    return ok(LARGE_INTERSECTIONS);
+  }
+  if (method === 'POST' && pathname === '/api/cells/query') {
+    return ok(answerLargeCells(body as Parameters<typeof answerLargeCells>[0]));
+  }
+  if (method === 'GET' && pathname === '/api/versions') {
+    return ok({ model: 1, scenario: 1 });
   }
   if (method === 'POST' && pathname === '/auth/logout') {
     return ok({});
