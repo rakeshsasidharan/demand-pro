@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   override render(): ReactNode {
     if (this.state.failed) {
-      return <ErrorPage error={this.state.error} onRetry={this.retry} />;
+      return <ErrorPage error={this.state.error} onRetry={this.retry} layout="page" />;
     }
     return this.props.children;
   }

@@ -4,26 +4,45 @@ import {
   type TimeConfigurationType,
 } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { CalendarClockIcon, CircleAlertIcon, InfoIcon } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
+import { Controller, useForm, useWatch } from 'react-hook-form';
+import { toast } from 'sonner';
 import { useEndpoints } from '../api/api_context';
+import { ConfirmDialog } from '../components/confirm_dialog';
+import { DataTable, type DataTableColumn } from '../components/data_table';
 import { ErrorPage } from '../components/error_page';
+import { FormFooter } from '../components/form_footer';
+import { PageContainer } from '../components/page_container';
+import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
-import { MutationError } from './blocking_errors';
-import { previewCalendar } from './calendar_preview';
+import { blockingData, MutationError } from './blocking_errors';
+import { previewCalendar, type YearSummary } from './calendar_preview';
 import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { FieldLegend, FieldSet } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native_select';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { ItemContent, ItemDescription, ItemGroup, Item, ItemTitle } from '@/components/ui/item';
+import { NativeSelect } from '@/components/ui/native_select';
 
 const TYPE_LABELS: Record<TimeConfigurationType, string> = {
   gregorian_iso: 'Gregorian (ISO weeks)',
@@ -85,7 +104,10 @@ export function draftFromForm(form: FormState, closedThrough: string | undefined
   };
 }
 
-/** `/admin/time`: the time configuration, a preview of the generated calendar, horizon and closed-through date. */
+/**
+ * `/admin/time` (UI spec §10.10): the Calendar settings, the Generated years they produce, a
+ * Horizon card to extend it and the Closed-through date. The years update as the settings change.
+ */
 export function TimePage() {
   const endpoints = useEndpoints();
   const query = useQuery({
@@ -93,200 +115,311 @@ export function TimePage() {
     queryFn: ({ signal }) => endpoints.model(signal),
   });
   if (query.isPending) {
-    return <PageSkeleton label="Loading the time configuration" />;
+    return (
+      <PageContainer>
+        <PageSkeleton label="Loading the time configuration" shape="form" />
+      </PageContainer>
+    );
   }
   if (query.isError) {
     return (
-      <ErrorPage
-        title="The time configuration could not be loaded"
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        retrying={query.isFetching}
-      />
+      <PageContainer>
+        <ErrorPage
+          title="The time configuration could not be loaded"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          retrying={query.isFetching}
+        />
+      </PageContainer>
     );
   }
   const saved = query.data.timeConfiguration;
   return (
-    <section aria-labelledby="time-heading">
-      <p>
-        <Link to="/admin">Model administration</Link>
-      </p>
-      <h2 id="time-heading">Time</h2>
+    <PageContainer>
+      <PageHeader title="Time" description="The calendar that cubes and worksheets plan against." />
       {saved === null ? (
-        <p role="note">
-          Time has not been configured yet. Choose a calendar and a horizon, then save to generate
-          the periods.
-        </p>
+        <Alert role="note">
+          <InfoIcon aria-hidden="true" />
+          <AlertTitle>Time has not been configured yet</AlertTitle>
+          <AlertDescription>
+            Choose a calendar and a horizon, then save to generate the periods.
+          </AlertDescription>
+        </Alert>
       ) : null}
       {/* Keyed by version so the forms restart from the saved values after every change. */}
-      <ConfigurationForm key={query.data.modelVersion} saved={saved} />
+      <CalendarCards key={query.data.modelVersion} saved={saved} />
       {saved === null ? null : (
         <>
-          <ExtendHorizonForm key={`h${query.data.modelVersion}`} saved={saved} />
-          <ClosedThroughForm key={`c${query.data.modelVersion}`} saved={saved} />
+          <ExtendHorizonCard key={`h${query.data.modelVersion}`} saved={saved} />
+          <ClosedThroughCard key={`c${query.data.modelVersion}`} saved={saved} />
         </>
       )}
-    </section>
+    </PageContainer>
   );
 }
 
-function ConfigurationForm({ saved }: { saved: TimeConfiguration | null }) {
+const YEAR_COLUMNS: readonly DataTableColumn<YearSummary>[] = [
+  { id: 'starts', header: 'Starts', value: (year) => year.startDate },
+  { id: 'ends', header: 'Ends', value: (year) => year.endDate },
+  {
+    id: 'weeks',
+    header: 'Weeks',
+    value: (year) => year.weeks,
+    // A long year is marked with a badge, never only with a background colour.
+    cell: (year) => (
+      <span className="inline-flex h-6 items-center justify-end gap-2">
+        {year.weeks}
+        {year.longYear ? <Badge variant="secondary">53 weeks</Badge> : null}
+      </span>
+    ),
+    align: 'end',
+  },
+];
+
+/** The Calendar settings card and, below it, the Generated years it produces. */
+function CalendarCards({ saved }: { saved: TimeConfiguration | null }) {
   const endpoints = useEndpoints();
-  const [form, setForm] = useState(() => toForm(saved));
+  const id = useId();
+  const [confirming, setConfirming] = useState(false);
+  const form = useForm<FormState>({ defaultValues: toForm(saved) });
+  const values = useWatch({ control: form.control }) as FormState;
   const save = useAdminMutation((config: TimeConfiguration) =>
     endpoints.admin.updateTimeConfiguration(config),
   );
-  const draft = useMemo(() => draftFromForm(form, saved?.closedThrough), [form, saved]);
+  const draft = useMemo(() => draftFromForm(values, saved?.closedThrough), [values, saved]);
   const result = useMemo(() => previewCalendar(draft), [draft]);
-  const fiscal = form.type !== 'gregorian_iso';
-  const set = (patch: Partial<FormState>): void => setForm({ ...form, ...patch });
+  const fiscal = values.type !== 'gregorian_iso';
+  const typeChanged = saved !== null && saved.type !== values.type;
 
-  function submit(event: FormEvent): void {
-    event.preventDefault();
+  function run(): void {
     const parsed = UpdateTimeConfigurationSchema.safeParse(draft);
     if (parsed.success) {
-      save.mutate(parsed.data);
+      save.mutate(parsed.data, {
+        onSuccess: () => {
+          setConfirming(false);
+          toast.success(saved === null ? 'Calendar generated' : 'Calendar configuration saved');
+        },
+      });
     }
   }
 
-  return (
-    <form onSubmit={submit} className="form-stack" aria-labelledby="config-heading">
-      <h3 id="config-heading">Calendar configuration</h3>
-      <label>
-        Calendar type
-        <NativeSelect
-          value={form.type}
-          onChange={(event) => set({ type: event.target.value as TimeConfigurationType })}
-        >
-          {Object.entries(TYPE_LABELS).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      {fiscal ? (
-        <FieldSet>
-          <FieldLegend>Fiscal year starts on the first…</FieldLegend>
-          <label>
-            Weekday
-            <NativeSelect
-              value={form.fiscalWeekday}
-              onChange={(event) => set({ fiscalWeekday: event.target.value })}
-            >
-              {WEEKDAYS.map((day, index) => (
-                <option key={day} value={index + 1}>
-                  {day}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <label>
-            on or after the 1st of
-            <NativeSelect
-              value={form.fiscalMonth}
-              onChange={(event) => set({ fiscalMonth: event.target.value })}
-            >
-              {MONTHS.map((month, index) => (
-                <option key={month} value={index + 1}>
-                  {month}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-        </FieldSet>
-      ) : null}
-      <label>
-        Week starts on
-        <NativeSelect
-          value={form.weekStartDay}
-          onChange={(event) => set({ weekStartDay: event.target.value })}
-        >
-          <option value="1">Monday</option>
-          <option value="7">Sunday</option>
-        </NativeSelect>
-      </label>
-      <label>
-        First year of the horizon
-        <Input
-          type="number"
-          value={form.startYear}
-          onChange={(event) => set({ startYear: event.target.value })}
-        />
-      </label>
-      <label>
-        Last year of the horizon
-        <Input
-          type="number"
-          value={form.endYear}
-          onChange={(event) => set({ endYear: event.target.value })}
-        />
-      </label>
-      {result.ok ? null : (
-        <ul role="alert" aria-label="Form problems">
-          {result.problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
-      )}
-      <MutationError error={save.error} />
-      {saved !== null && saved.type !== form.type ? (
-        <p role="note">
-          Changing the calendar type regenerates every period. This is refused while any measure has
-          values or a worksheet uses the current calendar.
-        </p>
-      ) : null}
-      <Button type="submit" disabled={!result.ok || save.isPending}>
-        {save.isPending ? 'Saving…' : saved === null ? 'Generate calendar' : 'Save configuration'}
-      </Button>
-      {save.isSuccess ? <p role="status">Configuration saved.</p> : null}
-      {result.ok ? <PreviewView preview={result.preview} /> : null}
-    </form>
-  );
-}
+  const submit = form.handleSubmit(() => {
+    // Changing the type regenerates every period, so it is confirmed first (UI spec §10.7).
+    if (typeChanged) {
+      save.reset();
+      setConfirming(true);
+    } else {
+      run();
+    }
+  });
 
-function PreviewView({
-  preview,
-}: {
-  preview: Extract<ReturnType<typeof previewCalendar>, { ok: true }>['preview'];
-}) {
   return (
-    <section aria-labelledby="preview-heading">
-      <h3 id="preview-heading">Calendar preview</h3>
-      <p>
-        {preview.years.length} {preview.years.length === 1 ? 'year' : 'years'}, {preview.weekCount}{' '}
-        weeks. 53-week years are highlighted.
-      </p>
-      <Table aria-label="Generated years">
-        <TableHeader>
-          <TableRow>
-            <TableHead scope="col">Year</TableHead>
-            <TableHead scope="col">Starts</TableHead>
-            <TableHead scope="col">Ends</TableHead>
-            <TableHead scope="col">Weeks</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {preview.years.map((year) => (
-            <TableRow
-              key={year.id}
-              data-long-year={year.longYear ? 'true' : undefined}
-              className={year.longYear ? 'bg-chart-5/20 font-semibold' : undefined}
-            >
-              <TableHead scope="row">{year.name}</TableHead>
-              <TableCell>{year.startDate}</TableCell>
-              <TableCell>{year.endDate}</TableCell>
-              <TableCell>
-                {year.weeks}
-                {year.longYear ? ' (53-week year)' : ''}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      <WeekList title="First weeks" weeks={preview.firstWeeks} />
-      <WeekList title="Last weeks" weeks={preview.lastWeeks} />
-    </section>
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle role="heading" aria-level={2}>
+            Calendar
+          </CardTitle>
+          <CardDescription>Week and fiscal year rules, and the years to generate.</CardDescription>
+        </CardHeader>
+        <form onSubmit={(event) => void submit(event)} noValidate className="flex flex-col gap-6">
+          <CardContent>
+            <FieldGroup>
+              {saved !== null && typeChanged ? (
+                <Alert role="note">
+                  <InfoIcon aria-hidden="true" />
+                  <AlertDescription>
+                    Changing the calendar type regenerates every period. This is refused while any
+                    measure has values or a worksheet uses the current calendar.
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              <Controller
+                name="type"
+                control={form.control}
+                render={({ field }) => (
+                  <Field orientation="responsive">
+                    <FieldContent>
+                      <FieldLabel htmlFor={`${id}-type`}>Calendar type</FieldLabel>
+                      <FieldDescription>
+                        Gregorian weeks or one of the fiscal patterns.
+                      </FieldDescription>
+                    </FieldContent>
+                    <NativeSelect {...field} id={`${id}-type`} className="w-56">
+                      {Object.entries(TYPE_LABELS).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                )}
+              />
+              {fiscal ? (
+                <FieldSet>
+                  <FieldLegend variant="label">Fiscal year starts on the first…</FieldLegend>
+                  <FieldGroup className="gap-4">
+                    <Controller
+                      name="fiscalWeekday"
+                      control={form.control}
+                      render={({ field }) => (
+                        <Field orientation="responsive">
+                          <FieldContent>
+                            <FieldLabel htmlFor={`${id}-weekday`}>Weekday</FieldLabel>
+                          </FieldContent>
+                          <NativeSelect {...field} id={`${id}-weekday`} className="w-56">
+                            {WEEKDAYS.map((day, index) => (
+                              <option key={day} value={index + 1}>
+                                {day}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </Field>
+                      )}
+                    />
+                    <Controller
+                      name="fiscalMonth"
+                      control={form.control}
+                      render={({ field }) => (
+                        <Field orientation="responsive">
+                          <FieldContent>
+                            <FieldLabel htmlFor={`${id}-month`}>on or after the 1st of</FieldLabel>
+                          </FieldContent>
+                          <NativeSelect {...field} id={`${id}-month`} className="w-56">
+                            {MONTHS.map((month, index) => (
+                              <option key={month} value={index + 1}>
+                                {month}
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </Field>
+                      )}
+                    />
+                  </FieldGroup>
+                </FieldSet>
+              ) : null}
+              <Controller
+                name="weekStartDay"
+                control={form.control}
+                render={({ field }) => (
+                  <Field orientation="responsive">
+                    <FieldContent>
+                      <FieldLabel htmlFor={`${id}-week`}>Week starts on</FieldLabel>
+                    </FieldContent>
+                    <NativeSelect {...field} id={`${id}-week`} className="w-56">
+                      <option value="1">Monday</option>
+                      <option value="7">Sunday</option>
+                    </NativeSelect>
+                  </Field>
+                )}
+              />
+              <Controller
+                name="startYear"
+                control={form.control}
+                render={({ field }) => (
+                  <Field orientation="responsive">
+                    <FieldContent>
+                      <FieldLabel htmlFor={`${id}-start`}>First year of the horizon</FieldLabel>
+                    </FieldContent>
+                    <Input
+                      {...field}
+                      id={`${id}-start`}
+                      type="number"
+                      className="w-32! text-right tabular-nums"
+                    />
+                  </Field>
+                )}
+              />
+              <Controller
+                name="endYear"
+                control={form.control}
+                render={({ field }) => (
+                  <Field orientation="responsive">
+                    <FieldContent>
+                      <FieldLabel htmlFor={`${id}-end`}>Last year of the horizon</FieldLabel>
+                    </FieldContent>
+                    <Input
+                      {...field}
+                      id={`${id}-end`}
+                      type="number"
+                      className="w-32! text-right tabular-nums"
+                    />
+                  </Field>
+                )}
+              />
+              {result.ok ? null : (
+                <Alert variant="destructive" aria-label="Form problems">
+                  <CircleAlertIcon aria-hidden="true" />
+                  <AlertTitle>The calendar cannot be saved yet</AlertTitle>
+                  <AlertDescription>
+                    <ul className="list-disc pl-4">
+                      {result.problems.map((problem) => (
+                        <li key={problem}>{problem}</li>
+                      ))}
+                    </ul>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {confirming ? null : <MutationError error={save.error} />}
+            </FieldGroup>
+          </CardContent>
+          <FormFooter
+            submitLabel={saved === null ? 'Generate calendar' : 'Save configuration'}
+            pending={save.isPending && !confirming}
+            disabled={!result.ok}
+          />
+        </form>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle role="heading" aria-level={2}>
+            Generated years
+          </CardTitle>
+          <CardDescription>
+            {result.ok
+              ? `${result.preview.years.length} ${result.preview.years.length === 1 ? 'year' : 'years'}, ${result.preview.weekCount} weeks. 53-week years are marked.`
+              : 'The years the calendar settings produce.'}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-6">
+          <DataTable
+            label="Generated years"
+            data={result.ok ? result.preview.years : []}
+            getRowId={(year) => year.id}
+            name={{ header: 'Year', value: (year) => year.name }}
+            columns={YEAR_COLUMNS}
+            empty={{
+              icon: <CalendarClockIcon aria-hidden="true" />,
+              title: 'Nothing to preview',
+              description: 'Fix the problems in the calendar settings to see the generated years.',
+            }}
+          />
+          {result.ok ? (
+            <div className="grid gap-6 sm:grid-cols-2">
+              <WeekList title="First weeks" weeks={result.preview.firstWeeks} />
+              <WeekList title="Last weeks" weeks={result.preview.lastWeeks} />
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={(open) => {
+          setConfirming(open);
+          if (!open) {
+            save.reset();
+          }
+        }}
+        title="Change the calendar type?"
+        description={`Every period is regenerated on the ${TYPE_LABELS[values.type]} calendar. The change is refused while any measure has values or a worksheet uses the current calendar.`}
+        confirmLabel="Change calendar type"
+        destructive={false}
+        pending={save.isPending}
+        blocked={blockingData(save.error).length > 0}
+        alert={<MutationError error={save.error} />}
+        onConfirm={run}
+      />
+    </>
   );
 }
 
@@ -298,22 +431,38 @@ function WeekList({
   weeks: Array<{ id: string; name: string; startDate: string; endDate: string }>;
 }) {
   return (
-    <>
-      <h4>{title}</h4>
-      <ul aria-label={title}>
+    <FieldSet className="gap-2">
+      <FieldLegend variant="label" className="mb-0">
+        {title}
+      </FieldLegend>
+      <ItemGroup aria-label={title} className="gap-2">
         {weeks.map((week) => (
-          <li key={week.id}>
-            {week.name}: {week.startDate} to {week.endDate}
-          </li>
+          <Item key={week.id} role="listitem" variant="outline" size="sm">
+            <ItemContent className="min-w-0">
+              <ItemTitle className="w-full min-w-0">
+                <span className="truncate">{week.name}</span>
+              </ItemTitle>
+              <ItemDescription className="truncate">
+                {week.startDate} to {week.endDate}
+              </ItemDescription>
+            </ItemContent>
+          </Item>
         ))}
-      </ul>
-    </>
+      </ItemGroup>
+    </FieldSet>
   );
 }
 
-function ExtendHorizonForm({ saved }: { saved: TimeConfiguration }) {
+/** The most the horizon can reach, matching the server's limit. */
+const LAST_YEAR = 2200;
+
+function ExtendHorizonCard({ saved }: { saved: TimeConfiguration }) {
   const endpoints = useEndpoints();
-  const [year, setYear] = useState(String(saved.horizonEndYear + 1));
+  const id = useId();
+  const form = useForm<{ year: string }>({
+    defaultValues: { year: String(saved.horizonEndYear + 1) },
+  });
+  const year = useWatch({ control: form.control, name: 'year' });
   const extend = useAdminMutation((config: TimeConfiguration) =>
     endpoints.admin.updateTimeConfiguration(config),
   );
@@ -323,40 +472,73 @@ function ExtendHorizonForm({ saved }: { saved: TimeConfiguration }) {
       ? 'Enter a year.'
       : target <= saved.horizonEndYear
         ? `The new last year must be after ${saved.horizonEndYear}. Extending only adds periods.`
-        : target > 2200
-          ? 'The last year cannot be after 2200.'
+        : target > LAST_YEAR
+          ? `The last year cannot be after ${LAST_YEAR}.`
           : undefined;
 
-  function submit(event: FormEvent): void {
-    event.preventDefault();
+  const submit = form.handleSubmit(() => {
     if (problem === undefined) {
-      extend.mutate({ ...saved, horizonEndYear: target });
+      extend.mutate(
+        { ...saved, horizonEndYear: target },
+        { onSuccess: () => toast.success(`Horizon extended through ${target}`) },
+      );
     }
-  }
+  });
 
   return (
-    <form onSubmit={submit} className="form-stack" aria-labelledby="extend-heading">
-      <h3 id="extend-heading">Extend the horizon</h3>
-      <p>
-        The horizon currently runs {saved.horizonStartYear}–{saved.horizonEndYear}. Extending adds
-        periods and never changes existing ones.
-      </p>
-      <label>
-        Extend through year
-        <Input type="number" value={year} onChange={(event) => setYear(event.target.value)} />
-      </label>
-      {problem === undefined ? null : <p role="alert">{problem}</p>}
-      <MutationError error={extend.error} />
-      <Button type="submit" disabled={problem !== undefined || extend.isPending}>
-        Extend horizon
-      </Button>
-    </form>
+    <Card>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>
+          Extend the horizon
+        </CardTitle>
+        <CardDescription>
+          The horizon currently runs {saved.horizonStartYear}–{saved.horizonEndYear}. Extending adds
+          periods and never changes existing ones.
+        </CardDescription>
+      </CardHeader>
+      <form onSubmit={(event) => void submit(event)} noValidate className="flex flex-col gap-6">
+        <CardContent className="flex flex-col gap-4">
+          <MutationError error={extend.error} />
+          <FieldGroup>
+            <Controller
+              name="year"
+              control={form.control}
+              render={({ field }) => (
+                <Field orientation="responsive" data-invalid={problem !== undefined}>
+                  <FieldContent>
+                    <FieldLabel htmlFor={`${id}-year`}>Extend through year</FieldLabel>
+                    {problem === undefined ? null : <FieldError>{problem}</FieldError>}
+                  </FieldContent>
+                  <Input
+                    {...field}
+                    id={`${id}-year`}
+                    type="number"
+                    className="w-32! text-right tabular-nums"
+                    aria-invalid={problem !== undefined}
+                  />
+                </Field>
+              )}
+            />
+          </FieldGroup>
+        </CardContent>
+        <FormFooter
+          submitLabel="Extend horizon"
+          pending={extend.isPending}
+          disabled={problem !== undefined}
+        />
+      </form>
+    </Card>
   );
 }
 
-function ClosedThroughForm({ saved }: { saved: TimeConfiguration }) {
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function ClosedThroughCard({ saved }: { saved: TimeConfiguration }) {
   const endpoints = useEndpoints();
-  const [date, setDate] = useState(saved.closedThrough ?? '');
+  const id = useId();
+  const [reopening, setReopening] = useState(false);
+  const form = useForm<{ date: string }>({ defaultValues: { date: saved.closedThrough ?? '' } });
+  const date = useWatch({ control: form.control, name: 'date' });
   const update = useAdminMutation((closedThrough: string | undefined) => {
     const next: TimeConfiguration = { ...saved };
     delete next.closedThrough;
@@ -365,47 +547,85 @@ function ClosedThroughForm({ saved }: { saved: TimeConfiguration }) {
     }
     return endpoints.admin.updateTimeConfiguration(next);
   });
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date));
+  const valid = DATE.test(date) && !Number.isNaN(Date.parse(date));
 
-  function submit(event: FormEvent): void {
-    event.preventDefault();
+  const submit = form.handleSubmit(() => {
     if (valid) {
-      update.mutate(date);
+      update.mutate(date, { onSuccess: () => toast.success(`Periods closed through ${date}`) });
     }
-  }
+  });
 
   return (
-    <form onSubmit={submit} className="form-stack" aria-labelledby="closed-heading">
-      <h3 id="closed-heading">Closed through</h3>
-      <p>
-        Periods that end on or before this date are closed: worksheet edits to them are refused
-        straight away. Admin imports can still write to closed periods.{' '}
-        {saved.closedThrough === undefined
-          ? 'No period is closed yet.'
-          : `Closed through ${saved.closedThrough}.`}
-      </p>
-      <label>
-        Closed-through date
-        <Input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-      </label>
-      <MutationError error={update.error} />
-      <div className="row-inline">
-        <Button type="submit" disabled={!valid || update.isPending}>
-          Set closed-through date
-        </Button>
+    <Card>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={2}>
+          Closed through
+        </CardTitle>
+        <CardDescription className="max-w-prose">
+          Periods that end on or before this date are closed: worksheet edits to them are refused
+          straight away. Admin imports can still write to closed periods.
+        </CardDescription>
         {saved.closedThrough === undefined ? null : (
-          <Button
-            type="button"
-            disabled={update.isPending}
-            onClick={() => {
-              setDate('');
-              update.mutate(undefined);
-            }}
-          >
-            Reopen all periods
-          </Button>
+          <CardAction>
+            <Button type="button" variant="outline" size="sm" onClick={() => setReopening(true)}>
+              Reopen all periods
+            </Button>
+          </CardAction>
         )}
-      </div>
-    </form>
+      </CardHeader>
+      <form onSubmit={(event) => void submit(event)} noValidate className="flex flex-col gap-6">
+        <CardContent className="flex flex-col gap-4">
+          <MutationError error={reopening ? undefined : update.error} />
+          <FieldGroup>
+            <Controller
+              name="date"
+              control={form.control}
+              render={({ field }) => (
+                <Field orientation="responsive">
+                  <FieldContent>
+                    <FieldLabel htmlFor={`${id}-date`}>Closed-through date</FieldLabel>
+                    <FieldDescription>
+                      {saved.closedThrough === undefined
+                        ? 'No period is closed yet.'
+                        : `Closed through ${saved.closedThrough}.`}
+                    </FieldDescription>
+                  </FieldContent>
+                  <Input {...field} id={`${id}-date`} type="date" className="w-40!" />
+                </Field>
+              )}
+            />
+          </FieldGroup>
+        </CardContent>
+        <FormFooter
+          submitLabel="Set closed-through date"
+          pending={update.isPending && !reopening}
+          disabled={!valid}
+        />
+      </form>
+      <ConfirmDialog
+        open={reopening}
+        onOpenChange={(open) => {
+          setReopening(open);
+          if (!open) {
+            update.reset();
+          }
+        }}
+        title="Reopen all periods?"
+        description={`Every period closed through ${saved.closedThrough ?? 'the closed-through date'} accepts worksheet edits again.`}
+        confirmLabel="Reopen all periods"
+        destructive={false}
+        pending={update.isPending}
+        alert={<MutationError error={update.error} />}
+        onConfirm={() => {
+          form.setValue('date', '');
+          update.mutate(undefined, {
+            onSuccess: () => {
+              setReopening(false);
+              toast.success('All periods reopened');
+            },
+          });
+        }}
+      />
+    </Card>
   );
 }

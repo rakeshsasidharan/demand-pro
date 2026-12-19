@@ -43,8 +43,12 @@ describe('ErrorBoundary', () => {
         <Bomb />
       </ErrorBoundary>,
     );
-    expect(screen.getByRole('alert')).toHaveTextContent('Something went wrong');
+    expect(screen.getByRole('heading', { level: 1, name: 'Something went wrong' })).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent('Something unexpected went wrong.');
+    expect(screen.getByRole('link', { name: 'Terms of Service' })).toHaveAttribute(
+      'href',
+      '/terms',
+    );
     expect(screen.getByRole('alert')).not.toHaveTextContent('render failed');
     expect(onError).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'render failed' }),
@@ -58,6 +62,30 @@ describe('ErrorBoundary', () => {
 });
 
 describe('ErrorPage', () => {
+  it('is an alert in the page body by default and a centred card on request', async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const { rerender } = render(
+      <ErrorPage title="Nope" error={new ApiError(500, 'x', 'Server said no')} onRetry={onRetry} />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Nope');
+    expect(screen.getByRole('heading', { level: 2, name: 'Nope' })).toBeVisible();
+    expect(document.querySelector('[data-slot="centered-page"]')).toBeNull();
+    rerender(
+      <ErrorPage
+        title="Nope"
+        error={new ApiError(500, 'x', 'Server said no')}
+        onRetry={onRetry}
+        layout="page"
+      />,
+    );
+    expect(document.querySelector('[data-slot="centered-page"]')).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Nope' })).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('Server said no');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the server message of an ApiError and calls onRetry', async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn();
@@ -82,6 +110,21 @@ describe('ErrorPage', () => {
 });
 
 describe('PageSkeleton', () => {
+  it.each(['text', 'table', 'cards', 'form', 'detail', 'centered'] as const)(
+    'announces the %s shape as busy and hides the decorative blocks',
+    (shape) => {
+      render(<PageSkeleton label="Loading things" shape={shape} />);
+      expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
+      expect(screen.getByText('Loading things…')).toBeInTheDocument();
+      expect(document.querySelector('[aria-hidden="true"] [data-slot="skeleton"]')).not.toBeNull();
+    },
+  );
+
+  it('shapes the cards skeleton as the grid of cards it stands in for', () => {
+    render(<PageSkeleton label="Loading worksheets" shape="cards" />);
+    expect(document.querySelectorAll('[data-slot="card"]')).toHaveLength(6);
+  });
+
   it('is a polite, busy status region with a text alternative', () => {
     render(<PageSkeleton label="Loading things" />);
     const status = screen.getByRole('status');

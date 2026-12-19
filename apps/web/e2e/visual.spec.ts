@@ -7,7 +7,7 @@ import { expect, openShell, setSidebarCookie, test } from './support/test';
  * README), ideally in the CI image so that fonts match.
  */
 async function settle(page: Page): Promise<void> {
-  await expect(page.getByRole('heading', { name: 'Worksheets', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Worksheets', level: 1 })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   // Let the sidebar width transition finish and move the pointer off any tooltip trigger.
   await page.mouse.move(900, 600);

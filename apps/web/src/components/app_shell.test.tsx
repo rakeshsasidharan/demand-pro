@@ -70,6 +70,23 @@ describe('app shell navigation', () => {
     expect(within(crumbs).getByRole('link', { name: 'Worksheets' })).toHaveAttribute('href', '/');
   });
 
+  it('keeps the breadcrumb on one line: the current page truncates and carries its full name', async () => {
+    const name = 'Quarterly demand and supply review for the whole European distribution network';
+    renderApp({
+      route: '/worksheets/7',
+      routes: {
+        ...SESSION(PLANNER),
+        'GET /api/worksheets': json([{ ...WORKSHEET, name }]),
+        'GET /api/worksheets/7': json({ ...WORKSHEET, name }),
+      },
+    });
+    const crumbs = await screen.findByRole('navigation', { name: 'breadcrumb' });
+    const current = await within(crumbs).findByText(name);
+    expect(current).toHaveClass('truncate');
+    expect(current).toHaveAttribute('title', name);
+    expect(within(crumbs).getByRole('list')).toHaveClass('flex-nowrap');
+  });
+
   it('shows section › page in the breadcrumb on admin pages', async () => {
     renderApp({ route: '/admin/time', routes: { ...SESSION(ADMIN) } });
     const crumbs = await screen.findByRole('navigation', { name: 'breadcrumb' });

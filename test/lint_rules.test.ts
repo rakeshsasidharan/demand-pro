@@ -164,8 +164,8 @@ describe('lint fails on warnings', () => {
 describe('shadcn/ui only guard (UI spec §10.1, #116)', () => {
   const PAGE = 'apps/web/src/pages/guard_fixture.tsx';
   const UI_COMPONENT = 'apps/web/src/components/ui/guard_fixture.tsx';
-  const PENDING_PAGE = 'apps/web/src/admin/cubes_page.tsx';
-  const PENDING_PAGE_WITH_DIALOG = 'apps/web/src/admin/cube_detail_page.tsx';
+  const PENDING_PAGE = 'apps/web/src/admin/scenarios_page.tsx';
+  const PENDING_PAGE_WITH_DIALOG = 'apps/web/src/admin/measure_form_page.tsx';
 
   const component = (jsx: string) => `export function Fixture() {\n  return (${jsx});\n}\n`;
 

@@ -1,191 +1,169 @@
-import { CreateCubeSchema, type CreateCube } from '@demandpro/domain';
+import type { ReadCube } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { LayersIcon, PlusIcon } from 'lucide-react';
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
 import { useEndpoints } from '../api/api_context';
+import { DataTable, type DataTableColumn } from '../components/data_table';
 import { ErrorPage } from '../components/error_page';
+import { PageContainer } from '../components/page_container';
+import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
-import { MutationError } from './blocking_errors';
-import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { RowActions, type RowAction } from '../components/row_actions';
+import { DeleteCubeDialog, NewCubeDialog, RenameCubeDialog } from './cube_dialogs';
+import { MODEL_KEY } from './use_admin_mutation';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { FieldLegend, FieldSet } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
-/** `/admin/cubes`: the cube list and the form to create one by picking dimensions. */
+export const cubePath = (cube: Pick<ReadCube, 'id'>): string =>
+  `/admin/cubes/${encodeURIComponent(cube.id)}`;
+
+/** The cube's dimensions in order, then Time, which every cube has: "Product × Location × Time". */
+export const dimensionPath = (names: readonly string[]): string => [...names, 'Time'].join(' × ');
+
+/** How many dimension badges a row shows before the rest collapse into "+n". */
+const VISIBLE_BADGES = 2;
+
+/** The dimensions of a cube as `Badge`s on one line, with the whole list in a tooltip. */
+function DimensionBadges({ names }: { names: readonly string[] }) {
+  const shown = names.slice(0, VISIBLE_BADGES);
+  const hidden = names.length - shown.length;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="flex max-w-80 items-center gap-1">
+          {shown.map((name) => (
+            <Badge key={name} variant="secondary" className="max-w-24 shrink-0">
+              <span className="truncate">{name}</span>
+            </Badge>
+          ))}
+          {hidden > 0 ? <Badge variant="outline">+{hidden}</Badge> : null}
+          <Badge variant="outline" className="shrink-0">
+            Time
+          </Badge>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{dimensionPath(names)}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+type Open =
+  { kind: 'rename' | 'delete'; cube: ReadCube; trigger: HTMLButtonElement | null } | undefined;
+
+/** `/admin/cubes`: every cube in a `DataTable`, created in a `Dialog` (UI spec §10.10). */
 export function CubesPage() {
   const endpoints = useEndpoints();
+  const navigate = useNavigate();
+  const [creating, setCreating] = useState(false);
+  // The button that opened "New cube", which gets focus back when the dialog closes.
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState<Open>();
   const query = useQuery({
     queryKey: MODEL_KEY,
     queryFn: ({ signal }) => endpoints.model(signal),
   });
   if (query.isPending) {
-    return <PageSkeleton label="Loading cubes" />;
+    return (
+      <PageContainer>
+        <PageSkeleton label="Loading cubes" shape="table" />
+      </PageContainer>
+    );
   }
   if (query.isError) {
     return (
-      <ErrorPage
-        title="Cubes could not be loaded"
-        error={query.error}
-        onRetry={() => void query.refetch()}
-        retrying={query.isFetching}
-      />
+      <PageContainer>
+        <ErrorPage
+          title="Cubes could not be loaded"
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          retrying={query.isFetching}
+        />
+      </PageContainer>
     );
   }
   const names = new Map(query.data.dimensions.map((dimension) => [dimension.id, dimension.name]));
-  const standard = query.data.dimensions.filter((dimension) => dimension.kind === 'standard');
-  return (
-    <section aria-labelledby="cubes-heading">
-      <p>
-        <Link to="/admin">Model administration</Link>
-      </p>
-      <h2 id="cubes-heading">Cubes</h2>
-      {query.data.cubes.length === 0 ? (
-        <p>No cubes yet. Create one below by choosing its dimensions.</p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">Name</TableHead>
-              <TableHead scope="col">Code</TableHead>
-              <TableHead scope="col">Dimensions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {query.data.cubes.map((cube) => (
-              <TableRow key={cube.id}>
-                <TableHead scope="row">
-                  <Link to={`/admin/cubes/${encodeURIComponent(cube.id)}`}>{cube.name}</Link>
-                </TableHead>
-                <TableCell>{cube.code}</TableCell>
-                <TableCell>
-                  {cube.dimensionIds.map((id) => names.get(id) ?? id).join(' × ')} × Time
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-      <CreateCubeForm dimensions={standard.map(({ id, name }) => ({ id, name }))} />
-    </section>
-  );
-}
+  const namesOf = (cube: ReadCube): string[] => cube.dimensionIds.map((id) => names.get(id) ?? id);
+  const standard = query.data.dimensions
+    .filter((dimension) => dimension.kind === 'standard')
+    .map(({ id, name }) => ({ id, name }));
 
-function CreateCubeForm({ dimensions }: { dimensions: Array<{ id: string; name: string }> }) {
-  const endpoints = useEndpoints();
-  const navigate = useNavigate();
-  const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [problems, setProblems] = useState<string[]>([]);
-  const create = useAdminMutation((body: CreateCube) => endpoints.admin.createCube(body));
-  const nameOf = (id: string): string => dimensions.find((d) => d.id === id)?.name ?? id;
+  const columns: readonly DataTableColumn<ReadCube>[] = [
+    {
+      id: 'dimensions',
+      header: 'Dimensions',
+      value: (cube) => dimensionPath(namesOf(cube)),
+      cell: (cube) => <DimensionBadges names={namesOf(cube)} />,
+    },
+  ];
 
-  function move(index: number, by: -1 | 1): void {
-    const next = [...chosen];
-    const other = index + by;
-    if (other < 0 || other >= next.length) {
-      return;
-    }
-    [next[index], next[other]] = [next[other] as string, next[index] as string];
-    setChosen(next);
-  }
-
-  function submit(event: FormEvent): void {
-    event.preventDefault();
-    const parsed = CreateCubeSchema.safeParse({ code, name, dimensionIds: chosen });
-    if (!parsed.success) {
-      setProblems(parsed.error.issues.map((issue) => issue.message));
-      return;
-    }
-    setProblems([]);
-    create.mutate(parsed.data, {
-      onSuccess: (result) => {
-        const id = (result as { data?: { id?: unknown } }).data?.id;
-        setCode('');
-        setName('');
-        setChosen([]);
-        if (typeof id === 'string' || typeof id === 'number') {
-          void navigate(`/admin/cubes/${encodeURIComponent(String(id))}`);
-        }
+  function actionsFor(cube: ReadCube): RowAction[] {
+    return [
+      { label: 'Open', onSelect: () => void navigate(cubePath(cube)) },
+      { label: 'Rename', onSelect: (trigger) => setOpen({ kind: 'rename', cube, trigger }) },
+      {
+        label: 'Delete',
+        destructive: true,
+        onSelect: (trigger) => setOpen({ kind: 'delete', cube, trigger }),
       },
-    });
+    ];
   }
 
+  const newCube = (
+    <Button
+      onClick={(event) => {
+        setOpener(event.currentTarget);
+        setCreating(true);
+      }}
+    >
+      <PlusIcon aria-hidden="true" />
+      New cube
+    </Button>
+  );
   return (
-    <form onSubmit={submit} className="form-stack" aria-labelledby="new-cube-heading">
-      <h3 id="new-cube-heading">New cube</h3>
-      <label>
-        Cube code
-        <Input value={code} onChange={(event) => setCode(event.target.value)} />
-      </label>
-      <label>
-        Cube name
-        <Input value={name} onChange={(event) => setName(event.target.value)} />
-      </label>
-      <FieldSet>
-        <FieldLegend>Dimensions (time is always included)</FieldLegend>
-        {dimensions.length === 0 ? <p>Create a dimension first.</p> : null}
-        {dimensions.map((dimension) => (
-          <label key={dimension.id}>
-            <input
-              type="checkbox"
-              checked={chosen.includes(dimension.id)}
-              onChange={(event) =>
-                setChosen(
-                  event.target.checked
-                    ? [...chosen, dimension.id]
-                    : chosen.filter((id) => id !== dimension.id),
-                )
-              }
-            />
-            {dimension.name}
-          </label>
-        ))}
-      </FieldSet>
-      {chosen.length > 1 ? (
-        <ol aria-label="Dimension order">
-          {chosen.map((id, index) => (
-            <li key={id} className="row-inline">
-              {nameOf(id)}
-              <Button
-                variant="outline"
-                type="button"
-                disabled={index === 0}
-                onClick={() => move(index, -1)}
-              >
-                Move {nameOf(id)} up
-              </Button>
-              <Button
-                variant="outline"
-                type="button"
-                disabled={index === chosen.length - 1}
-                onClick={() => move(index, 1)}
-              >
-                Move {nameOf(id)} down
-              </Button>
-            </li>
-          ))}
-        </ol>
+    <PageContainer>
+      <PageHeader
+        title="Cubes"
+        description="Which dimensions combine, and the intersections that hold values."
+        actions={newCube}
+      />
+      <DataTable
+        label="Cubes"
+        data={query.data.cubes}
+        getRowId={(cube) => cube.id}
+        name={{ header: 'Name', value: (cube) => cube.name, href: cubePath }}
+        columns={columns}
+        actions={(cube) => <RowActions name={cube.name} actions={actionsFor(cube)} />}
+        empty={{
+          icon: <LayersIcon aria-hidden="true" />,
+          title: 'No cubes yet',
+          description: 'Create a cube by choosing the dimensions it combines.',
+          action: newCube,
+        }}
+      />
+      <NewCubeDialog
+        dimensions={standard}
+        open={creating}
+        onOpenChange={setCreating}
+        returnFocus={opener}
+      />
+      {open?.kind === 'rename' ? (
+        <RenameCubeDialog
+          cube={open.cube}
+          open
+          returnFocus={open.trigger}
+          onOpenChange={(next) => setOpen(next ? open : undefined)}
+        />
       ) : null}
-      {problems.length > 0 ? (
-        <ul role="alert" aria-label="Form problems">
-          {problems.map((problem) => (
-            <li key={problem}>{problem}</li>
-          ))}
-        </ul>
+      {open?.kind === 'delete' ? (
+        <DeleteCubeDialog
+          cube={open.cube}
+          open
+          returnFocus={open.trigger}
+          onOpenChange={(next) => setOpen(next ? open : undefined)}
+        />
       ) : null}
-      <MutationError error={create.error} />
-      <Button type="submit" disabled={create.isPending}>
-        {create.isPending ? 'Creating…' : 'Create cube'}
-      </Button>
-    </form>
+    </PageContainer>
   );
 }

@@ -80,3 +80,11 @@ describe('FormFooter', () => {
     );
   });
 });
+
+describe('FormFooter disabled', () => {
+  it('disables submit without disabling cancel', () => {
+    render(<FormFooter submitLabel="Save configuration" disabled onCancel={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Save configuration' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+});

@@ -83,8 +83,14 @@ describe('HealthGate', () => {
       </MemoryRouter>,
     );
     expect(
-      await screen.findByRole('heading', { name: 'Waking up DemandPro…' }),
+      await screen.findByRole('heading', { level: 1, name: 'Waking up DemandPro…' }),
     ).toBeInTheDocument();
+    // A centred card with a spinner and the legal links under it (UI spec §10.10).
+    expect(screen.getByRole('status', { name: 'Waking up' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute(
+      'href',
+      '/privacy',
+    );
     // The checks back off 1 s, then 2 s; the third answers ok.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 3_300));
@@ -106,7 +112,10 @@ describe('HealthGate', () => {
         <App client={client} queryClient={queryClient} />
       </MemoryRouter>,
     );
-    expect(await screen.findByText('DemandPro could not be reached')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'DemandPro could not be reached' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('The server had a problem.');
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('heading', { name: /worksheets/i })).toBeInTheDocument();
     // Two checks by the gate, then one more for the environment badge in the sidebar.

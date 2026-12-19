@@ -153,3 +153,36 @@ describe('DataTable', () => {
     expect(screen.getByRole('cell', { name: '37' })).toHaveClass('text-right', 'tabular-nums');
   });
 });
+
+describe('DataTable column classes', () => {
+  it('applies a column class to its header and its cells, and truncates the header text', () => {
+    render(
+      <MemoryRouter>
+        <TooltipProvider>
+          <DataTable
+            label="Things"
+            data={[{ id: 'a', name: 'Alpha', code: 'A' }]}
+            getRowId={(row) => row.id}
+            name={{ header: 'Name', value: (row) => row.name }}
+            columns={[
+              {
+                id: 'code',
+                header: 'A very long column header that cannot fit',
+                value: (row) => row.code,
+                className: 'max-w-40',
+              },
+            ]}
+            empty={{ icon: <DatabaseIcon />, title: 'None', description: 'None yet.' }}
+          />
+        </TooltipProvider>
+      </MemoryRouter>,
+    );
+    const header = screen.getByRole('columnheader', { name: /A very long column header/ });
+    expect(header).toHaveClass('max-w-40');
+    expect(within(header).getByRole('button')).toHaveAccessibleName(/A very long column header/);
+    expect(within(header).getByText('A very long column header that cannot fit')).toHaveClass(
+      'truncate',
+    );
+    expect(screen.getByRole('cell', { name: 'A' })).toHaveClass('max-w-40');
+  });
+});
