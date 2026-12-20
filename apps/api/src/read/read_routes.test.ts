@@ -1,3 +1,8 @@
+import {
+  createAggregatorRegistry,
+  defineAggregator,
+  type AggregatorRegistry,
+} from '@demandpro/aggregation';
 import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import type { HealthProbe } from './health';
@@ -103,6 +108,48 @@ describe('read routes without a database', () => {
     });
     expect((await app.inject({ method: 'GET', url: '/api/model' })).statusCode).toBe(401);
     expect((await app.inject({ method: 'GET', url: '/api/health' })).statusCode).toBe(200);
+    await app.close();
+  });
+});
+
+describe('GET /api/aggregators', () => {
+  const median = defineAggregator({
+    id: 'median',
+    ordered: false,
+    homogeneous: false,
+    init: () => [],
+    add: (state: number[]) => state,
+    merge: (a: number[]) => a,
+    finalize: () => null,
+  });
+
+  function buildWith(aggregators?: AggregatorRegistry) {
+    const app = Fastify();
+    void app.register(readRoutes, {
+      prefix: '/api',
+      service: {} as ReadService,
+      health: { check: async () => 'ok' },
+      aggregators,
+    });
+    return app;
+  }
+
+  it('lists the registered custom aggregators with their flags, sorted by key', async () => {
+    const registry = createAggregatorRegistry().register('median', median);
+    const app = buildWith(registry);
+    const response = await app.inject({ method: 'GET', url: '/api/aggregators' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      aggregators: [{ key: 'median', ordered: false, homogeneous: false }],
+    });
+    expect(response.headers['cache-control']).toBe('private, no-cache');
+    await app.close();
+  });
+
+  it('lists none when no registry is configured', async () => {
+    const app = buildWith(undefined);
+    const response = await app.inject({ method: 'GET', url: '/api/aggregators' });
+    expect(response.json()).toEqual({ aggregators: [] });
     await app.close();
   });
 });

@@ -168,6 +168,7 @@ export async function useModelAdmin(
 ): Promise<void> {
   // Routes added later are tried first, so these win over the fake backend's.
   await page.route('**/api/model', (route) => route.fulfill({ json: overrides.model ?? MODEL }));
+  await page.route('**/api/aggregators', (route) => route.fulfill({ json: { aggregators: [] } }));
   await page.route('**/api/worksheets', (route) =>
     route.fulfill({ json: overrides.worksheets ?? WORKSHEETS }),
   );

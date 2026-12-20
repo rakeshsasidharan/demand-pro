@@ -36,6 +36,22 @@ export const ModelResponseSchema = z.strictObject({
 export type ModelResponse = z.infer<typeof ModelResponseSchema>;
 
 /**
+ * `GET /aggregators`: the custom aggregators registered in code on the server (tech spec §6.2),
+ * each with the flags the measure form needs. Built-in rules are not listed.
+ */
+export const RegisteredAggregatorSchema = z.strictObject({
+  key: z.string().min(1),
+  ordered: z.boolean(),
+  homogeneous: z.boolean(),
+});
+export type RegisteredAggregator = z.infer<typeof RegisteredAggregatorSchema>;
+
+export const AggregatorsResponseSchema = z.strictObject({
+  aggregators: z.array(RegisteredAggregatorSchema),
+});
+export type AggregatorsResponse = z.infer<typeof AggregatorsResponseSchema>;
+
+/**
  * `GET /dimensions/:id/members`. Members are ordered by id; for the time dimension the
  * attribute columns `startDate`, `endDate` and `status` describe each period.
  */

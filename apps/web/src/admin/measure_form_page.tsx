@@ -1,4 +1,4 @@
-import { createAggregatorRegistry } from '@demandpro/aggregation';
+import { createAggregatorRegistry, type AggregatorRegistry } from '@demandpro/aggregation';
 import type { Dimension, UpdateMeasure } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
 import { GripVerticalIcon, InfoIcon } from 'lucide-react';
@@ -31,6 +31,7 @@ import {
   describeEvaluation,
   draftFromMeasure,
   emptyDraft,
+  registryFromServer,
   timeDimensionOf,
   type MeasureContext,
   type MeasureDraft,
@@ -60,8 +61,7 @@ import {
 } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
-/** Rule choices come from this registry; the web app has no custom aggregators of its own. */
-const REGISTRY = createAggregatorRegistry();
+const AGGREGATORS_KEY = ['aggregators'] as const;
 const PREVIEW_VALUES: Array<number | null> = [1234567.891, 42, 0.5, 0, -1234.5, null];
 
 /** `/admin/measures/new` and `/admin/measures/:measureId`. */
@@ -72,21 +72,27 @@ export function MeasureFormPage() {
     queryKey: MODEL_KEY,
     queryFn: ({ signal }) => endpoints.model(signal),
   });
-  if (query.isPending) {
+  // Custom aggregators are registered in code on the server; the form offers what it reports.
+  const aggregators = useQuery({
+    queryKey: AGGREGATORS_KEY,
+    queryFn: ({ signal }) => endpoints.aggregators(signal),
+  });
+  if (query.isPending || aggregators.isPending) {
     return (
       <PageContainer width="narrow">
         <PageSkeleton label="Loading the measure" />
       </PageContainer>
     );
   }
-  if (query.isError) {
+  if (query.isError || aggregators.isError) {
+    const failed = query.isError ? query : aggregators;
     return (
       <PageContainer width="narrow">
         <ErrorPage
           title="The measure could not be loaded"
-          error={query.error}
-          onRetry={() => void query.refetch()}
-          retrying={query.isFetching}
+          error={failed.error}
+          onRetry={() => void failed.refetch()}
+          retrying={failed.isFetching}
         />
       </PageContainer>
     );
@@ -116,7 +122,7 @@ export function MeasureFormPage() {
         dimensions: query.data.dimensions,
         measures: query.data.measures,
         editingId: measureId,
-        registry: REGISTRY,
+        registry: registryFromServer(aggregators.data),
       }}
     />
   );
@@ -137,6 +143,7 @@ function MeasureForm({
   const [deleting, setDeleting] = useState<{ trigger: HTMLButtonElement | null }>();
   const form = useForm<MeasureDraft>({ defaultValues: initial });
   const draft = useWatch({ control: form.control }) as MeasureDraft;
+  const registry: AggregatorRegistry = context.registry ?? createAggregatorRegistry();
   const { isDirty } = form.formState;
   const set = (patch: Partial<MeasureDraft>): void => {
     for (const key of Object.keys(patch) as Array<keyof MeasureDraft>) {
@@ -164,11 +171,11 @@ function MeasureForm({
   const nameOf = (dimensionId: string): string =>
     context.dimensions.find((d) => d.id === dimensionId)?.name ?? dimensionId;
   const check = checkDraft(draft, context);
-  const evaluation = describeEvaluation(draft, cube, context.dimensions, REGISTRY);
+  const evaluation = describeEvaluation(draft, cube, context.dimensions, registry);
   const rules = [draft.defaultRule, ...draft.overrides.map((override) => override.rule)];
   const usesWeighted = rules.includes('weightedAverage');
   const usesCustom = rules.includes('custom');
-  const customKeys = REGISTRY.customKeys();
+  const customKeys = registry.customKeys();
   const weightChoices = context.measures.filter(
     (measure) => measure.cubeId === draft.cubeId && measure.id !== measureId,
   );
@@ -334,6 +341,9 @@ function MeasureForm({
               {customKeys.map((key) => (
                 <option key={key} value={key}>
                   {key}
+                  {draft.editable && !registry.get('custom', key).homogeneous
+                    ? ' (not homogeneous)'
+                    : ''}
                 </option>
               ))}
             </SelectField>

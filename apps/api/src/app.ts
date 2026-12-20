@@ -81,6 +81,7 @@ export function buildApp(
   void app.register(readRoutes, {
     prefix: '/api',
     service: new ReadService(pool),
+    aggregators: dependencies.aggregators,
     health: dependencies.health ?? createDatabaseHealthProbe(pool),
   });
   const cubes =

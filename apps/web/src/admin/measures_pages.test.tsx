@@ -37,7 +37,12 @@ const model = (over: Record<string, unknown> = {}) =>
     scenarios: [],
     ...over,
   });
-const READS = { 'GET /api/me': json(ADMIN), 'GET /api/model': model() };
+const aggregators = (list: Array<Record<string, unknown>> = []) => json({ aggregators: list });
+const READS = {
+  'GET /api/me': json(ADMIN),
+  'GET /api/model': model(),
+  'GET /api/aggregators': aggregators(),
+};
 const bodyOf = (calls: Array<{ key: string; init: RequestInit }>, key: string) =>
   JSON.parse(String(calls.find((call) => call.key === key)?.init.body));
 const called = (calls: Array<{ key: string; init: RequestInit }>, key: string) =>
@@ -265,6 +270,52 @@ describe('measure form', () => {
     renderApp({ route: '/admin/measures/new', routes: READS });
     const option = await screen.findByRole('option', { name: 'Custom (none registered)' });
     expect(option).toBeDisabled();
+  });
+
+  it('lists the aggregators the server registered under the Custom rule', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/measures/new',
+      routes: {
+        ...READS,
+        'GET /api/aggregators': aggregators([
+          { key: 'geomean', ordered: false, homogeneous: true },
+        ]),
+      },
+    });
+    const option = await screen.findByRole('option', { name: 'Custom' });
+    expect(option).toBeEnabled();
+    await user.selectOptions(screen.getByLabelText('Default rule'), 'custom');
+    expect(screen.getByRole('option', { name: 'geomean' })).toBeVisible();
+  });
+
+  it('refuses a non-homogeneous aggregator on an editable measure and says why', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/measures/new',
+      routes: {
+        ...READS,
+        'GET /api/aggregators': aggregators([
+          { key: 'median', ordered: false, homogeneous: false },
+        ]),
+      },
+    });
+    await user.type(await screen.findByLabelText('Measure code'), 'MED');
+    await user.type(screen.getByLabelText('Measure name'), 'Median');
+    await user.selectOptions(screen.getByLabelText('Default rule'), 'custom');
+    await user.selectOptions(screen.getByLabelText('Custom aggregator'), 'median');
+    expect(screen.getByRole('alert', { name: 'Problems with this measure' })).toHaveTextContent(
+      'not homogeneous',
+    );
+    expect(screen.getByRole('button', { name: 'Save measure' })).toBeDisabled();
+  });
+
+  it('shows an error when the aggregators cannot be loaded', async () => {
+    renderApp({
+      route: '/admin/measures/new',
+      routes: { ...READS, 'GET /api/aggregators': errorResponse(500, 'internal_error', 'Down') },
+    });
+    expect(await screen.findByText('The measure could not be loaded')).toBeVisible();
   });
 
   it('adds overrides, shows the evaluation steps and reorders them', async () => {

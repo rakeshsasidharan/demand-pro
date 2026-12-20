@@ -1,4 +1,5 @@
 import {
+  AggregatorsResponseSchema,
   CellQueryResultSchema,
   HealthResponseSchema,
   IntersectionsResponseSchema,
@@ -85,6 +86,9 @@ export function createEndpoints(client: ApiClient) {
       client.postJson('/api/cells/query', query, CellQueryResultSchema),
     /** `GET /model` (§8.1): dimensions, cubes, measures, time configuration and scenarios. */
     model: (signal?: AbortSignal) => client.get('/api/model', ModelResponseSchema, signal),
+    /** `GET /aggregators`: the custom aggregators registered on the server, with their flags. */
+    aggregators: async (signal?: AbortSignal) =>
+      (await client.get('/api/aggregators', AggregatorsResponseSchema, signal)).aggregators,
     /** `GET /dimensions/:id/members` (§8.2). */
     members: (dimensionId: string, signal?: AbortSignal) =>
       client.get(

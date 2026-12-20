@@ -1,6 +1,7 @@
 import {
   AggregationConfigError,
   createAggregatorRegistry,
+  defineAggregator,
   effectiveRule,
   evaluationOrder,
   planEvaluation,
@@ -15,6 +16,7 @@ import {
   type Dimension,
   type MeasureDefinition,
   type NumberFormat,
+  type RegisteredAggregator,
   type ReadCube,
   type SpreadFallback,
 } from '@demandpro/domain';
@@ -74,6 +76,34 @@ export interface MeasureContext {
   measures: readonly MeasureDefinition[];
   editingId?: string | undefined;
   registry?: AggregatorRegistry;
+}
+
+/**
+ * A registry that knows the server's custom aggregators by key and flags, so the form can list
+ * them and apply the homogeneity rule. The web app never evaluates them: the stand-ins refuse.
+ */
+export function registryFromServer(
+  aggregators: readonly RegisteredAggregator[],
+): AggregatorRegistry {
+  const registry = createAggregatorRegistry();
+  for (const { key, ordered, homogeneous } of aggregators) {
+    const refuse = (): never => {
+      throw new Error(`custom aggregator "${key}" runs on the server only`);
+    };
+    registry.register(
+      key,
+      defineAggregator({
+        id: key,
+        ordered,
+        homogeneous,
+        init: refuse,
+        add: refuse,
+        merge: refuse,
+        finalize: refuse,
+      }),
+    );
+  }
+  return registry;
 }
 
 export function timeDimensionOf(dimensions: readonly Dimension[]): Dimension | undefined {
