@@ -56,7 +56,7 @@ These parts of the product spec still apply:
 |---|---|---|
 | Language | TypeScript 6.0, `strict: true` | Shared types across client and server. TypeScript 7 is not yet supported by typescript-eslint (peer range `<6.1`). |
 | Monorepo | pnpm 10 workspaces, pinned via `packageManager` and run through Corepack | Shared packages without publishing |
-| Runtime | Node.js 22 LTS (≥ 22.13) | Matches the Lambda `nodejs22.x` runtime |
+| Runtime | Node.js 22 LTS (≥ 22.22) | Matches the Lambda `nodejs22.x` runtime |
 | Frontend | React 19.3 + Vite 8 | Required by the product spec |
 | UI components and styling | Tailwind CSS v4, shadcn/ui (Radix), lucide-react, sonner; theme from a tweakcn export (D19) | One set of CSS-variable tokens for components, grid and charts; components owned in the repo |
 | Server state | TanStack Query 5 | Caching, retry, staleness |

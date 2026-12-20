@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "engines": {
-    "node": ">=22.13.0 <23"
+    "node": ">=22.22.0 <23"
   },
   "scripts": {
     "typecheck": "tsc -b",
@@ -17,7 +17,7 @@
     "e2e": "pnpm --filter @demandpro/web e2e",
     "build": "tsc -b && pnpm -r --if-present build",
     "dev": "pnpm -r --parallel --if-present dev",
-    "db:up": "docker compose up -d --wait postgres",
+    "db:up": "docker compose up -d --wait postgres dynamodb",
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @demandpro/api db:migrate",
     "db:seed": "pnpm --filter @demandpro/api db:seed"
