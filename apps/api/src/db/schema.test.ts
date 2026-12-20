@@ -70,6 +70,7 @@ describe('schema definition', () => {
       '0003_import_job_params',
       '0004_override_measures',
       '0005_cell_holds',
+      '0006_deferrable_level_depth',
     ]);
     for (const entry of journal.entries) {
       expect(() => readFileSync(join(MIGRATIONS_FOLDER, `${entry.tag}.sql`), 'utf8')).not.toThrow();

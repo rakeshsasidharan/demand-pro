@@ -43,6 +43,13 @@
       "when": 1797239350976,
       "tag": "0005_cell_holds",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797786689637,
+      "tag": "0006_deferrable_level_depth",
+      "breakpoints": true
     }
   ]
 }

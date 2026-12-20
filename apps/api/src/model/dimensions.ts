@@ -3,6 +3,7 @@ import type {
   CreateDimension,
   CreateLevel,
   Dimension,
+  ReorderLevels,
   UpdateDimension,
 } from '@demandpro/domain';
 import { MAX_DIMENSION_LEVELS } from '@demandpro/domain';
@@ -317,5 +318,69 @@ export async function deleteLevel(
         summary: { dimensionId, name: level.name, depth: level.depth },
       },
     ],
+  };
+}
+
+/**
+ * Puts the levels in a new top-to-leaf order. A member's depth is its level's depth, so a level
+ * whose depth changes must have no members (D16): the blocking data lists those levels. Levels
+ * that keep their depth may hold members. The body must name every level of the dimension.
+ */
+export async function reorderLevels(
+  tx: Tx,
+  dimensionId: string,
+  input: ReorderLevels,
+): Promise<MutationOutcome<Dimension>> {
+  const dimension = await loadStandardDimension(tx, dimensionId);
+  const known = new Set(dimension.levels.map((level) => level.id));
+  const sameLevels =
+    input.levelIds.length === known.size && input.levelIds.every((levelId) => known.has(levelId));
+  if (!sameLevels) {
+    throw new ModelValidationError('levelIds must list every level of the dimension exactly once');
+  }
+  const before = new Map(dimension.levels.map((level) => [level.id, level]));
+  const moved = input.levelIds
+    .map((levelId, depth) => ({ level: before.get(levelId) as LevelRow, depth }))
+    .filter(({ level, depth }) => level.depth !== depth);
+  if (moved.length === 0) {
+    return { result: dimension, changes: [] };
+  }
+  const blocking: BlockingData[] = [];
+  for (const { level } of moved) {
+    const members = await tx.query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM member WHERE level_id = $1',
+      [level.id],
+    );
+    const count = members.rows[0]?.n ?? 0;
+    if (count > 0) {
+      blocking.push({
+        kind: 'members',
+        id: level.id,
+        code: level.name,
+        count,
+        description: `level ${level.name} has ${count} members`,
+      });
+    }
+  }
+  if (blocking.length > 0) {
+    throw new ModelConstraintError('Levels that hold members cannot change their depth', blocking);
+  }
+  // The depths are permuted, so two rows briefly share one: check uniqueness at commit.
+  await tx.query('SET CONSTRAINTS dimension_level_depth_key DEFERRED');
+  for (const { level, depth } of moved) {
+    await tx.query('UPDATE dimension_level SET depth = $2 WHERE id = $1', [level.id, depth]);
+  }
+  return {
+    result: await loadDimension(tx, dimensionId),
+    changes: moved.map(({ level, depth }) => ({
+      entity: 'dimension_level',
+      entityId: level.id,
+      action: 'update' as const,
+      summary: {
+        dimensionId,
+        name: level.name,
+        changes: { depth: { from: level.depth, to: depth } },
+      },
+    })),
   };
 }

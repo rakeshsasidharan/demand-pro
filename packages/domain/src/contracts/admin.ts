@@ -76,6 +76,26 @@ export type CreateLevel = z.infer<typeof CreateLevelSchema>;
 export const UpdateLevelSchema = z.strictObject({ name: NameSchema });
 export type UpdateLevel = z.infer<typeof UpdateLevelSchema>;
 
+export const ReorderLevelsSchema = z
+  .strictObject({
+    /** Every level of the dimension, top to leaf, in the new order. */
+    levelIds: z.array(DbIdSchema).min(1).max(MAX_DIMENSION_LEVELS),
+  })
+  .superRefine((body, ctx) => {
+    const seen = new Set<string>();
+    body.levelIds.forEach((id, index) => {
+      if (seen.has(id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['levelIds', index],
+          message: `"${id}" is listed more than once`,
+        });
+      }
+      seen.add(id);
+    });
+  });
+export type ReorderLevels = z.infer<typeof ReorderLevelsSchema>;
+
 // --- Members ----------------------------------------------------------------
 
 const MemberAttributesSchema = z.record(z.string().min(1), AttributeValueSchema);

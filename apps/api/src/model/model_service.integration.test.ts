@@ -360,6 +360,99 @@ describe.skipIf(database === undefined)('model service', () => {
       expect(blocked.blocking[0]).toMatchObject({ kind: 'measure', id: f.unitsId });
     });
 
+    it('reorders the levels of a dimension without members, keeping ids and closing no gap', async () => {
+      const f = await fixture();
+      const dimension = (
+        await f.service.createDimension(ACTOR, {
+          code: `${nextPrefix()}RO`,
+          name: 'Ro',
+          levels: ['A', 'B', 'C'],
+        })
+      ).data;
+      const [a, b, c] = dimension.levels.map((level) => level.id) as [string, string, string];
+      const versionBefore = await modelVersion(pool);
+      const result = await f.service.reorderLevels(ACTOR, dimension.id, { levelIds: [c, a, b] });
+      expect(result.data.levels).toEqual([
+        { id: c, name: 'C', depth: 0 },
+        { id: a, name: 'A', depth: 1 },
+        { id: b, name: 'B', depth: 2 },
+      ]);
+      expect(await modelVersion(pool)).toBe(versionBefore + 1);
+      const log = await pool.query(
+        `SELECT count(*)::int AS n FROM model_change WHERE entity = 'dimension_level' AND entity_id = $1`,
+        [c],
+      );
+      expect(log.rows[0]?.n).toBeGreaterThan(0);
+    });
+
+    it('reorders every level of a dimension that already has ten levels', async () => {
+      const f = await fixture();
+      const names = Array.from({ length: 10 }, (_, index) => `L${index}`);
+      const full = (
+        await f.service.createDimension(ACTOR, {
+          code: `${nextPrefix()}TEN`,
+          name: 'Ten',
+          levels: names,
+        })
+      ).data;
+      const ids = full.levels.map((level) => level.id);
+      const reversed = [...ids].reverse();
+      const result = await f.service.reorderLevels(ACTOR, full.id, { levelIds: reversed });
+      expect(result.data.levels.map((level) => level.id)).toEqual(reversed);
+    });
+
+    it('treats an unchanged order as a no-op that leaves the model version alone', async () => {
+      const f = await fixture();
+      const before = await modelVersion(pool);
+      await f.service.reorderLevels(ACTOR, f.productId, { levelIds: f.productLevelIds });
+      expect(await modelVersion(pool)).toBe(before);
+    });
+
+    it('blocks a reorder that changes the depth of a level with members, listing it (D16)', async () => {
+      const f = await fixture();
+      const error = await constraint(
+        f.service.reorderLevels(ACTOR, f.productId, {
+          levelIds: [...f.productLevelIds].reverse(),
+        }),
+      );
+      expect(error.blocking.map((entry) => entry.kind)).toEqual(
+        expect.arrayContaining(['members']),
+      );
+      expect(error.blocking[0]?.description).toMatch(/has \d+ members/);
+    });
+
+    it('rejects a reorder that omits, repeats or invents a level', async () => {
+      const f = await fixture();
+      const [first] = f.productLevelIds as [string];
+      expect(
+        (await failure(f.service.reorderLevels(ACTOR, f.productId, { levelIds: [first] })))
+          .statusCode,
+      ).toBe(422);
+      expect(
+        (
+          await failure(
+            f.service.reorderLevels(ACTOR, f.productId, {
+              levelIds: [...f.productLevelIds.slice(1), '999999'],
+            }),
+          )
+        ).statusCode,
+      ).toBe(422);
+    });
+
+    it('refuses to reorder the generated levels of the time dimension', async () => {
+      const f = await fixture();
+      const time = (
+        await pool.query<{ id: string }>(
+          `SELECT id::text FROM dimension_level WHERE dimension_id = $1 ORDER BY depth`,
+          [f.timeDimensionId],
+        )
+      ).rows.map((row) => row.id);
+      expect(
+        (await failure(f.service.reorderLevels(ACTOR, f.timeDimensionId, { levelIds: time })))
+          .statusCode,
+      ).toBe(422);
+    });
+
     it('refuses to delete the only level', async () => {
       const f = await fixture();
       const single = (

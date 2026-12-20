@@ -10,6 +10,7 @@ import {
   DbIdSchema,
   DeleteMemberQuerySchema,
   GenerateIntersectionsSchema,
+  ReorderLevelsSchema,
   ReorderMembersSchema,
   UpdateCubeSchema,
   UpdateDimensionSchema,
@@ -104,6 +105,11 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
     const { id, levelId } = LevelParams.parse(request.params);
     const input = UpdateLevelSchema.parse(request.body);
     return reply(await service.renameLevel(getActor(request), id, levelId, input.name));
+  });
+  app.post('/api/admin/dimensions/:id/levels::reorder', async (request) => {
+    const { id } = IdParams.parse(request.params);
+    const input = ReorderLevelsSchema.parse(request.body);
+    return reply(await service.reorderLevels(getActor(request), id, input));
   });
   app.delete('/api/admin/dimensions/:id/levels/:levelId', async (request) => {
     const { id, levelId } = LevelParams.parse(request.params);
