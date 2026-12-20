@@ -11,6 +11,7 @@ import type {
   GenerateIntersections,
   MeasureDefinition,
   Member,
+  ReorderLevels,
   ReorderMembers,
   TimeConfiguration,
   UpdateCube,
@@ -36,6 +37,7 @@ import {
   deleteDimension,
   deleteLevel,
   renameLevel,
+  reorderLevels,
   updateDimension,
 } from './dimensions';
 import { createMeasure, deleteMeasure, updateMeasure } from './measures';
@@ -117,6 +119,13 @@ export class ModelService {
   }
   deleteLevel(actor: string, dimensionId: string, levelId: string): Promise<Mutated<Dimension>> {
     return this.mutate(actor, 'level.delete', (tx) => deleteLevel(tx, dimensionId, levelId));
+  }
+  reorderLevels(
+    actor: string,
+    dimensionId: string,
+    input: ReorderLevels,
+  ): Promise<Mutated<Dimension>> {
+    return this.mutate(actor, 'level.reorder', (tx) => reorderLevels(tx, dimensionId, input));
   }
 
   // Members

@@ -1,5 +1,5 @@
 import { MAX_DIMENSION_LEVELS, type Dimension, type DimensionLevel } from '@demandpro/domain';
-import { CheckIcon, InfoIcon, PlusIcon, XIcon } from 'lucide-react';
+import { CheckIcon, GripVerticalIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useEndpoints } from '../api/api_context';
 import { ConfirmDialog } from '../components/confirm_dialog';
@@ -7,7 +7,7 @@ import { RowActions } from '../components/row_actions';
 import { blockingData, MutationError } from './blocking_errors';
 import { plural } from './dimension_dialogs';
 import { useAdminMutation } from './use_admin_mutation';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import {
   Card,
@@ -46,7 +46,9 @@ export interface LevelEditorProps {
 
 /**
  * The Levels card (UI spec §10.10): one `Item` per level, top to leaf, renamed inline (§10.6) and
- * deleted through `ConfirmDialog`; a new leaf level is added from the footer.
+ * deleted through `ConfirmDialog`; a new leaf level is added from the footer. Levels are
+ * reordered by dragging a row or with Move up / Move down in its menu; the server refuses a move
+ * that would change the depth of a level that holds members (D16) and the list of them is shown.
  */
 export function LevelEditor({ dimension, counts, readOnly = false }: LevelEditorProps) {
   const endpoints = useEndpoints();
@@ -56,6 +58,9 @@ export function LevelEditor({ dimension, counts, readOnly = false }: LevelEditor
   const [deleting, setDeleting] = useState<
     { level: DimensionLevel; trigger: HTMLButtonElement | null } | undefined
   >();
+  const [dragging, setDragging] = useState<string | undefined>();
+  const [dropTarget, setDropTarget] = useState<string | undefined>();
+  const [moved, setMoved] = useState('');
   const rows = useRef(new Map<string, HTMLElement>());
   const options = { dimensionId: dimension.id };
   const add = useAdminMutation((name: string) => endpoints.admin.addLevel(dimension.id, { name }), {
@@ -71,8 +76,14 @@ export function LevelEditor({ dimension, counts, readOnly = false }: LevelEditor
     (levelId: string) => endpoints.admin.deleteLevel(dimension.id, levelId),
     { ...options, onSuccess: () => setDeleting(undefined) },
   );
+  const announcement = useRef('');
+  const reorder = useAdminMutation(
+    (levelIds: string[]) => endpoints.admin.reorderLevels(dimension.id, { levelIds }),
+    { ...options, onSuccess: () => setMoved(announcement.current) },
+  );
   const atMaximum = dimension.levels.length >= MAX_DIMENSION_LEVELS;
   const leafId = dimension.levels.at(-1)?.id;
+  const canReorder = !readOnly && dimension.levels.length > 1;
 
   /** Ends the inline rename and gives focus back to the row's menu button (§10.6). */
   function stopEditing(): void {
@@ -84,6 +95,27 @@ export function LevelEditor({ dimension, counts, readOnly = false }: LevelEditor
         rows.current.get(levelId)?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus(),
       );
     }
+  }
+
+  /** Moves a level to a new position (zero-based) with the keyboard menu or by dropping it. */
+  function moveLevel(levelId: string, to: number): void {
+    const from = dimension.levels.findIndex((level) => level.id === levelId);
+    const level = dimension.levels[from];
+    if (level === undefined || from === to || to < 0 || to >= dimension.levels.length) {
+      return;
+    }
+    const ids = dimension.levels.map((candidate) => candidate.id);
+    ids.splice(from, 1);
+    ids.splice(to, 0, levelId);
+    setMoved('');
+    reorder.reset();
+    announcement.current = `${level.name} moved to level ${to + 1} of ${ids.length}`;
+    reorder.mutate(ids);
+  }
+
+  function endDrag(): void {
+    setDragging(undefined);
+    setDropTarget(undefined);
   }
 
   function submitAdd(event: FormEvent): void {
@@ -109,16 +141,10 @@ export function LevelEditor({ dimension, counts, readOnly = false }: LevelEditor
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <MutationError error={add.error ?? rename.error} />
-        {readOnly ? null : (
-          <Alert role="note">
-            <InfoIcon aria-hidden="true" />
-            <AlertTitle>Reordering levels is coming soon</AlertTitle>
-            <AlertDescription>
-              Until then, add a level at the leaf and rename levels to change their meaning.
-            </AlertDescription>
-          </Alert>
-        )}
+        <MutationError error={add.error ?? rename.error ?? reorder.error} />
+        <p role="status" className="sr-only">
+          {moved}
+        </p>
         <ItemGroup aria-label="Levels, top to leaf" className="gap-2">
           {dimension.levels.map((level, index) => (
             <Item
@@ -126,7 +152,32 @@ export function LevelEditor({ dimension, counts, readOnly = false }: LevelEditor
               role="listitem"
               variant="outline"
               size="sm"
-              className="h-18 flex-nowrap"
+              className={cn(
+                'h-18 flex-nowrap',
+                dragging === level.id && 'opacity-50',
+                dropTarget === level.id && dragging !== level.id && 'ring-2 ring-ring',
+              )}
+              draggable={canReorder && editing === undefined && !reorder.isPending}
+              onDragStart={(event) => {
+                setDragging(level.id);
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', level.id);
+              }}
+              onDragOver={(event) => {
+                if (dragging !== undefined && dragging !== level.id) {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  setDropTarget(level.id);
+                }
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (dragging !== undefined) {
+                  moveLevel(dragging, index);
+                }
+                endDrag();
+              }}
+              onDragEnd={endDrag}
               ref={(element) => {
                 if (element === null) {
                   rows.current.delete(level.id);
@@ -135,6 +186,11 @@ export function LevelEditor({ dimension, counts, readOnly = false }: LevelEditor
                 }
               }}
             >
+              {canReorder ? (
+                <ItemMedia className="cursor-grab text-muted-foreground">
+                  <GripVerticalIcon aria-hidden="true" className="size-4" />
+                </ItemMedia>
+              ) : null}
               <ItemMedia variant="icon" className="text-xs font-medium tabular-nums">
                 {index + 1}
               </ItemMedia>
@@ -218,6 +274,16 @@ export function LevelEditor({ dimension, counts, readOnly = false }: LevelEditor
                   <RowActions
                     name={level.name}
                     actions={[
+                      {
+                        label: 'Move up',
+                        disabled: index === 0 || reorder.isPending,
+                        onSelect: () => moveLevel(level.id, index - 1),
+                      },
+                      {
+                        label: 'Move down',
+                        disabled: index === dimension.levels.length - 1 || reorder.isPending,
+                        onSelect: () => moveLevel(level.id, index + 1),
+                      },
                       {
                         label: 'Rename',
                         onSelect: () => {

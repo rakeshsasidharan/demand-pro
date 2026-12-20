@@ -10,6 +10,7 @@ import {
   DbIdSchema,
   DeleteMemberQuerySchema,
   GenerateIntersectionsSchema,
+  ReorderLevelsSchema,
   ReorderMembersSchema,
   UpdateCubeSchema,
   UpdateDimensionSchema,
@@ -102,6 +103,14 @@ describe('admin contracts', () => {
       false,
     );
     expect(ReorderMembersSchema.safeParse({ parentId: '1', memberIds: [] }).success).toBe(false);
+  });
+
+  it('reorders levels with a unique list of at most ten ids', () => {
+    expect(ReorderLevelsSchema.safeParse({ levelIds: ['2', '3'] }).success).toBe(true);
+    expect(ReorderLevelsSchema.safeParse({ levelIds: ['2', '2'] }).success).toBe(false);
+    expect(ReorderLevelsSchema.safeParse({ levelIds: [] }).success).toBe(false);
+    const eleven = Array.from({ length: 11 }, (_, index) => String(index + 1));
+    expect(ReorderLevelsSchema.safeParse({ levelIds: eleven }).success).toBe(false);
   });
 
   it('turns the cascade query flag into a boolean', () => {

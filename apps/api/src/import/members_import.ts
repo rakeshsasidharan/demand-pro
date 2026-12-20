@@ -378,7 +378,9 @@ async function mergeMembers(client: pg.PoolClient): Promise<Record<string, numbe
      SELECT d.id, s.name, s.depth
        FROM (SELECT DISTINCT ON (dimension_code, depth) dimension_code, depth, name FROM stage_level ORDER BY dimension_code, depth, row_no) s
        JOIN dimension d ON d.code = s.dimension_code
-     ON CONFLICT (dimension_id, depth) DO NOTHING`,
+      -- Not ON CONFLICT: the depth constraint is deferrable (levels are reordered), so it cannot
+      -- be an arbiter.
+      WHERE NOT EXISTS (SELECT 1 FROM dimension_level l WHERE l.dimension_id = d.id AND l.depth = s.depth)`,
   );
   // Every dimension that gets members needs its system root "All".
   await client.query(

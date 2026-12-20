@@ -106,6 +106,28 @@ describe.skipIf(database === undefined)('admin routes', () => {
     expect(removed.body.data?.levels).toHaveLength(1);
   });
 
+  it('reorders levels with POST …/levels:reorder', async () => {
+    const created = await call('POST', '/api/admin/dimensions', {
+      code: code('LRO'),
+      name: 'Lro',
+      levels: ['A', 'B'],
+    });
+    const id = created.body.data?.id as string;
+    const [a, b] = (created.body.data?.levels as Array<{ id: string }>).map((level) => level.id);
+    const reordered = await call('POST', `/api/admin/dimensions/${id}/levels:reorder`, {
+      levelIds: [b, a],
+    });
+    expect(reordered.status).toBe(200);
+    expect(reordered.body.data?.levels).toEqual([
+      expect.objectContaining({ id: b, depth: 0 }),
+      expect.objectContaining({ id: a, depth: 1 }),
+    ]);
+    const duplicated = await call('POST', `/api/admin/dimensions/${id}/levels:reorder`, {
+      levelIds: [a, a],
+    });
+    expect(duplicated.status).toBe(400);
+  });
+
   it('manages members: POST, PATCH, :reorder and DELETE', async () => {
     const dimension = await call('POST', '/api/admin/dimensions', {
       code: code('MEM'),

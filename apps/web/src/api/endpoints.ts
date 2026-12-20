@@ -21,6 +21,7 @@ import {
   type UpdateCube,
   type CreateLevel,
   type CreateMember,
+  type ReorderLevels,
   type ReorderMembers,
   type TimeConfiguration,
   type UpdateDimension,
@@ -195,6 +196,12 @@ export function createEndpoints(client: ApiClient) {
           'PATCH',
           `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels/${encodeURIComponent(levelId)}`,
           { name },
+          MutatedSchema,
+        ),
+      reorderLevels: (dimensionId: string, body: ReorderLevels) =>
+        client.postJson(
+          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels:reorder`,
+          body,
           MutatedSchema,
         ),
       deleteLevel: (dimensionId: string, levelId: string) =>

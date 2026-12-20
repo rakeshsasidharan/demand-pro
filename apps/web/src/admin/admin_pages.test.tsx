@@ -341,7 +341,7 @@ describe('levels', () => {
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent('1Category2 members');
     expect(items[1]).toHaveTextContent('2ItemLeaf3 members');
-    expect(screen.getByRole('note')).toHaveTextContent('Reordering levels is coming soon');
+    expect(screen.queryByText(/coming soon/i)).toBeNull();
   });
 
   it('adds a level at the leaf from the footer', async () => {
@@ -410,6 +410,89 @@ describe('levels', () => {
       expect(screen.getByRole('button', { name: 'Actions for Item' })).toHaveFocus(),
     );
     expect(calls.some((call) => call.key.startsWith('PATCH'))).toBe(false);
+  });
+
+  it('moves a level with Move up and Move down, sending the whole new order', async () => {
+    const user = userEvent.setup();
+    const reorder = vi.fn(() => mutated());
+    renderApp({
+      route: '/admin/dimensions/1',
+      routes: { ...READS, 'POST /api/admin/dimensions/1/levels:reorder': reorder },
+    });
+    await screen.findByText('2 levels · 5 members');
+    await user.click(screen.getByRole('button', { name: 'Actions for Category' }));
+    expect(await screen.findByRole('menuitem', { name: 'Move up' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Move down' }));
+    await waitFor(() => expect(reorder).toHaveBeenCalled());
+    const [{ init }] = reorder.mock.calls[0] as unknown as [{ init: RequestInit }];
+    expect(JSON.parse(String(init.body))).toEqual({ levelIds: ['12', '11'] });
+    expect(await screen.findByRole('status')).toHaveTextContent('Category moved to level 2 of 2');
+  });
+
+  it('moves a level by dragging it onto another', async () => {
+    const reorder = vi.fn(() => mutated());
+    renderApp({
+      route: '/admin/dimensions/1',
+      routes: { ...READS, 'POST /api/admin/dimensions/1/levels:reorder': reorder },
+    });
+    await screen.findByText('2 levels · 5 members');
+    const [category, item] = within(
+      screen.getByRole('list', { name: 'Levels, top to leaf' }),
+    ).getAllByRole('listitem') as [HTMLElement, HTMLElement];
+    expect(item).toHaveAttribute('draggable', 'true');
+    const transfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+    fireEvent.dragStart(item, { dataTransfer: transfer });
+    fireEvent.dragOver(category, { dataTransfer: transfer });
+    fireEvent.drop(category, { dataTransfer: transfer });
+    await waitFor(() => expect(reorder).toHaveBeenCalled());
+    const [{ init }] = reorder.mock.calls[0] as unknown as [{ init: RequestInit }];
+    expect(JSON.parse(String(init.body))).toEqual({ levelIds: ['12', '11'] });
+  });
+
+  it('ignores a drop on the row being dragged', async () => {
+    const { calls } = renderApp({ route: '/admin/dimensions/1', routes: READS });
+    await screen.findByText('2 levels · 5 members');
+    const [category] = within(
+      screen.getByRole('list', { name: 'Levels, top to leaf' }),
+    ).getAllByRole('listitem') as [HTMLElement];
+    const transfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' };
+    fireEvent.dragStart(category, { dataTransfer: transfer });
+    fireEvent.drop(category, { dataTransfer: transfer });
+    expect(calls.some((call) => call.key.includes('reorder'))).toBe(false);
+  });
+
+  it('shows the server list of blocking data when a reorder is refused (D16)', async () => {
+    const user = userEvent.setup();
+    const blocked = json(
+      {
+        error: {
+          code: 'model_constraint',
+          message: 'Levels that hold members cannot change their depth',
+          details: {
+            blocking: [
+              {
+                kind: 'members',
+                id: '11',
+                code: 'Category',
+                count: 2,
+                description: 'level Category has 2 members',
+              },
+            ],
+          },
+        },
+      },
+      409,
+    );
+    renderApp({
+      route: '/admin/dimensions/1',
+      routes: { ...READS, 'POST /api/admin/dimensions/1/levels:reorder': blocked },
+    });
+    await choose(user, 'Item', 'Move up');
+    expect(await screen.findByText('This change is blocked by:')).toBeVisible();
+    expect(screen.getByText(/level Category has 2 members/)).toBeVisible();
   });
 
   it('deletes a level after a confirmation with its member count', async () => {
