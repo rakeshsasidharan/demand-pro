@@ -1,3 +1,4 @@
+import type { AggregatorRegistry } from '@demandpro/aggregation';
 import {
   DbIdSchema,
   VersionsQuerySchema,
@@ -16,6 +17,8 @@ export interface ReadRoutesOptions {
   health: HealthProbe;
   /** Reported by `/health` so the app can badge non-production environments. Defaults to `DEMANDPRO_ENVIRONMENT`. */
   environment?: string | undefined;
+  /** The code-registered custom aggregators `GET /aggregators` lists. Defaults to none. */
+  aggregators?: AggregatorRegistry | undefined;
   /** Runs before every read route except /health; the authentication of #39 plugs in here. */
   preHandler?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 }
@@ -103,6 +106,21 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
     scoped.get('/model', (request, reply) =>
       serve(request, reply, 'model', () => service.getModel()),
     );
+
+    // Registered in code, not in the model, so the model version cannot version this response.
+    scoped.get('/aggregators', (_request, reply) => {
+      reply.header('cache-control', 'private, no-cache');
+      const registry = options.aggregators;
+      if (registry === undefined) {
+        return { aggregators: [] };
+      }
+      return {
+        aggregators: registry.customKeys().map((key) => {
+          const { ordered, homogeneous } = registry.get('custom', key);
+          return { key, ordered, homogeneous };
+        }),
+      };
+    });
 
     scoped.get('/dimensions/:id/members', (request, reply) => {
       const { id } = IdParams.parse(request.params);
