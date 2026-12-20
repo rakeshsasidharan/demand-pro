@@ -11,7 +11,7 @@ dimension of a measure, and edits at any level that spread proportionally down t
 
 | Tool    | Version                                                |
 | ------- | ------------------------------------------------------ |
-| Node.js | 22 LTS, 22.13 or later (see `.nvmrc`)                  |
+| Node.js | 22 LTS, 22.22 or later (see `.nvmrc`)                  |
 | pnpm    | 10.34.9, pinned through `packageManager`; use Corepack |
 | Docker  | Any recent version with Compose v2                     |
 

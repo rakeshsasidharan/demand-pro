@@ -52,8 +52,15 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      # The log store contract tests (apps/api/src/event_log) run against this emulator. Each
+      # test file creates a table of its own on it. Nothing reaches AWS.
+      dynamodb:
+        image: amazon/dynamodb-local:3.1.0
+        ports:
+          - 8001:8000
     env:
       DEMANDPRO_TEST_DATABASE_URL: postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro
+      DEMANDPRO_TEST_DYNAMODB_URL: http://127.0.0.1:8001
     steps:
       - name: Check out repository
         uses: actions/checkout@v7

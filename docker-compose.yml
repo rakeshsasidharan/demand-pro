@@ -20,5 +20,22 @@ services:
       timeout: 5s
       retries: 30
 
+  # Local stand-in for the DynamoDB log table (design/storage-consistency-protocol.md). Data is
+  # kept in a volume so the local log survives restarts. The integration tests use a container
+  # of their own, or this one through DEMANDPRO_TEST_DYNAMODB_URL.
+  dynamodb:
+    image: amazon/dynamodb-local:3.1.0
+    restart: unless-stopped
+    # The image runs as a user that cannot write to a fresh named volume.
+    user: root
+    command: ['-jar', 'DynamoDBLocal.jar', '-sharedDb', '-dbPath', '/home/dynamodblocal/data']
+    working_dir: /home/dynamodblocal
+    ports:
+      # Host port defaults to 8001 so it does not clash with other local services on 8000.
+      - '127.0.0.1:${DEMANDPRO_DYNAMODB_PORT:-8001}:8000'
+    volumes:
+      - dynamodb_data:/home/dynamodblocal/data
+
 volumes:
   postgres_data:
+  dynamodb_data:

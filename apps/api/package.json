@@ -20,6 +20,7 @@
     "db:seed": "tsx src/db/seed/seed_cli.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1194.0",
     "@aws-sdk/client-s3": "^3.1187.0",
     "@aws-sdk/rds-signer": "^3.1182.0",
     "@aws-sdk/s3-request-presigner": "^3.1187.0",
@@ -46,6 +47,7 @@
     "aws-sdk-client-mock": "^4.1.0",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
+    "testcontainers": "^12.2.2",
     "tsx": "^4.23.15"
   }
 }
