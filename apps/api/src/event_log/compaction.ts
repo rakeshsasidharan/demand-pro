@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { baseBlobKey, type BlobStore, type LogStore } from './log_store';
 import type { BasePointer } from './log_types';
+import { sealBody } from './stored_format';
 import { ScenarioReplica, type ReplicaOptions, type StateMachine } from './scenario_replica';
 
 export interface CompactionResult {
@@ -31,7 +32,7 @@ export async function compactScenario<S>(
 ): Promise<CompactionResult> {
   const replica = new ScenarioReplica(scenarioId, log, blobs, machine, options);
   const { body, version, epoch } = await replica.read((view) => ({
-    body: machine.encode(view.state),
+    body: sealBody(machine.encode(view.state)),
     version: view.version,
     epoch: view.epoch,
   }));

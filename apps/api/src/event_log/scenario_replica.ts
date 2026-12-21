@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { deltaBlobKey, type BlobStore, type LogStore } from './log_store';
+import { openBody, sealBody, type FormatPolicy } from './stored_format';
 import {
   CorruptLogError,
   ModelChangingError,
@@ -44,6 +45,8 @@ export interface ReplicaOptions {
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly newId?: () => string;
+  /** Formats the replica reads from the log and from blobs. Default: the current release's. */
+  readonly formats?: FormatPolicy;
 }
 
 /** DynamoDB items hold 400 KB; a payload past this is written to a blob instead. */
@@ -293,14 +296,16 @@ export class ScenarioReplica<S> {
       at,
       ...(request.user === undefined ? {} : { user: request.user }),
     };
-    if (payload.byteLength <= (this.options.inlineLimitBytes ?? DEFAULT_INLINE_LIMIT_BYTES)) {
-      return { ...base, payload };
+    // What is stored carries its format number: inline in the entry or in the blob.
+    const stored = sealBody(payload);
+    if (stored.byteLength <= (this.options.inlineLimitBytes ?? DEFAULT_INLINE_LIMIT_BYTES)) {
+      return { ...base, payload: stored };
     }
     // Written before the entry, so a reader never meets an entry whose blob is missing. A crash
     // in between leaves an unreferenced blob, which garbage collection removes. The key is new
     // for every attempt, so "already there" can only be this attempt's own earlier write.
     const blobKey = deltaBlobKey(this.scenarioId, version, (this.options.newId ?? randomUUID)());
-    await this.blobs.putIfAbsent(blobKey, payload);
+    await this.blobs.putIfAbsent(blobKey, stored);
     return { ...base, blobKey };
   }
 
@@ -361,7 +366,13 @@ export class ScenarioReplica<S> {
           `base blob ${pointer.blobKey} of scenario ${this.scenarioId} is missing`,
         );
       }
-      this.state = this.machine.decode(body);
+      this.state = this.machine.decode(
+        openBody(
+          `base ${pointer.blobKey} of scenario ${this.scenarioId}`,
+          body,
+          this.options.formats,
+        ).body,
+      );
       this.version = pointer.version;
       this.epoch = pointer.epoch;
     }
@@ -404,8 +415,11 @@ export class ScenarioReplica<S> {
   }
 
   private async bodyOf(entry: LogEntry): Promise<Uint8Array | undefined> {
+    const what = `${entry.blobKey === undefined ? 'payload' : `blob ${entry.blobKey}`} of scenario ${this.scenarioId} version ${String(entry.version)}`;
     if (entry.blobKey === undefined) {
-      return entry.payload;
+      return entry.payload === undefined
+        ? undefined
+        : openBody(what, entry.payload, this.options.formats).body;
     }
     const body = await this.blobs.get(entry.blobKey);
     if (body === undefined) {
@@ -413,7 +427,7 @@ export class ScenarioReplica<S> {
         `blob ${entry.blobKey} of scenario ${this.scenarioId} version ${entry.version} is missing`,
       );
     }
-    return body;
+    return openBody(what, body, this.options.formats).body;
   }
 
   /** The model document a genesis or an epoch-raising thaw names, fetched like any blob. */

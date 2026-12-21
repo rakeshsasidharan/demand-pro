@@ -6,3 +6,5 @@ export * from './compaction';
 export * from './memory_stores';
 export * from './value_counts';
 export * from './dynamo_log_store';
+export * from './stored_format';
+export * from './s3_blob_store';

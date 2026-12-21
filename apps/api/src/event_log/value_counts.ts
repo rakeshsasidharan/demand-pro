@@ -1,5 +1,6 @@
 import type { BlobStore, LogStore } from './log_store';
 import { CorruptLogError, type LogEntry } from './log_types';
+import { openBody } from './stored_format';
 
 /**
  * How many non-null cells each measure holds on each intersection, summed over the weeks. The
@@ -187,7 +188,12 @@ export async function countsAt(
   let counts = new ValueCounts();
   let from = 1;
   if (pointer !== undefined && pointer.version <= version) {
-    counts = source.stateCounts(await requiredBlob(blobs, pointer.blobKey, scenarioId));
+    counts = source.stateCounts(
+      openBody(
+        `base ${pointer.blobKey} of scenario ${scenarioId}`,
+        await requiredBlob(blobs, pointer.blobKey, scenarioId),
+      ).body,
+    );
     from = pointer.version + 1;
   }
   if (from > version) {
@@ -248,10 +254,11 @@ export async function frozenCounts(
 }
 
 async function bodyOf(entry: LogEntry, blobs: BlobStore): Promise<Uint8Array | undefined> {
+  const what = `${entry.blobKey ?? 'payload'} of scenario ${entry.scenarioId} version ${String(entry.version)}`;
   if (entry.blobKey === undefined) {
-    return entry.payload;
+    return entry.payload === undefined ? undefined : openBody(what, entry.payload).body;
   }
-  return requiredBlob(blobs, entry.blobKey, entry.scenarioId);
+  return openBody(what, await requiredBlob(blobs, entry.blobKey, entry.scenarioId)).body;
 }
 
 async function requiredBlob(
