@@ -309,6 +309,12 @@ when traffic moves; if it needs the alias to stay put during `cdk deploy`, chang
   fails if a stack is added in any other region. Disaster recovery steps are in `design/dr-runbook.md`.
 - **Disaster recovery context.** `-c restoredClusters='{"prod":{...}}'` points an environment at a hand-restored
   cluster (see the runbook). It is empty in normal operation.
+- **Log table and data bucket (#141).** `DataStack` also creates `demandpro-<env>-log` (DynamoDB, on demand, TTL on
+  `ttl`, a `NEW_IMAGE` stream, 14 days of point-in-time recovery, deletion protection in prod) and the versioned
+  `demandpro-<env>-data-<account>` bucket for `deltas/`, `bases/` and `models/` (noncurrent versions expire after 7 days).
+  Nothing uses them until the switch (#152); the api, import and snapshot roles already hold their statements from
+  `lib/log_access.ts` (leading-key conditions, no `Scan`, no `s3:DeleteObject`). `-c restoredTables='{"prod":"demandpro-prod-log-<suffix>"}'`
+  swaps in a table restored from a point in time (design §7.3). It is empty in normal operation.
 
 ## Operational notes
 

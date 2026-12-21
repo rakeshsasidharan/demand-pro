@@ -30,7 +30,7 @@ describe('prod protection (tech spec §15.8)', () => {
       const buckets = Object.values(
         templateFor(stacks, env, 'data').findResources('AWS::S3::Bucket'),
       );
-      expect(buckets).toHaveLength(3);
+      expect(buckets).toHaveLength(4);
       for (const bucket of buckets) {
         expect(bucket.DeletionPolicy).toBe(env === 'prod' ? 'Retain' : 'Delete');
       }

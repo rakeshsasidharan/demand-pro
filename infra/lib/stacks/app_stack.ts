@@ -39,6 +39,7 @@ import type { Construct } from 'constructs';
 import { join } from 'node:path';
 import { parameterPath, secretName, type EnvironmentConfig, type InfraSettings } from '../config';
 import { DemandProFunction } from '../constructs/demandpro_function';
+import { logAccessStatements, type LogResources } from '../log_access';
 import { DATABASE_NAME } from './data_stack';
 
 /** Database users the Lambdas connect as through IAM authentication (tech spec §15.8). */
@@ -63,6 +64,8 @@ export interface AppStackProps extends StackProps {
   readonly webBucket: IBucket;
   readonly importsBucket: IBucket;
   readonly snapshotsBucket: IBucket;
+  /** The log table, stream and data bucket. Nothing reads them until the switch (#152). */
+  readonly logAccess: LogResources;
   readonly certificate: ICertificate;
   readonly webAclArn: string | undefined;
 }
@@ -224,6 +227,7 @@ export class AppStack extends Stack {
           actions: ['s3:PutObject'],
           resources: [props.snapshotsBucket.arnForObjects('snapshot-requests/*')],
         }),
+        ...logAccessStatements('api', props.logAccess),
       ],
     });
 
@@ -295,6 +299,7 @@ export class AppStack extends Stack {
           actions: ['s3:GetObject', 's3:PutObject'],
           resources: [props.snapshotsBucket.arnForObjects('snapshots/*')],
         }),
+        ...logAccessStatements('snapshot', props.logAccess),
       ],
     });
     // The notification is attached to a re-imported bucket, so its configuration lives in
@@ -363,6 +368,7 @@ export class AppStack extends Stack {
           actions: ['s3:GetObject'],
           resources: [props.importsBucket.arnForObjects(`${IMPORTS_PREFIX}*`)],
         }),
+        ...logAccessStatements('import', props.logAccess),
       ],
     });
     // The bucket is re-imported here so the notification, its permission and the custom

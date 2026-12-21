@@ -166,3 +166,32 @@ describe('least privilege for the api Lambda (tech spec §15.8)', () => {
     expect(JSON.stringify(policies)).not.toContain('s3:');
   });
 });
+
+describe.each(ENVIRONMENT_NAMES)('%s log table and data bucket isolation (design §18.3)', (env) => {
+  const others = ENVIRONMENT_NAMES.filter((other) => other !== env);
+
+  it('reaches its own table and data bucket and nothing of another environment', () => {
+    const statements = environmentStatements(env).filter((statement) =>
+      JSON.stringify(statement['Action']).match(/dynamodb:|s3:(Get|Put|Delete|List)/),
+    );
+    const serialised = JSON.stringify(statements);
+    expect(serialised).toContain('LogTable');
+    expect(serialised).toContain('DataBucket');
+    for (const other of others) {
+      expect(serialised).not.toContain(`demandpro-${other}-`);
+      expect(serialised).not.toContain(`DemandPro-${other}-`);
+    }
+  });
+
+  it('gives no function role a DynamoDB or S3 wildcard on the new resources', () => {
+    const app = templateFor(stacks, env, 'app');
+    for (const statement of lambdaStatements(app)) {
+      const actions = ([] as string[]).concat(statement['Action'] as string | string[]);
+      if (actions.some((action) => action.startsWith('dynamodb:'))) {
+        expect(actions).not.toContain('dynamodb:Scan');
+        expect(statement['Resource']).not.toBe('*');
+        expect(JSON.stringify(statement['Resource'])).toContain('LogTable');
+      }
+    }
+  });
+});
