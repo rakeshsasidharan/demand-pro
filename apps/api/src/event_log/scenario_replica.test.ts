@@ -32,6 +32,7 @@ import { LocalDiskSnapshotStore } from '../snapshot/snapshot_store';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sealBody } from './stored_format';
 
 const noSleep = (): Promise<void> => Promise.resolve();
 
@@ -333,7 +334,7 @@ describe('ScenarioReplica', () => {
       epoch: 7,
       kind: 'delta',
       at: 0,
-      payload: encodeJson([{ cell: 'a', expect: 0, set: 1 }]),
+      payload: sealBody(encodeJson([{ cell: 'a', expect: 0, set: 1 }])),
     });
     await expect(valueOf(replica)).rejects.toBeInstanceOf(CorruptLogError);
   });

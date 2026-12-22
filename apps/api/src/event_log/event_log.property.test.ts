@@ -28,6 +28,7 @@ import {
   plain,
   type CounterState,
 } from './test_support';
+import { openBody } from './stored_format';
 
 const SCENARIOS = ['s1', 's2'] as const;
 type ScenarioName = (typeof SCENARIOS)[number];
@@ -464,9 +465,9 @@ describe('scenario log protocol under concurrency and faults', () => {
             if (pointer !== undefined) {
               const body = await blobs.get(pointer.blobKey);
               expect(body).toBeDefined();
-              expect(plain(counterMachine.decode(body as Uint8Array))).toEqual(
-                reference.states.get(pointer.version),
-              );
+              expect(
+                plain(counterMachine.decode(openBody('base', body as Uint8Array).body)),
+              ).toEqual(reference.states.get(pointer.version));
             }
             // 7. A new replica, which starts from the base, agrees with the replay.
             const fresh = new ScenarioReplica(scenario, log, blobs, counterMachine);

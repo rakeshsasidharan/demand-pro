@@ -1,6 +1,7 @@
 import type { BlobStore, LogStore, ModelSwitch } from './log_store';
 import type { BasePointer, LogEntry, ModelHead } from './log_types';
 import type { Planner, StateMachine } from './scenario_replica';
+import { openBody } from './stored_format';
 import { countEffects, ValueCounts, type CountEffect, type CountSource } from './value_counts';
 
 /**
@@ -134,7 +135,8 @@ export async function foldHistory(
   const valueAfter = new Map<string, number>();
   const states = new Map<number, ReturnType<typeof plain>>();
   for (const entry of entries) {
-    const body = entry.blobKey === undefined ? entry.payload : await blobs.get(entry.blobKey);
+    const stored = entry.blobKey === undefined ? entry.payload : await blobs.get(entry.blobKey);
+    const body = stored === undefined ? undefined : openBody('test entry', stored).body;
     const model = entry.modelKey === undefined ? undefined : await blobs.get(entry.modelKey);
     switch (entry.kind) {
       case 'genesis':

@@ -17,6 +17,7 @@ import {
   type CellState,
 } from './test_support';
 import { countEffects, countsAt, frozenCounts, ValueCounts } from './value_counts';
+import { sealBody } from './stored_format';
 
 const MODEL_1 = 'models/v1.json';
 
@@ -197,7 +198,7 @@ describe('countsAt: the counts of a scenario, read from the log alone', () => {
       intersections: new Set(['i1', 'i2', 'i3']),
     };
     const key = baseBlobKey('s1', 1, 2, 'import-1');
-    await blobs.putIfAbsent(key, cellMachine.encode(source));
+    await blobs.putIfAbsent(key, sealBody(cellMachine.encode(source)));
     await edit(replicaOf(log, blobs), [set('m1', 'i2', 'w1', 1)]);
     await log.append({
       scenarioId: 's1',
@@ -244,10 +245,12 @@ describe('countsAt: the counts of a scenario, read from the log alone', () => {
       attempt: 1,
       epoch: 1,
       kind: 'delta',
-      payload: encodeJson({
-        ops: [],
-        effects: [{ measureId: 'm1', intersectionId: 'i1', delta: -1 }],
-      }),
+      payload: sealBody(
+        encodeJson({
+          ops: [],
+          effects: [{ measureId: 'm1', intersectionId: 'i1', delta: -1 }],
+        }),
+      ),
       at: 0,
     });
     await expect(countsAt(log, blobs, cellCountSource, 's1', 2)).rejects.toThrow(CorruptLogError);

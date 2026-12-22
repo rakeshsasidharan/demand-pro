@@ -10,7 +10,9 @@ import { CorruptLogError, type LogEntry } from './log_types';
 import { MemoryBlobStore, MemoryLogStore } from './memory_stores';
 import { changeModel } from './model_fence';
 import { ScenarioReplica } from './scenario_replica';
+import { S3BlobStore } from './s3_blob_store';
 import { createTestTable, type TestTable } from './test_dynamo';
+import { startTestS3, type TestS3 } from './test_s3';
 import {
   counterMachine,
   foldHistory,
@@ -28,14 +30,17 @@ import {
  */
 
 let table: TestTable | undefined;
+let s3: TestS3 | undefined;
 let prefix = 0;
 
 beforeAll(async () => {
   table = await createTestTable();
+  s3 = await startTestS3();
 }, 120_000);
 
 afterAll(async () => {
   await table?.stop();
+  await s3?.stop();
 });
 
 interface Subject {
@@ -302,6 +307,17 @@ describe.each([
         done: () => rm(root, { recursive: true, force: true }),
       };
     },
+  },
+  {
+    name: 'S3 (local S3-compatible server)',
+    create: () =>
+      Promise.resolve({
+        blobs:
+          s3 === undefined
+            ? (undefined as never)
+            : (new S3BlobStore(s3.bucket, s3.client) as BlobStore),
+        done: () => Promise.resolve(),
+      }),
   },
 ])('BlobStore contract: $name', ({ create }) => {
   it('writes a key once and never replaces it', async () => {

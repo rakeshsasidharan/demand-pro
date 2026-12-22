@@ -14,6 +14,7 @@ import {
   scriptedFaults,
   type CounterState,
 } from './test_support';
+import { sealBody } from './stored_format';
 
 async function fixture(): Promise<{ log: MemoryLogStore; blobs: MemoryBlobStore }> {
   const log = new MemoryLogStore();
@@ -202,7 +203,7 @@ describe('changeModel', () => {
       newScenarios: [{ scenarioId: 's3', blobKey: copyKey }],
       prepare: async () => {
         const body = await replicaOf(log, blobs).read((view) => counterMachine.encode(view.state));
-        await blobs.putIfAbsent(copyKey, body);
+        await blobs.putIfAbsent(copyKey, sealBody(body));
       },
     });
 
