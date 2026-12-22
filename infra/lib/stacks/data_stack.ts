@@ -9,6 +9,14 @@ import {
   type IDatabaseCluster,
   SubnetGroup,
 } from 'aws-cdk-lib/aws-rds';
+import {
+  AttributeType,
+  BillingMode,
+  StreamViewType,
+  Table,
+  TableEncryption,
+  type ITable,
+} from 'aws-cdk-lib/aws-dynamodb';
 import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 import { namePrefix, type EnvironmentConfig, type RestoredCluster } from '../config';
@@ -22,6 +30,11 @@ export interface DataStackProps extends StackProps {
    * §15.11). The cluster must already live in this environment's VPC and security group.
    */
   readonly restoredCluster?: RestoredCluster;
+  /**
+   * Disaster recovery: use this table, restored by hand from a point in time, instead of
+   * `demandpro-<env>-log` (design §7.3).
+   */
+  readonly restoredTableName?: string;
 }
 
 /** Name of the Aurora master user. Application code never connects as this user. */
@@ -37,6 +50,12 @@ export class DataStack extends Stack {
   public readonly webBucket: Bucket;
   public readonly importsBucket: Bucket;
   public readonly snapshotsBucket: Bucket;
+  /** The scenario log and its pointers (design/storage-consistency-protocol.md §2). */
+  public readonly logTable: ITable;
+  /** ARN of the table's stream: exact for a table created here, labelled `*` for a restored one. */
+  public readonly logStreamArn: string;
+  /** Immutable blobs: `deltas/`, `bases/` and `models/` (design §2). */
+  public readonly dataBucket: Bucket;
 
   public constructor(scope: Construct, id: string, props: DataStackProps) {
     super(scope, id, props);
@@ -127,6 +146,52 @@ export class DataStack extends Stack {
         },
       ],
     });
+
+    // The data bucket holds the blobs of the log. Only the garbage collector deletes from it;
+    // a delete leaves a noncurrent version for 7 days, so a mistaken one can still be undone
+    // (§7.2). Current objects never expire.
+    this.dataBucket = new Bucket(this, 'DataBucket', {
+      ...bucketDefaults,
+      enforceSSL: true,
+      versioned: true,
+      autoDeleteObjects: !retainData,
+      bucketName: `${prefix}data-${this.account}`,
+      lifecycleRules: [
+        {
+          id: 'expire-noncurrent-versions',
+          noncurrentVersionExpiration: Duration.days(7),
+          abortIncompleteMultipartUploadAfter: Duration.days(1),
+        },
+      ],
+    });
+
+    // The log table is on demand, so it costs nothing while idle. The newest entry of a
+    // scenario is its version, and a conditional put on `V#<next>` is the lock (§2).
+    if (props.restoredTableName !== undefined) {
+      this.logTable = Table.fromTableName(this, 'RestoredLogTable', props.restoredTableName);
+      // The restored table has its own stream, whose label is only known in AWS.
+      this.logStreamArn = `${this.logTable.tableArn}/stream/*`;
+    } else {
+      const table = new Table(this, 'LogTable', {
+        tableName: `${prefix}log`,
+        partitionKey: { name: 'pk', type: AttributeType.STRING },
+        sortKey: { name: 'sk', type: AttributeType.STRING },
+        billingMode: BillingMode.PAY_PER_REQUEST,
+        timeToLiveAttribute: 'ttl',
+        stream: StreamViewType.NEW_IMAGE,
+        pointInTimeRecoverySpecification: {
+          pointInTimeRecoveryEnabled: true,
+          recoveryPeriodInDays: 14,
+        },
+        encryption: TableEncryption.AWS_MANAGED,
+        deletionProtection: environment.protected,
+        removalPolicy: retainData ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+      });
+      this.logTable = table;
+      this.logStreamArn = table.tableStreamArn ?? `${table.tableArn}/stream/*`;
+    }
+    new CfnOutput(this, 'LogTableName', { value: this.logTable.tableName });
+    new CfnOutput(this, 'DataBucketName', { value: this.dataBucket.bucketName });
 
     new CfnOutput(this, 'ClusterEndpoint', { value: this.cluster.clusterEndpoint.hostname });
   }

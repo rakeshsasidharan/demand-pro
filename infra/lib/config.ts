@@ -159,6 +159,12 @@ export interface InfraSettings {
   readonly sessionKeyVersions: Partial<Record<EnvironmentName, string>>;
   /** Disaster recovery: clusters restored by hand, by environment. Empty in normal operation. */
   readonly restoredClusters: Partial<Record<EnvironmentName, RestoredCluster>>;
+  /**
+   * Disaster recovery: the log table to use instead of `demandpro-<env>-log`, by environment,
+   * after a point-in-time restore into a new table (design/storage-consistency-protocol.md
+   * §7.3). Empty in normal operation.
+   */
+  readonly restoredTables: Partial<Record<EnvironmentName, string>>;
 }
 
 export function environmentConfig(
@@ -309,6 +315,53 @@ export function parseRestoredClusters(
   return result;
 }
 
+const TABLE_NAME = /^[A-Za-z0-9._-]{3,255}$/;
+
+/**
+ * Parses the `restoredTables` context value, given as an object or as a JSON string:
+ * `{"prod":"demandpro-prod-log-restored"}`. Like a restored cluster, a table must carry its own
+ * environment's prefix, so one environment can never be pointed at another one's data.
+ */
+export function parseRestoredTables(raw: unknown): Partial<Record<EnvironmentName, string>> {
+  if (raw === undefined || raw === '') {
+    return {};
+  }
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      throw new Error('"restoredTables" must be valid JSON, e.g. {"prod":"demandpro-prod-log-2"}.');
+    }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('"restoredTables" must be an object keyed by environment name.');
+  }
+  const result: Partial<Record<EnvironmentName, string>> = {};
+  for (const [env, name] of Object.entries(value)) {
+    if (!(ENVIRONMENT_NAMES as readonly string[]).includes(env)) {
+      throw new Error(`"restoredTables" has unknown environment "${env}".`);
+    }
+    const prefix = namePrefix(env as EnvironmentName);
+    if (typeof name !== 'string' || !TABLE_NAME.test(name)) {
+      throw new Error(`restoredTables.${env} must be a valid DynamoDB table name.`);
+    }
+    if (!name.startsWith(prefix)) {
+      throw new Error(`restoredTables.${env} must start with "${prefix}".`);
+    }
+    result[env as EnvironmentName] = name;
+  }
+  return result;
+}
+
+/** Name of the log table of an environment, unless a restored table replaces it. */
+export function logTableName(
+  env: EnvironmentName,
+  restored: Partial<Record<EnvironmentName, string>>,
+): string {
+  return restored[env] ?? `${namePrefix(env)}log`;
+}
+
 /**
  * Every record this app creates is a hostname under `appDomain`, and `appDomain` must sit
  * inside the existing zone. A typo therefore fails at synth time instead of creating records
@@ -388,6 +441,7 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
     liveVersions: parseLiveVersions(node.tryGetContext('liveVersions')),
     sessionKeyVersions: parseSessionKeyVersions(node.tryGetContext('sessionKeyVersions')),
     restoredClusters: parseRestoredClusters(node.tryGetContext('restoredClusters')),
+    restoredTables: parseRestoredTables(node.tryGetContext('restoredTables')),
   };
 }
 

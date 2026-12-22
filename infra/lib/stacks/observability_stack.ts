@@ -32,6 +32,8 @@ export interface ObservabilityStackProps extends StackProps {
   readonly apiFunctionName: string;
   readonly httpApiId: string;
   readonly clusterIdentifier: string;
+  /** Name of the DynamoDB log table (`demandpro-<env>-log`, or the restored table). */
+  readonly logTableName: string;
 }
 
 const FIVE_MINUTES = Duration.minutes(5);
@@ -118,6 +120,7 @@ export class ObservabilityStack extends Stack {
         apiGatewayMetric,
         warmRequestDuration,
         acuFloor,
+        dynamoOperations: (name) => this.dynamoOperations(props.logTableName, name),
       });
     }
     this.addBudget(props);
@@ -254,6 +257,7 @@ export class ObservabilityStack extends Stack {
       apiGatewayMetric: (name: string, statistic: string) => Metric;
       warmRequestDuration: (statistic: string) => Metric;
       acuFloor: Metric;
+      dynamoOperations: (name: 'ThrottledRequests' | 'SystemErrors') => MathExpression;
     },
   ): void {
     const prefix = namePrefix(props.environment.name);
@@ -352,6 +356,63 @@ export class ObservabilityStack extends Stack {
         treatMissingData: TreatMissingData.NOT_BREACHING,
       }),
     );
+
+    // 7. DynamoDB: throttled requests and server errors on the log table. Both are reported per
+    // operation, so the alarm sums the operations the app uses. The stream's IteratorAge alarm
+    // comes with the projection consumer (#147): the stream has no reader before it.
+    add(
+      new Alarm(this, 'LogTableThrottleAlarm', {
+        alarmName: `${prefix}log-throttled-requests`,
+        alarmDescription: 'DynamoDB throttled requests on the log table',
+        metric: m.dynamoOperations('ThrottledRequests'),
+        threshold: 1,
+        evaluationPeriods: 1,
+        comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: TreatMissingData.NOT_BREACHING,
+      }),
+    );
+    add(
+      new Alarm(this, 'LogTableSystemErrorsAlarm', {
+        alarmName: `${prefix}log-system-errors`,
+        alarmDescription: 'DynamoDB system errors (5xx) on the log table',
+        metric: m.dynamoOperations('SystemErrors'),
+        threshold: 1,
+        evaluationPeriods: 1,
+        comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: TreatMissingData.NOT_BREACHING,
+      }),
+    );
+  }
+
+  /** The operations the log protocol uses; the DynamoDB metrics are per operation. */
+  private dynamoOperations(
+    tableName: string,
+    name: 'ThrottledRequests' | 'SystemErrors',
+  ): MathExpression {
+    const operations = [
+      'GetItem',
+      'BatchGetItem',
+      'Query',
+      'PutItem',
+      'UpdateItem',
+      'TransactWriteItems',
+    ];
+    const usingMetrics: Record<string, Metric> = {};
+    operations.forEach((operation, index) => {
+      usingMetrics[`m${String(index)}`] = new Metric({
+        namespace: 'AWS/DynamoDB',
+        metricName: name,
+        dimensionsMap: { TableName: tableName, Operation: operation },
+        statistic: 'Sum',
+        period: FIVE_MINUTES,
+      });
+    });
+    return new MathExpression({
+      expression: Object.keys(usingMetrics).join(' + '),
+      usingMetrics,
+      period: FIVE_MINUTES,
+      label: name,
+    });
   }
 
   /**

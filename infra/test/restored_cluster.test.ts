@@ -51,7 +51,7 @@ describe('DataStack pointed at a restored cluster (tech spec §15.11)', () => {
     const data = templateFor(restored.stacks, 'prod', 'data');
     data.resourceCountIs('AWS::RDS::DBCluster', 0);
     data.resourceCountIs('AWS::RDS::DBInstance', 0);
-    data.resourceCountIs('AWS::S3::Bucket', 3);
+    data.resourceCountIs('AWS::S3::Bucket', 4);
   });
 
   it('points the Lambdas, alarms and backup at the restored cluster', () => {

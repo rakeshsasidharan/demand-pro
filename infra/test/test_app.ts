@@ -41,6 +41,7 @@ export function testSettings(overrides: Partial<InfraSettings> = {}): InfraSetti
     liveVersions: {},
     sessionKeyVersions: {},
     restoredClusters: {},
+    restoredTables: {},
     ...overrides,
     // Derived the same way loadSettings does, so overriding the repository alone follows it.
     githubSubjectPrefix: resolveGithubSubjectPrefix(
