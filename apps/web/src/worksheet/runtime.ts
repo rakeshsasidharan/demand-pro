@@ -11,8 +11,10 @@ import {
   type DimensionIndex,
   type ProjectionMeasure,
 } from '@demandpro/hierarchy';
-import { CellCache, connectCellCache, type CellFetcher } from './cell_cache';
+import { CellCache, connectCellCache, weightedDependants, type CellFetcher } from './cell_cache';
+import { CellEditor, isAggregatePath, type CellEditApi } from './cell_editor';
 import { createInteractionStore, type InteractionStore } from './interaction_store';
+import { userLocale } from '../format/number_format';
 import type { ViewStateStorage } from './storage';
 import { defaultViewState } from './view_state';
 import { WorksheetController } from './worksheet_controller';
@@ -31,6 +33,10 @@ export interface WorksheetRuntimeInput {
   readonly intersections: ReadonlyMap<string, IntersectionsResponse>;
   readonly fetcher: CellFetcher;
   readonly storage: ViewStateStorage | undefined;
+  /** Saves edits. Without it the worksheet is read-only: no cell opens an editor. */
+  readonly editApi?: CellEditApi;
+  /** The locale of the numbers typed into cells; defaults to the browser's. */
+  readonly locale?: string;
   readonly onCellError?: (error: unknown) => void;
 }
 
@@ -82,6 +88,8 @@ export interface WorksheetRuntime {
   readonly controller: WorksheetController;
   readonly cache: CellCache;
   readonly interaction: InteractionStore;
+  /** Undefined when the runtime was built without `editApi`. */
+  readonly editor: CellEditor | undefined;
   readonly store: WorksheetStore;
   readonly dimensions: ReadonlyMap<string, DimensionIndex>;
   readonly timeIndex: DimensionIndex;
@@ -262,11 +270,27 @@ export function createWorksheetRuntime(input: WorksheetRuntimeInput): WorksheetR
     ...(input.onCellError === undefined ? {} : { onError: input.onCellError }),
   });
   const disconnect = connectCellCache(controller, cache);
+  const editor =
+    input.editApi === undefined
+      ? undefined
+      : new CellEditor({
+          worksheetId: worksheet.id,
+          controller,
+          cache,
+          interaction,
+          api: input.editApi,
+          indexes: { dimensions, timeIndex },
+          dependants: weightedDependants(model.measures),
+          locale: input.locale ?? userLocale(),
+          isAggregate: (row, column) =>
+            column.kind === 'total' || column.hasChildren || isAggregatePath(dimensions, row.path),
+        });
 
   return {
     controller,
     cache,
     interaction,
+    editor,
     store,
     dimensions,
     timeIndex,

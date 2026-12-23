@@ -30,3 +30,34 @@ describe('environment and sign out', () => {
     expect(call?.init.headers).toMatchObject({ 'X-DemandPro-Request': '1' });
   });
 });
+
+describe('cell edits', () => {
+  it('sends PATCH /api/cells with the batch and validates the answer', async () => {
+    const result = {
+      versions: { model: 1, scenario: 3 },
+      applied: [{ index: 0, method: 'set', leafCount: 1, heldCount: 0, resultingValue: 5 }],
+      rejected: [],
+    };
+    const { endpoints, calls } = endpointsFor({ 'PATCH /api/cells': json(result) });
+    const request = {
+      scenarioId: 's1',
+      worksheetId: 'w1',
+      edits: [{ members: { d: 'm' }, measureId: 'x', periodId: 'p', value: 5, expectedValue: 4 }],
+      dryRun: true,
+    };
+    expect(await endpoints.cellsEdit(request)).toEqual(result);
+    const call = calls.find((entry) => entry.key === 'PATCH /api/cells');
+    expect(JSON.parse(String(call?.init.body))).toEqual(request);
+  });
+
+  it('rejects an answer that does not match the contract', async () => {
+    const { endpoints } = endpointsFor({ 'PATCH /api/cells': json({ applied: 'no' }) });
+    await expect(
+      endpoints.cellsEdit({
+        scenarioId: 's1',
+        worksheetId: 'w1',
+        edits: [{ members: {}, measureId: 'x', periodId: 'p', value: 1, expectedValue: null }],
+      }),
+    ).rejects.toBeDefined();
+  });
+});

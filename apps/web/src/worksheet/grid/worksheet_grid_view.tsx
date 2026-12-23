@@ -11,7 +11,19 @@ import { DEFAULT_LOCALE, formatMeasureValue, userLocale } from '../../format/num
 import type { CachedCell, CellCache } from '../cell_cache';
 import type { CellAddress, InteractionStore } from '../interaction_store';
 import type { WorksheetController } from '../worksheet_controller';
-import { WorksheetGrid, type GridCell, type GridLabels } from './worksheet_grid';
+import {
+  WorksheetGrid,
+  type GridCell,
+  type GridEditing,
+  type GridLabels,
+  type GridNotice,
+} from './worksheet_grid';
+import {
+  addressKey,
+  isAggregatePath,
+  type CellEditor,
+  type EditSessionState,
+} from '../cell_editor';
 import { useStore } from 'zustand';
 
 /** What the user is told for each reason the server gives for a read-only cell (tech spec §8.3). */
@@ -45,6 +57,20 @@ class DisplayCellCache {
   }
 }
 
+/** The edit session of a grid without an editor: nothing pending, nothing rejected. */
+const NO_SESSION: EditSessionState = {
+  pending: {},
+  rejections: {},
+  confirmation: undefined,
+  draftError: undefined,
+  confirmAggregates: true,
+};
+const NO_SUBSCRIPTION = () => () => undefined;
+
+function plural(count: number, singular: string): string {
+  return `${count.toLocaleString('en-US')} ${singular}${count === 1 ? '' : 's'}`;
+}
+
 export interface GridMeasure {
   readonly name: string;
   readonly numberFormat: NumberFormat;
@@ -54,6 +80,8 @@ export interface WorksheetGridViewProps {
   readonly controller: WorksheetController;
   readonly cache: CellCache;
   readonly interaction: InteractionStore;
+  /** Opens editors and saves edits; without it the grid is read-only. */
+  readonly editor?: CellEditor | undefined;
   /** Every row dimension, by id (the same map the controller uses). */
   readonly dimensions: ReadonlyMap<string, DimensionIndex>;
   readonly dimensionNames: Readonly<Record<string, string>>;
@@ -75,6 +103,7 @@ export function WorksheetGridView({
   controller,
   cache,
   interaction,
+  editor,
   dimensions,
   dimensionNames,
   rowDimensionIds,
@@ -106,6 +135,14 @@ export function WorksheetGridView({
     () => cellsVersion,
   );
   const selected = useStore(interaction, (state) => state.focus);
+  const edit = useStore(interaction, (state) => state.edit);
+  const session = useSyncExternalStore(
+    useCallback(
+      (listener) => (editor === undefined ? NO_SUBSCRIPTION() : editor.session.subscribe(listener)),
+      [editor],
+    ),
+    () => editor?.session.getState() ?? NO_SESSION,
+  );
 
   const labels = useMemo<GridLabels>(() => {
     const nameOf = (dimensionId: string, memberId: string): string => {
@@ -130,13 +167,8 @@ export function WorksheetGridView({
     };
   }, [dimensions, dimensionNames, rowDimensionIds, timeIndex, measures]);
 
-  const isAggregatePath = useCallback(
-    (path: NodePath): boolean =>
-      path.some((node) => {
-        const index = dimensions.get(node.dimensionId);
-        const at = index?.idToIndex.get(node.memberId);
-        return index !== undefined && at !== undefined && index.isLeaf[at] === 0;
-      }),
+  const isAggregate = useCallback(
+    (path: NodePath): boolean => isAggregatePath(dimensions, path),
     [dimensions],
   );
 
@@ -150,20 +182,48 @@ export function WorksheetGridView({
     void measures;
     void locale;
     void closedPeriodIds;
-    void isAggregatePath;
+    void isAggregate;
     return new DisplayCellCache();
-  }, [measures, locale, closedPeriodIds, isAggregatePath]);
+  }, [measures, locale, closedPeriodIds, isAggregate]);
   const cellAt = useMemo(() => {
     // `cellsVersion` is a dependency on purpose: a new function makes the grid repaint whenever
     // the cache changed. Unchanged cells come back from `displayCells` as the same objects.
     void cellsVersion;
+    const noEdits =
+      Object.keys(session.pending).length === 0 && Object.keys(session.rejections).length === 0;
     return (row: MeasureRow, column: TimeColumn): GridCell | undefined => {
       if (scenarioId === undefined) {
         return undefined;
       }
       const cached = cache.getCell(scenarioId, slicers, row.path, row.measureId, column.periodId);
       const measure = measures.get(row.measureId);
-      if (cached === undefined || measure === undefined) {
+      if (measure === undefined) {
+        return undefined;
+      }
+      const aggregate = column.kind === 'total' || column.hasChildren || isAggregate(row.path);
+      const locked = closedPeriodIds?.has(column.periodId) ?? false;
+      const key = noEdits ? undefined : addressKey({ rowKey: row.key, columnKey: column.key });
+      const pending = key === undefined ? undefined : session.pending[key];
+      const rejection = key === undefined ? undefined : session.rejections[key];
+      if (pending !== undefined || rejection !== undefined) {
+        // The user's value stands in for the cell until the server has answered, even while the
+        // cells the edit changed are being fetched again.
+        const value = pending === undefined ? (cached?.value ?? null) : pending.value;
+        return {
+          text: formatMeasureValue(value, measure.numberFormat, locale),
+          isNull: value === null,
+          editable: cached?.meta.editable ?? true,
+          reason:
+            cached?.meta.reason === undefined
+              ? undefined
+              : NOT_EDITABLE_REASONS[cached.meta.reason],
+          aggregate,
+          locked,
+          rejection: rejection?.message,
+          pending: pending !== undefined,
+        };
+      }
+      if (cached === undefined) {
         return undefined;
       }
       return displayCells.get(cached, column.key, () => ({
@@ -172,9 +232,10 @@ export function WorksheetGridView({
         editable: cached.meta.editable,
         reason:
           cached.meta.reason === undefined ? undefined : NOT_EDITABLE_REASONS[cached.meta.reason],
-        aggregate: column.kind === 'total' || column.hasChildren || isAggregatePath(row.path),
-        locked: closedPeriodIds?.has(column.periodId) ?? false,
+        aggregate,
+        locked,
         rejection: undefined,
+        pending: false,
       }));
     };
   }, [
@@ -182,12 +243,101 @@ export function WorksheetGridView({
     cellsVersion,
     closedPeriodIds,
     displayCells,
-    isAggregatePath,
+    isAggregate,
     locale,
     measures,
     scenarioId,
+    session,
     slicers,
   ]);
+
+  const measureOfRow = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const row of model.rows) {
+      if (row.kind === 'measure') {
+        byKey.set(row.key, row.measureId);
+      }
+    }
+    return byKey;
+  }, [model.rows]);
+
+  const editing = useMemo<GridEditing | undefined>(() => {
+    if (editor === undefined) {
+      return undefined;
+    }
+    const format = (address: CellAddress, value: number | null): string => {
+      const measure = measures.get(measureOfRow.get(address.rowKey) ?? '');
+      return measure === undefined
+        ? String(value)
+        : formatMeasureValue(value, measure.numberFormat, locale);
+    };
+    let notice: GridNotice | undefined;
+    const { confirmation } = session;
+    if (confirmation !== undefined) {
+      notice = {
+        kind: 'confirm',
+        cell: confirmation.cell,
+        message: `Spread ${format(confirmation.cell, confirmation.value)} across ${plural(
+          confirmation.leafCount,
+          'leaf cell',
+        )} in proportion to current values`,
+        heldMessage:
+          confirmation.heldCount === 0
+            ? undefined
+            : `${plural(confirmation.heldCount, 'held leaf cell')} keep${
+                confirmation.heldCount === 1 ? 's' : ''
+              } ${confirmation.heldCount === 1 ? 'its' : 'their'} value${
+                confirmation.heldCount === 1 ? '' : 's'
+              }.`,
+        onApply: () => void editor.confirm(),
+        onCancel: () => editor.decline(),
+        onAskAgainChange: (ask) => editor.setConfirmAggregates(ask),
+      };
+    } else {
+      const first = Object.entries(session.rejections)[0];
+      if (first !== undefined) {
+        const [rowKey = '', columnKey = ''] = first[0].split('\u0000');
+        const cell = { rowKey, columnKey };
+        const rejection = first[1];
+        notice = {
+          kind: 'rejection',
+          cell,
+          message: rejection.message,
+          currentText:
+            rejection.reason === 'conflict' && rejection.currentValue !== undefined
+              ? format(cell, rejection.currentValue)
+              : undefined,
+          canRetry: rejection.reason === 'conflict' || rejection.reason === 'request_failed',
+          onRetry: () => void editor.retry(cell),
+          onDismiss: () => editor.dismiss(cell),
+        };
+      }
+    }
+    const draftError = session.draftError;
+    return {
+      cell: edit?.cell,
+      draft: edit?.draft ?? '',
+      selectAll: edit?.selectAll ?? false,
+      error:
+        draftError !== undefined &&
+        edit !== undefined &&
+        draftError.cell.rowKey === edit.cell.rowKey &&
+        draftError.cell.columnKey === edit.cell.columnKey
+          ? draftError.message
+          : undefined,
+      notice,
+      onStart: (cell, typed) => {
+        const { focus } = interaction.getState();
+        if (focus?.rowKey !== cell.rowKey || focus.columnKey !== cell.columnKey) {
+          interaction.getState().selectCell(cell);
+        }
+        editor.begin(cell, typed);
+      },
+      onDraftChange: (draft) => interaction.getState().updateDraft(draft),
+      onCommit: (options) => void editor.commit(options),
+      onCancel: () => editor.cancel(),
+    };
+  }, [editor, edit, session, interaction, measures, measureOfRow, locale]);
 
   return (
     <WorksheetGrid
@@ -199,6 +349,7 @@ export function WorksheetGridView({
       onToggleMember={(path) => controller.toggleMember(path)}
       onTogglePeriod={(path) => controller.togglePeriod(path)}
       onSelectCell={(cell: CellAddress) => interaction.getState().selectCell(cell)}
+      editing={editing}
     />
   );
 }
