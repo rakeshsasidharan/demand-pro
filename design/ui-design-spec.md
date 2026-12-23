@@ -373,6 +373,7 @@ one scale, and nothing overlaps or wraps by accident.
   or other date picker or select libraries. Allowed non-component packages are the ones shadcn
   itself builds on or recommends:
   - `radix-ui`, used only inside `components/ui/`
+  - `cmdk`, which the registry `Command` builds on, used only inside `components/ui/` (#161)
   - `lucide-react`
   - `sonner`
   - `class-variance-authority`, and `cn`: shadcn's class-name helper, which the registry
