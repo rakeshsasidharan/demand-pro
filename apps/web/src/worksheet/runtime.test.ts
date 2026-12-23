@@ -9,7 +9,8 @@ import {
   WORKSHEET_FIXTURE,
   answerCells,
 } from './api_fixtures';
-import { createWorksheetRuntime, worksheetDataNeeds } from './runtime';
+import { createWorksheetRuntime, toolbarOptions, worksheetDataNeeds } from './runtime';
+import { LOCATION, PRODUCT, TIME } from './test_support';
 import { createMemoryStorage, viewStateKey } from './storage';
 
 function build(overrides: Partial<Parameters<typeof createWorksheetRuntime>[0]> = {}) {
@@ -86,5 +87,85 @@ describe('createWorksheetRuntime', () => {
       build({ model: { ...MODEL, dimensions: MODEL.dimensions.filter((d) => d.kind !== 'time') } }),
     ).toThrow('time dimension');
     expect(() => build({ members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]) })).toThrow('members');
+  });
+});
+
+describe('toolbarOptions', () => {
+  it('offers a depth per row level and per time level below the hidden root', () => {
+    const runtime = build();
+    expect(runtime.toolbar.rowDepths).toEqual([
+      {
+        dimensionId: PRODUCT_ID,
+        name: 'Product',
+        options: [
+          { depth: 0, label: 'All products' },
+          { depth: 1, label: 'Category' },
+          { depth: 2, label: 'Item' },
+        ],
+      },
+    ]);
+    // The fixture's time tree stops at quarters: All → 2026 → Q1, Q2.
+    expect(runtime.toolbar.timeDepths).toEqual([
+      { depth: 0, label: 'Year' },
+      { depth: 1, label: 'Quarter' },
+    ]);
+    expect(runtime.toolbar.slicers).toEqual([]);
+    runtime.dispose();
+  });
+
+  it('lists only the active scenarios', () => {
+    const runtime = build();
+    expect(runtime.toolbar.scenarios).toEqual([{ id: 's-plan', name: 'Plan' }]);
+    runtime.dispose();
+  });
+
+  it('lists the members of each slicer below its root, with All as the default choice', () => {
+    const model = {
+      ...MODEL,
+      dimensions: [
+        ...MODEL.dimensions,
+        {
+          id: 'location',
+          code: 'LOCATION',
+          name: 'Location',
+          kind: 'standard' as const,
+          levels: [
+            { id: 'lvl-region', name: 'Region', depth: 0 },
+            { id: 'lvl-site', name: 'Site', depth: 1 },
+          ],
+        },
+      ],
+    };
+    const options = toolbarOptions(
+      { ...WORKSHEET_FIXTURE, rowDimensionIds: ['product'], slicerDimensionIds: ['location'] },
+      model,
+      new Map([
+        ['product', PRODUCT],
+        ['location', LOCATION],
+      ]),
+      TIME,
+    );
+    expect(options.slicers).toEqual([
+      {
+        dimensionId: 'location',
+        name: 'Location',
+        allLabel: 'All locations',
+        members: [
+          { id: 'east', name: 'East', depth: 0 },
+          { id: 'x', name: 'Site X', depth: 1 },
+          { id: 'y', name: 'Site Y', depth: 1 },
+          { id: 'west', name: 'West', depth: 0 },
+          { id: 'z', name: 'Site Z', depth: 1 },
+        ],
+      },
+    ]);
+    // A dimension the model does not describe falls back to numbered levels.
+    expect(options.rowDepths[0]?.options).toEqual([
+      { depth: 0, label: 'All products' },
+      { depth: 1, label: 'Level 1' },
+      { depth: 2, label: 'Level 2' },
+    ]);
+    expect(options.rowDepths[0]?.name).toBe('product');
+    expect(options.timeDepths.map((option) => option.label)).toEqual(['Year', 'Quarter', 'Month']);
   });
 });

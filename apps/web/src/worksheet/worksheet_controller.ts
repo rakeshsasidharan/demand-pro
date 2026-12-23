@@ -175,8 +175,19 @@ export class WorksheetController {
 
   // --- Toolbar and keyboard commands ---------------------------------------------------------
 
+  /** D4: sets the dimension's default depth and clears that dimension's overrides. */
   setRowDepth(dimensionId: string, depth: number): void {
     this.options.store.getState().setRowDepth(dimensionId, depth);
+  }
+
+  /**
+   * The deepest level a row dimension shows by default: 0 shows only the root. A depth past the
+   * deepest level (after Expand all) reads as the deepest level.
+   */
+  rowDepth(dimensionId: string): number {
+    const depth = this.options.store.getState().rowExpansion.globalDepth[dimensionId] ?? 0;
+    const maxDepth = this.options.dimensions.get(dimensionId)?.maxDepth ?? 0;
+    return Math.max(0, Math.min(depth, maxDepth));
   }
 
   /** Depth counts from the first visible time level (years are 1 when the root is hidden). */
@@ -184,18 +195,48 @@ export class WorksheetController {
     this.options.store.getState().setTimeDepth(TIME_AXIS_ID, depth + this.firstVisibleTimeDepth);
   }
 
+  /** The time depth as `setTimeDepth` takes it: 0 shows the first visible level only. */
+  timeDepth(): number {
+    const depth = this.options.store.getState().timeExpansion.globalDepth[TIME_AXIS_ID] ?? 0;
+    const maxDepth = this.options.timeIndex.maxDepth - this.firstVisibleTimeDepth;
+    return Math.max(0, Math.min(depth - this.firstVisibleTimeDepth, maxDepth));
+  }
+
+  /** Both axes; see the per-axis commands below. */
   expandAll(): void {
-    const { store, worksheet, dimensions, timeIndex } = this.snapshot();
-    const state = store.getState();
-    state.expandAllRows(dimensions, worksheet.rowDimensionIds);
-    state.expandAllColumns(TIME_AXIS_ID, timeIndex);
+    this.expandAllRows();
+    this.expandAllColumns();
   }
 
   collapseAll(): void {
-    const { store, worksheet } = this.snapshot();
-    const state = store.getState();
-    state.collapseAllRows(worksheet.rowDimensionIds);
-    state.collapseAllColumns(TIME_AXIS_ID);
+    this.collapseAllRows();
+    this.collapseAllColumns();
+  }
+
+  /** Every level of every row dimension, clearing their overrides (D4). Time is not touched. */
+  expandAllRows(): void {
+    const { store, worksheet, dimensions } = this.options;
+    store.getState().expandAllRows(dimensions, worksheet.rowDimensionIds);
+  }
+
+  /** Every row dimension down to its root, clearing their overrides (D4). */
+  collapseAllRows(): void {
+    const { store, worksheet } = this.options;
+    store.getState().collapseAllRows(worksheet.rowDimensionIds);
+  }
+
+  /** Every time level, clearing the period overrides (D4). The rows are not touched. */
+  expandAllColumns(): void {
+    const { store, timeIndex } = this.options;
+    store.getState().expandAllColumns(TIME_AXIS_ID, timeIndex);
+  }
+
+  /**
+   * The first visible time level only (years), clearing the period overrides (D4). The depth is
+   * set to that level rather than to 0, so `timeDepth()` and the stored depth agree.
+   */
+  collapseAllColumns(): void {
+    this.setTimeDepth(0);
   }
 
   setSlicer(dimensionId: string, memberId: string | undefined): void {
@@ -240,10 +281,6 @@ export class WorksheetController {
   }
 
   // --- Internals -----------------------------------------------------------------------------
-
-  private snapshot() {
-    return this.options;
-  }
 
   private intersectionIndex(slicers: Readonly<Record<string, string>>): IntersectionIndex {
     const key = JSON.stringify(Object.entries(slicers).sort(([a], [b]) => (a < b ? -1 : 1)));

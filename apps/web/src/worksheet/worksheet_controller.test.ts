@@ -250,3 +250,77 @@ describe('interaction store', () => {
     expect(store.getState().focus).toBeUndefined();
   });
 });
+
+describe('WorksheetController toolbar commands', () => {
+  const rowIds = (controller: ReturnType<typeof setup>['controller']) =>
+    labelOf(controller.getViewModel());
+  const periodIds = (controller: ReturnType<typeof setup>['controller']) =>
+    controller.getViewModel().columns.map((column) => column.periodId);
+
+  it('expands and collapses all rows without touching the time axis', () => {
+    const { controller, store } = setup();
+    const timeBefore = store.getState().timeExpansion;
+    const columnsBefore = periodIds(controller);
+    controller.expandAllRows();
+    expect(rowIds(controller)).toContain('a');
+    expect(store.getState().timeExpansion).toBe(timeBefore);
+    expect(periodIds(controller)).toEqual(columnsBefore);
+    controller.collapseAllRows();
+    expect(rowIds(controller)).not.toContain('laptops');
+    expect(store.getState().timeExpansion).toBe(timeBefore);
+  });
+
+  it('expands and collapses all periods without touching the rows', () => {
+    const { controller, store } = setup();
+    const rowsBefore = store.getState().rowExpansion;
+    const rowIdsBefore = rowIds(controller);
+    controller.expandAllColumns();
+    expect(periodIds(controller)).toEqual(['w1', 'w2', 'w3', 'w4']);
+    expect(store.getState().rowExpansion).toBe(rowsBefore);
+    controller.collapseAllColumns();
+    expect(periodIds(controller)).toEqual(['y25']);
+    expect(controller.timeDepth()).toBe(0);
+    expect(store.getState().rowExpansion).toBe(rowsBefore);
+    expect(rowIds(controller)).toEqual(rowIdsBefore);
+  });
+
+  it('clears the overrides of the dimension whose depth changes, and only those (D4)', () => {
+    const { controller, store } = setup();
+    const laptops = controller
+      .getViewModel()
+      .rows.find((row) => row.kind === 'member' && row.memberId === 'laptops');
+    if (laptops?.kind !== 'member') throw new Error('laptops row expected');
+    controller.toggleMember(laptops.path);
+    const quarter = controller.getViewModel().columns.find((c) => c.periodId === 'q1');
+    if (quarter === undefined) throw new Error('q1 expected');
+    controller.togglePeriod(quarter.path);
+    expect(store.getState().rowExpansion.overrides.size).toBe(1);
+
+    controller.setRowDepth('location', 2);
+    // A location depth change keeps the product override.
+    expect(store.getState().rowExpansion.overrides.size).toBe(1);
+    controller.setRowDepth('product', 1);
+    expect(store.getState().rowExpansion.overrides.size).toBe(0);
+    expect(store.getState().timeExpansion.overrides.size).toBe(1);
+
+    controller.setTimeDepth(1);
+    expect(store.getState().timeExpansion.overrides.size).toBe(0);
+  });
+
+  it('reads the depths back as the selectors show them, clamped to the deepest level', () => {
+    const { controller } = setup();
+    // The default view: product depth 1, time depth 1 (years expanded into quarters).
+    expect(controller.rowDepth('product')).toBe(1);
+    expect(controller.timeDepth()).toBe(1);
+    controller.setRowDepth('product', 2);
+    controller.setTimeDepth(2);
+    expect(controller.rowDepth('product')).toBe(2);
+    expect(controller.timeDepth()).toBe(2);
+    // Expand all sets a depth past the leaves; it reads as the deepest level.
+    controller.expandAll();
+    expect(controller.rowDepth('product')).toBe(2);
+    expect(controller.rowDepth('location')).toBe(2);
+    expect(controller.timeDepth()).toBe(2);
+    expect(controller.rowDepth('unknown')).toBe(0);
+  });
+});
