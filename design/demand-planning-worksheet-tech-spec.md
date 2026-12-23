@@ -5,6 +5,15 @@
 **Source:** [demand-planning-worksheet-spec.md](demand-planning-worksheet-spec.md), referred to here as *the product spec*. "PS §x" points to its sections.
 **Date:** 2026-11-26
 
+> **Planned change: S3 + DynamoDB backend.** Aurora Serverless v2, PostgreSQL
+> and the VPC are being replaced by a DynamoDB log plus immutable S3 blobs,
+> with every Lambda outside the VPC. The design, its measurements and the
+> accepted decisions are in
+> [storage-consistency-protocol.md](storage-consistency-protocol.md). The work
+> is tracked in #140–#155. **Until the switch (#152) ships, this spec still
+> describes the running system.** A note like this one marks each section that
+> will change; #155 rewrites them after the switch.
+
 ---
 
 ## 1. Purpose and scope
@@ -51,6 +60,12 @@ These parts of the product spec still apply:
 ---
 
 ## 2. Technology stack
+
+> **Planned change (#152, #153):** the database becomes one on-demand DynamoDB
+> table per environment plus a versioned S3 data bucket (both created in
+> #141). Drizzle, `pg` and the migrate Lambda go. Docker Compose already runs
+> DynamoDB Local next to Postgres; Postgres leaves it in #153.
+> [design](storage-consistency-protocol.md) §2, §17, §18.
 
 | Concern | Choice | Rationale |
 |---|---|---|
@@ -262,6 +277,16 @@ interface Worksheet {
 
 ### 4.3 Database schema
 
+> **Planned change (#143–#149):** these tables go. The model tables become one
+> model document per model version in S3 (built in #142, served by #145).
+> `model_version` and `model_change` become `MODEL/HEAD` and `MODELLOG`.
+> `planning_value`, `cell_hold` and `scenario_version` become per-scenario log
+> entries and bases (#146). `edit_operation` becomes audit rows projected into
+> `AUDIT#` items, and `override_reason` becomes `CONFIG/REASONS` (#147).
+> `import_job` becomes `JOB#` items (#149). Constraints and triggers become
+> the `validateDocument` and `validateTransition` rules.
+> [design](storage-consistency-protocol.md) §12.1, §13, §14.
+
 | Table | Key columns | Notes |
 |---|---|---|
 | `dimension` | `id`, `code` (unique), `name`, `kind` | Exactly one `time` row |
@@ -300,6 +325,13 @@ interface Worksheet {
 
 ### 4.5 Model administration
 
+> **Planned change (#143, #144):** the transaction becomes freeze, prepare and
+> switch. `prepare` reads model document N, applies and validates the change
+> in memory, and writes document N+1. One `TransactWriteItems` then moves the
+> head and every scenario. Two delete rules change: a cleared cell no longer
+> blocks a delete, and edit history no longer blocks deleting a measure.
+> [design](storage-consistency-protocol.md) §5.3, §13.4, §14.5.
+
 Admins (D12) manage the model in a **Model Admin** area:
 
 | Area | Capabilities |
@@ -322,6 +354,12 @@ Every model change runs in one transaction:
 ---
 
 ## 5. Data import and synthetic data
+
+> **Planned change (#149):** imports validate in memory against the model
+> document instead of `COPY` into staging tables, and commit values as one
+> base per scenario. An import into several scenarios becomes atomic per
+> scenario, not across all of them. [design](storage-consistency-protocol.md)
+> §5.5, §15.3, §16.
 
 - **`tools/importer`** (CLI) and **admin CSV upload** share one import service.
   In AWS, the browser uploads files straight to the private imports S3
@@ -398,6 +436,12 @@ Each built-in has property tests (fast-check) that check:
 
 ### 6.3 In-memory cube (`apps/api/src/cube`)
 
+> **Planned change (#146, #148):** the cube loads from the scenario's latest
+> base and catches up from the DynamoDB log, instead of from an S3 snapshot
+> and Postgres. The snapshot Lambda becomes the compactor that writes bases.
+> The indexes, computation and memory figures below do not change.
+> [design](storage-consistency-protocol.md) §5.1, §5.4.
+
 One in-memory structure exists per **cube × scenario** in each warm `api`
 Lambda instance. It loads on first use from the latest S3 snapshot and then
 catches up from Postgres (§15.2). Each instance keeps an LRU of loaded
@@ -452,6 +496,12 @@ every request it catches up on rows whose `version` is newer than its own,
 so instances never drift apart (§6.4, §15.2).
 
 ### 6.4 DB and cube consistency
+
+> **Planned change (#146):** the advisory lock and `scenario_version` give way
+> to the log. An edit catches up, checks `expectedValue`, and commits as one
+> conditional `PutItem` of the next log version; that put is also the lock.
+> Model changes use the fence described under §4.5.
+> [design](storage-consistency-protocol.md) §4, §5.1–§5.3.
 
 **Value edits:**
 
@@ -545,6 +595,11 @@ it equals the baseline.
 
 ### 7.2 Persistence
 
+> **Planned change (#146):** the new leaf values become one delta log entry
+> carrying the audit rows, stored in S3 when it is over 64 KiB, instead of
+> `COPY` and `UPDATE`. The budgets below stay.
+> [design](storage-consistency-protocol.md) §5.2, §15.2.
+
 1. The new leaf values go into a temporary table with `COPY`.
 2. `planning_value` is updated from it with `UPDATE … FROM`. Rows that the
    equal fallback creates are inserted.
@@ -570,6 +625,10 @@ Base path `/api`. Every body is validated with Zod (`packages/domain/contracts`)
 Errors look like `{ error: { code, message, details? } }`.
 
 ### 8.1 Endpoints
+
+> **Planned change (#145):** `GET /health` no longer waits for a database. It
+> answers `resuming` only while a cube loads. The other endpoints keep their
+> contracts.
 
 | Method & path | Purpose |
 |---|---|
@@ -680,6 +739,11 @@ between reading it and locking; if that keeps happening the request fails with
 periods fail the whole request with `404` or `400`.
 
 ### 8.5 Holds, history and reason codes (D21–D23)
+
+> **Planned change (#147):** history is read from audit rows that a DynamoDB
+> Streams consumer projects, so it can lag a commit by about a second. Reason
+> codes live in one `CONFIG/REASONS` item.
+> [design](storage-consistency-protocol.md) §5.6.
 
 | Method & path | Purpose |
 |---|---|
@@ -981,6 +1045,11 @@ signs off** on the choice, and the proof-of-concept code is then discarded.
 
 ## 12. Performance budgets
 
+> **Planned change (#152):** with no Aurora resume, the first request after an
+> idle period is expected to take about 2 s instead of up to 25 s (measured in
+> [design](storage-consistency-protocol.md) §18.2). The warm budgets do not
+> change.
+
 Measured with the 50k-intersection fixture: 2 dimensions on rows, a 2-year
 horizon, 5 measures, a mid-range laptop running Chrome.
 
@@ -1007,6 +1076,12 @@ The results go in `design/benchmark-report.md`.
 
 ## 13. Testing strategy
 
+> **Planned change (#152, #153):** service and API tests move from
+> Testcontainers Postgres to the in-memory stores, which a contract suite ties
+> to DynamoDB and S3. Only the adapter tests need DynamoDB Local, so most of
+> the suite runs without Docker. [design](storage-consistency-protocol.md)
+> §17.
+
 | Layer | Scope | Tooling |
 |---|---|---|
 | `hierarchy` | Projection at each depth, selective and mixed depth, nested dimensions, path-keyed overrides, D4, intersection restriction, D15 hide/show, header bands, search paths | Vitest |
@@ -1025,6 +1100,13 @@ nightly.
 ---
 
 ## 14. Security and operations
+
+> **Planned change (#141, #152):** encryption at rest becomes AWS-managed
+> encryption for DynamoDB and S3; there is no Lambda-to-database link any
+> more. Each function's role is limited to its own environment's table and to
+> its own partitions with `dynamodb:LeadingKeys`, and no role may hold
+> `dynamodb:Scan`. Only the projection consumer can write the audit trail.
+> [design](storage-consistency-protocol.md) §18.3.
 
 - Zod validation of every input. Body-size limits. Array caps (§8.3, §8.4).
   Spread size cap (§7.1).
@@ -1053,6 +1135,13 @@ nightly.
 
 ## 15. Hosting and deployment (AWS, serverless)
 
+> **Planned change (#141, #150–#153):** the hosting below loses the VPC,
+> Aurora, the migrate Lambda and AWS Backup. It gains a DynamoDB table and a
+> versioned data bucket per environment, a stream consumer, a blob garbage
+> collector and a daily DR bundle in us-east-1. Each subsection that changes
+> carries its own note. [design](storage-consistency-protocol.md) §7, §18,
+> §19.
+
 **Design goal: no compute charges while the app is idle.** When nobody is
 using DemandPro, the only charges are storage and a few fixed per-resource
 fees, about USD 2–4 per environment per month (§15.6). Everything that
@@ -1061,6 +1150,13 @@ balancers, RDS Proxy, provisioned databases, containers, and (by default)
 WAF.
 
 ### 15.1 Architecture
+
+> **Planned change (#152, #153):** every Lambda runs outside the VPC (accepted
+> 2026-12-20) and reaches DynamoDB and S3 through their public endpoints, so
+> `NetworkStack` and the S3 gateway endpoint go. Three Lambdas are added: the
+> audit projection consumer (#147), the garbage collector (#150) and the DR
+> bundle job (#151). The migrate Lambda goes.
+> [design](storage-consistency-protocol.md) §18.1.
 
 ```
 Browser ──HTTPS──▶ CloudFront  (demandpro.rpillai.dev; ACM cert in us-east-1)
@@ -1100,6 +1196,12 @@ Browser ──HTTPS──▶ CloudFront  (demandpro.rpillai.dev; ACM cert in us-
   Secrets Manager) lives in the auth Lambda, which runs outside the VPC.
 
 ### 15.2 How the application runs on Lambda
+
+> **Planned change (#146, #148, #152):** snapshots and catch-up from Postgres
+> become bases and catch-up from the log. Migrations are replaced by a format
+> number on every stored object and two-step releases: the first release reads
+> the new format, the second writes it.
+> [design](storage-consistency-protocol.md) §5, §18.5.
 
 - **One codebase.** The API stays a Fastify app. `@fastify/aws-lambda`
   adapts it to Lambda, and the same app runs as a plain HTTP server
@@ -1158,6 +1260,12 @@ Browser ──HTTPS──▶ CloudFront  (demandpro.rpillai.dev; ACM cert in us-
   which the pipeline invokes before it shifts traffic.
 
 ### 15.3 Cold starts: the "waking up" experience
+
+> **Planned change (#152):** there is no Aurora resume. A cold request costs
+> the Lambda init, the model document and one base: about 2 s at the scale
+> target, against a measured 22 s typical Aurora wake in prod (78 s worst).
+> The web shows "Loading" instead of "Waking up".
+> [design](storage-consistency-protocol.md) §18.2.
 
 The first request after an idle period goes through these steps:
 
@@ -1218,6 +1326,11 @@ when `NODE_ENV=production`.
 
 ### 15.5 Resource configuration
 
+> **Planned change (#141, #153):** the Aurora rows go; the table is on-demand
+> and needs no capacity settings. Reserved concurrency still caps spend, but
+> no longer has database connections to protect.
+> [design](storage-consistency-protocol.md) §18.4.
+
 | Resource | prod | dev |
 |---|---|---|
 | `api` Lambda | 3,008 MB (~1.7 vCPU), ARM64, 29 s timeout, reserved concurrency 10 | 2,048 MB, concurrency 3 |
@@ -1253,6 +1366,11 @@ when `NODE_ENV=production`.
 
 ### 15.6 Cost estimate (us-west-2)
 
+> **Planned change (#152, #153):** Aurora's storage, backups and ACU-hours and
+> the RDS master secret leave the estimate. The new backend's storage, PITR
+> and DR bundle come to about USD 1.25 in a typical prod month and about USD
+> 0.10 in an idle one. [design](storage-consistency-protocol.md) §7.5, §18.4.
+
 These are list-price estimates, to be checked in the AWS Pricing Calculator.
 
 | Scenario | Estimate |
@@ -1284,6 +1402,13 @@ when idle, so it is **off by default**. Without it, protection comes from:
 WAF can be turned on later with the CDK context flag `enableWaf=true`.
 
 ### 15.8 Infrastructure as code (`infra/`)
+
+> **Planned change (#141, #151, #153):** `NetworkStack` is deleted.
+> `DataStack` loses the Aurora cluster and gains the table and the data bucket
+> (#141). `BackupStack` and `BackupVaultStack` give way to the DR bundle and
+> its bucket in us-east-1 (#151). The migrate function leaves `AppStack`, and
+> `restoredClusters` becomes `restoredTables`.
+> [design](storage-consistency-protocol.md) §18.4, §19.3.
 
 | Stack | Region | Contents |
 |---|---|---|
@@ -1333,6 +1458,11 @@ exists, so no stub handlers are ever deployed:
   - Only `auth` can read the SSM access parameters and the secrets.
 
 ### 15.9 Deployment pipeline (GitHub Actions)
+
+> **Planned change (#152):** the migrate step goes, and the pipeline becomes
+> `cdk deploy`, alias shift, web upload and smoke test. Backward-compatible
+> migrations are replaced by format numbers and two-step releases.
+> [design](storage-consistency-protocol.md) §18.5.
 
 1. **PR:** typecheck, lint, tests (§13), `cdk synth`, and `cdk diff` against
    dev using the read-only diff role.
@@ -1390,6 +1520,12 @@ exists, so no stub handlers are ever deployed:
 
 ### 15.10 Monitoring and alarms (prod)
 
+> **Planned change (#141, #147, #150–#153):** the Aurora ACU alarm and
+> dashboard widget go. New alarms cover DynamoDB `ThrottledRequests` and
+> `SystemErrors`, the stream's `IteratorAge` (projection lag), and failures of
+> the garbage collector and the DR job.
+> [design](storage-consistency-protocol.md) §18.4.
+
 - **Alarms:**
   - Lambda error rate above 1% over 5 minutes.
   - API Gateway 5xx.
@@ -1412,6 +1548,13 @@ exists, so no stub handlers are ever deployed:
 
 ### 15.11 Backup and disaster recovery
 
+> **Planned change (#151):** point-in-time recovery on the table keeps the
+> 5-minute RPO; a restore goes into a new table, followed by a reference
+> check. A daily, self-checking DR bundle in us-east-1 replaces the AWS Backup
+> copy, with an RPO of up to 24 hours for the loss of the region.
+> [design](storage-consistency-protocol.md) §7.3, §7.4; `dr-runbook.md` is
+> rewritten in #151.
+
 - **RPO:** 5 minutes, using Aurora point-in-time recovery.
 - **RTO:** 2 hours. Restore the cluster to a point in time, then point
   `DataStack` at it with a context parameter.
@@ -1422,6 +1565,10 @@ exists, so no stub handlers are ever deployed:
 - Cube snapshots in S3 hold no unique data and are never backed up.
 
 ### 15.12 Local development
+
+> **Planned change (#153):** `pnpm db:up` already starts DynamoDB Local next
+> to Postgres (added with the research, #133); Postgres leaves Docker Compose
+> in #153. [design](storage-consistency-protocol.md) §17.
 
 `docker compose up` starts Postgres. `pnpm dev` runs the Fastify API as a
 normal HTTP server, with snapshots on the local disk instead of S3, and Vite
@@ -1499,6 +1646,14 @@ same AWS account that DemandPro deploys to. All environments use it directly.
 ---
 
 ## 16. Delivery plan and issues
+
+> **Planned change:** the move to S3 + DynamoDB is tracked separately in
+> #140–#155, in this order: adapters and infrastructure (#140, #141), the
+> model document and model changes (#142–#144), reads, cells, history and
+> compaction (#145–#148), imports (#149), garbage collection and DR (#150,
+> #151), then the switch (#152), the decommission (#153), support tooling
+> (#154) and the spec rewrite (#155).
+> [design](storage-consistency-protocol.md) §19.
 
 Each item is a GitHub issue in `rakeshsasidharan/demand-pro`, created on
 2026-11-27. **Item numbers equal GitHub issue numbers (#1–#44).** Each issue
@@ -1640,6 +1795,11 @@ before anything is deployed to prod.
 ---
 
 ## 17. Risks
+
+> **Planned change (#152):** the Aurora risks below (resume wait, connections
+> that stop it pausing, writer failure) end with the switch. The new design's
+> failure modes and how each is handled are in
+> [design](storage-consistency-protocol.md) §8.
 
 | Risk | Mitigation |
 |---|---|
