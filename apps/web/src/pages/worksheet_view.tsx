@@ -10,6 +10,8 @@ import { StalenessMonitor } from '../worksheet/cell_cache';
 import { createWorksheetRuntime } from '../worksheet/runtime';
 import { browserStorage } from '../worksheet/storage';
 import { WorksheetGridView } from '../worksheet/grid/worksheet_grid_view';
+import { ScenarioSelect, WorksheetToolbar } from '../worksheet/worksheet_toolbar';
+import { PageActions } from '../shell/page_actions';
 import { useWorksheetData, type WorksheetData } from './use_worksheet_data';
 
 /** The worksheet's grid with its loading and error states (tech spec §10.5). */
@@ -81,6 +83,18 @@ function LoadedWorksheet({ worksheet, data }: { worksheet: Worksheet; data: Work
           </AlertDescription>
         </Alert>
       )}
+      <PageActions>
+        <ScenarioSelect
+          controller={runtime.controller}
+          store={runtime.store}
+          scenarios={runtime.toolbar.scenarios}
+        />
+      </PageActions>
+      <WorksheetToolbar
+        controller={runtime.controller}
+        store={runtime.store}
+        options={runtime.toolbar}
+      />
       <div className="min-h-0 flex-1 overflow-hidden rounded-md border">
         <WorksheetGridView
           controller={runtime.controller}

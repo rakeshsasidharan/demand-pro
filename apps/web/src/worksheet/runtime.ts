@@ -34,6 +34,49 @@ export interface WorksheetRuntimeInput {
   readonly onCellError?: (error: unknown) => void;
 }
 
+/** One choice of a depth selector: the deepest level shown, and its name. */
+export interface DepthOption {
+  readonly depth: number;
+  readonly label: string;
+}
+
+export interface RowDepthControl {
+  readonly dimensionId: string;
+  readonly name: string;
+  readonly options: readonly DepthOption[];
+}
+
+export interface SlicerMember {
+  readonly id: string;
+  readonly name: string;
+  /** Depth below the "All" choice, for indenting: 0 for its direct children. */
+  readonly depth: number;
+}
+
+export interface SlicerControl {
+  readonly dimensionId: string;
+  readonly name: string;
+  /** The label of the default choice, the dimension's root (D10). */
+  readonly allLabel: string;
+  /** Every member below the root, in tree order. */
+  readonly members: readonly SlicerMember[];
+}
+
+export interface ScenarioOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** The choices the worksheet toolbar offers (tech spec §10.5). */
+export interface WorksheetToolbarOptions {
+  readonly rowDepths: readonly RowDepthControl[];
+  /** Depths as `WorksheetController.setTimeDepth` takes them: 0 is the first visible level. */
+  readonly timeDepths: readonly DepthOption[];
+  readonly slicers: readonly SlicerControl[];
+  /** The active scenarios; the selector shows only when there is more than one (D7). */
+  readonly scenarios: readonly ScenarioOption[];
+}
+
 /** Everything the grid view needs, built once the worksheet's data has loaded. */
 export interface WorksheetRuntime {
   readonly controller: WorksheetController;
@@ -44,7 +87,89 @@ export interface WorksheetRuntime {
   readonly timeIndex: DimensionIndex;
   readonly dimensionNames: Readonly<Record<string, string>>;
   readonly measures: ReadonlyMap<string, GridMeasure>;
+  readonly toolbar: WorksheetToolbarOptions;
   dispose(): void;
+}
+
+/** The root's name when the tree has a single root (the model's "All" member). */
+function rootName(index: DimensionIndex): string | undefined {
+  return index.roots.length === 1 ? index.names[index.roots[0] as number] : undefined;
+}
+
+/**
+ * Depth `d` shows the members at tree depth `d` and above. The root is not a level of the
+ * model (its level index is 0), so tree depth `d` is the model's level `d - 1`.
+ */
+function rowDepthOptions(index: DimensionIndex, levels: readonly string[]): DepthOption[] {
+  const options: DepthOption[] = [];
+  for (let depth = 0; depth <= index.maxDepth; depth++) {
+    options.push({
+      depth,
+      label: depth === 0 ? (rootName(index) ?? 'All') : (levels[depth - 1] ?? `Level ${depth}`),
+    });
+  }
+  return options;
+}
+
+function slicerControl(dimensionId: string, name: string, index: DimensionIndex): SlicerControl {
+  const singleRoot = index.roots.length === 1;
+  const members: SlicerMember[] = [];
+  for (const member of index.dfsOrder) {
+    const depth = index.depth[member] as number;
+    if (singleRoot && depth === 0) {
+      continue;
+    }
+    members.push({
+      id: index.ids[member] as string,
+      name: index.names[member] as string,
+      depth: singleRoot ? depth - 1 : depth,
+    });
+  }
+  return { dimensionId, name, allLabel: rootName(index) ?? 'All', members };
+}
+
+/** The toolbar's choices, from the model and the dimension trees. */
+export function toolbarOptions(
+  worksheet: Worksheet,
+  model: ModelResponse,
+  dimensions: ReadonlyMap<string, DimensionIndex>,
+  timeIndex: DimensionIndex,
+): WorksheetToolbarOptions {
+  const byId = new Map(model.dimensions.map((dimension) => [dimension.id, dimension]));
+  const levelsOf = (dimensionId: string): string[] =>
+    byId.get(dimensionId)?.levels.map((level) => level.name) ?? [];
+  const nameOf = (dimensionId: string): string => byId.get(dimensionId)?.name ?? dimensionId;
+
+  const rowDepths = worksheet.rowDimensionIds.flatMap((dimensionId) => {
+    const index = dimensions.get(dimensionId);
+    return index === undefined
+      ? []
+      : [
+          {
+            dimensionId,
+            name: nameOf(dimensionId),
+            options: rowDepthOptions(index, levelsOf(dimensionId)),
+          },
+        ];
+  });
+
+  const time = model.dimensions.find((dimension) => dimension.kind === 'time');
+  const timeLevels = time?.levels.map((level) => level.name) ?? [];
+  const timeDepths: DepthOption[] = [];
+  for (let depth = 0; depth <= timeIndex.maxDepth - FIRST_VISIBLE_TIME_DEPTH; depth++) {
+    timeDepths.push({ depth, label: timeLevels[depth] ?? `Level ${depth + 1}` });
+  }
+
+  const slicers = worksheet.slicerDimensionIds.flatMap((dimensionId) => {
+    const index = dimensions.get(dimensionId);
+    return index === undefined ? [] : [slicerControl(dimensionId, nameOf(dimensionId), index)];
+  });
+
+  const scenarios = model.scenarios
+    .filter((scenario) => scenario.status === 'active')
+    .map((scenario) => ({ id: scenario.id, name: scenario.name }));
+
+  return { rowDepths, timeDepths, slicers, scenarios };
 }
 
 /** The dimension ids and cubes the worksheet needs data for, in a stable order. */
@@ -154,6 +279,7 @@ export function createWorksheetRuntime(input: WorksheetRuntimeInput): WorksheetR
         { name: measure.name, numberFormat: measure.numberFormat },
       ]),
     ),
+    toolbar: toolbarOptions(worksheet, model, dimensions, timeIndex),
     dispose: () => {
       disconnect();
       controller.dispose();
