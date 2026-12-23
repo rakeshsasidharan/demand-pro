@@ -10,7 +10,8 @@ import { StalenessMonitor } from '../worksheet/cell_cache';
 import { createWorksheetRuntime } from '../worksheet/runtime';
 import { browserStorage } from '../worksheet/storage';
 import { WorksheetGridView } from '../worksheet/grid/worksheet_grid_view';
-import { ScenarioSelect, WorksheetToolbar } from '../worksheet/worksheet_toolbar';
+import { ScenarioSelect } from '../components/scenario_select';
+import { WorksheetToolbar } from '../components/worksheet_toolbar';
 import { PageActions } from '../shell/page_actions';
 import { useWorksheetData, type WorksheetData } from './use_worksheet_data';
 
