@@ -20,6 +20,7 @@ const ALARM_NAMES = [
   'aurora-max-acu',
   'log-throttled-requests',
   'log-system-errors',
+  'projection-iterator-age',
 ];
 
 describe('metric contract with the application', () => {
@@ -38,7 +39,7 @@ describe('metric contract with the application', () => {
 describe('prod alarms (tech spec §15.10)', () => {
   const prod = templateFor(stacks, 'prod', 'observability');
 
-  it('creates exactly the eight alarms, all publishing to the alert topic', () => {
+  it('creates exactly the nine alarms, all publishing to the alert topic', () => {
     prod.resourceCountIs('AWS::CloudWatch::Alarm', ALARM_NAMES.length);
     for (const name of ALARM_NAMES) {
       prod.hasResourceProperties('AWS::CloudWatch::Alarm', {

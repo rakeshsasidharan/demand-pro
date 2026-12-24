@@ -358,8 +358,8 @@ export class ObservabilityStack extends Stack {
     );
 
     // 7. DynamoDB: throttled requests and server errors on the log table. Both are reported per
-    // operation, so the alarm sums the operations the app uses. The stream's IteratorAge alarm
-    // comes with the projection consumer (#147): the stream has no reader before it.
+    // operation, so the alarm sums the operations the app uses. The projection consumer's
+    // IteratorAge (how far the audit trail trails the table) has its own alarm below.
     add(
       new Alarm(this, 'LogTableThrottleAlarm', {
         alarmName: `${prefix}log-throttled-requests`,
@@ -377,6 +377,26 @@ export class ObservabilityStack extends Stack {
         alarmDescription: 'DynamoDB system errors (5xx) on the log table',
         metric: m.dynamoOperations('SystemErrors'),
         threshold: 1,
+        evaluationPeriods: 1,
+        comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+        treatMissingData: TreatMissingData.NOT_BREACHING,
+      }),
+    );
+
+    // 8. The history trails the table by about a second. Five minutes behind means the
+    // projection consumer is failing or stuck, and the history endpoint shows stale rows.
+    add(
+      new Alarm(this, 'ProjectionIteratorAgeAlarm', {
+        alarmName: `${prefix}projection-iterator-age`,
+        alarmDescription: 'The audit projection is more than 5 minutes behind the log table',
+        metric: new Metric({
+          namespace: 'AWS/Lambda',
+          metricName: 'IteratorAge',
+          dimensionsMap: { FunctionName: `${prefix}projection` },
+          statistic: 'Maximum',
+          period: FIVE_MINUTES,
+        }),
+        threshold: 5 * 60 * 1000,
         evaluationPeriods: 1,
         comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
         treatMissingData: TreatMissingData.NOT_BREACHING,

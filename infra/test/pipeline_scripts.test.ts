@@ -72,6 +72,7 @@ function freshState(): FakeState {
       'demandpro-dev-import': fn(),
       'demandpro-dev-migrate': fn(),
       'demandpro-dev-snapshot': fn(),
+      'demandpro-dev-projection': fn(),
     },
     outputs: {
       'DemandPro-dev-App/DistributionId': 'EDISTRIBUTION',
@@ -178,6 +179,7 @@ describe('live_versions.sh', () => {
       auth: '1',
       import: '1',
       migrate: '1',
+      projection: '1',
       snapshot: '1',
     });
   });
@@ -229,7 +231,7 @@ describe('release_lambdas.sh', () => {
     expect(result.status, result.output).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
       sha: SHA_A,
-      versions: { api: '2', auth: '2', import: '2', migrate: '2', snapshot: '2' },
+      versions: { api: '2', auth: '2', import: '2', migrate: '2', projection: '2', snapshot: '2' },
     });
     const state = readState();
     expect(state.functions['demandpro-dev-api']?.alias).toBe('2');
@@ -274,7 +276,7 @@ describe('upload_web.sh', () => {
     });
     expect(JSON.parse(objectText(`releases/${SHA_A}/manifest.json`))).toEqual({
       sha: SHA_A,
-      versions: { api: '2', auth: '2', import: '2', migrate: '2', snapshot: '2' },
+      versions: { api: '2', auth: '2', import: '2', migrate: '2', projection: '2', snapshot: '2' },
     });
   });
 
@@ -458,7 +460,7 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(cdk).toContain('cdk deploy DemandPro-dev-*');
     expect(cdk).toContain('--require-approval never');
     expect(cdk).toContain(
-      'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1"}',
+      'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1","projection":"1"}',
     );
   });
 
