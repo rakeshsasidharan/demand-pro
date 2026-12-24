@@ -93,6 +93,25 @@ describe('changeModel', () => {
     });
   });
 
+  it('records what the change did on the new head (design §5.3)', async () => {
+    const { log } = await fixture();
+    const change = {
+      user: 'ada@example.test',
+      entity: 'dimension',
+      entityId: '7',
+      action: 'create' as const,
+      summary: { code: 'CHANNEL' },
+    };
+    const outcome = await changeModel(log, {
+      scenarioIds: ['s1', 's2'],
+      modelKey: 'models/v2.json',
+      change,
+      prepare: () => Promise.resolve(),
+    });
+    expect(outcome.status).toBe('changed');
+    expect(await log.modelHead()).toEqual({ version: 2, modelKey: 'models/v2.json', change });
+  });
+
   it('thaws under the old model when prepare throws', async () => {
     const { log, blobs } = await fixture();
     await expect(

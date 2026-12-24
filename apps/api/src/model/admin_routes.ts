@@ -34,8 +34,14 @@ import { ModelError } from './errors';
 import type { ModelService } from './model_service';
 import type { Mutated } from './transaction';
 
+/**
+ * What the admin routes call: the PostgreSQL `ModelService`, or a service with the same methods
+ * over the model document (design §13.4), such as `ModelChangeService` for the routes it covers.
+ */
+export type AdminModelService = Pick<ModelService, keyof ModelService>;
+
 export interface AdminRoutesOptions {
-  service: ModelService;
+  service: AdminModelService;
   /** The signed-in user the change is recorded for (the change log and audit trail). */
   getActor: (request: FastifyRequest) => string;
   /** Runs before every admin route; the admin authorization of #19 plugs in here. */

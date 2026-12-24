@@ -269,6 +269,47 @@ describe.each(subjects)('LogStore contract, model switch: $name', (subject) => {
     expect(await store.get(a, 3)).toBeUndefined();
   });
 
+  it('records the change that moved the head, and only on that head', async ({
+    skip: skipTest,
+  }) => {
+    if (log === undefined) skipTest();
+    const store = log as LogStore;
+    const head = await store.modelHead();
+    const change = {
+      user: 'ada@example.test',
+      entity: 'member',
+      entityId: '42',
+      action: 'update' as const,
+      summary: { dimensionId: '1', changes: { name: { from: 'A', to: 'Alpha' } } },
+    };
+    expect(
+      await store.switchModel({
+        expectedHead: head.version,
+        nextHead: { version: head.version + 1, modelKey: 'models/c1.json.gz', change },
+        entries: [],
+      }),
+    ).toBe(true);
+    expect(await store.modelHead()).toEqual({
+      version: head.version + 1,
+      modelKey: 'models/c1.json.gz',
+      change,
+    });
+    // A change with no single object records a null id.
+    const reorder = { ...change, entity: 'dimension', entityId: null, summary: { levels: [] } };
+    await store.switchModel({
+      expectedHead: head.version + 1,
+      nextHead: { version: head.version + 2, change: reorder },
+      entries: [],
+    });
+    expect((await store.modelHead()).change).toEqual(reorder);
+    await store.switchModel({
+      expectedHead: head.version + 2,
+      nextHead: { version: head.version + 3 },
+      entries: [],
+    });
+    expect((await store.modelHead()).change).toBeUndefined();
+  });
+
   it('switches the largest batch one transaction allows', async ({ skip: skipTest }) => {
     if (log === undefined) skipTest();
     const store = log as LogStore;

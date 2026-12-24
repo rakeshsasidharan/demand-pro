@@ -151,11 +151,11 @@ function checkStructure(before: LoadedModel, after: LoadedModel, blocking: Block
   });
 
   // A level's depth and dimension never change while it has members.
-  const levelsWithMembers = new Set<string>();
+  const membersByLevel = new Map<string, number>();
   for (const dimension of prior.dimensions) {
     for (const levelId of dimension.members.levelIds) {
       if (levelId !== null) {
-        levelsWithMembers.add(levelId);
+        membersByLevel.set(levelId, (membersByLevel.get(levelId) ?? 0) + 1);
       }
     }
   }
@@ -165,15 +165,18 @@ function checkStructure(before: LoadedModel, after: LoadedModel, blocking: Block
   for (const dimension of next.dimensions) {
     for (const level of dimension.levels) {
       const was = oldLevels.get(level.id);
+      const members = membersByLevel.get(level.id) ?? 0;
       if (
         was !== undefined &&
-        levelsWithMembers.has(level.id) &&
+        members > 0 &&
         (was.level.depth !== level.depth || was.dimensionId !== dimension.id)
       ) {
+        // The blocking data of the PostgreSQL level reorder guard (#92).
         blocking.push(
-          blocked('members', `level ${was.level.name} has members, so its depth cannot change`, {
+          blocked('members', `level ${was.level.name} has ${String(members)} members`, {
             id: level.id,
             code: was.level.name,
+            count: members,
           }),
         );
       }

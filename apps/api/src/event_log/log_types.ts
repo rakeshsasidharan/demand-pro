@@ -56,11 +56,26 @@ export interface BasePointer {
   readonly blobKey: string;
 }
 
+/** What a model change did, recorded on the head it moves to (it replaces `model_change` rows). */
+export interface ModelChangeRecord {
+  /** The signed-in user who made the change. */
+  readonly user: string;
+  /** What kind of object changed, for example `dimension`, `dimension_level` or `member`. */
+  readonly entity: string;
+  /** The object's id; `null` when the change has no single object. */
+  readonly entityId: string | null;
+  readonly action: 'create' | 'update' | 'delete' | 'copy' | 'generate';
+  /** The change's details, such as `{ changes: { name: { from, to } } }`. */
+  readonly summary: Readonly<Record<string, unknown>>;
+}
+
 /** The current model version. The model document itself is stored elsewhere (research item 5). */
 export interface ModelHead {
   readonly version: number;
   /** The model document of this version (design §13). */
   readonly modelKey?: string;
+  /** The change that moved the model to this version. */
+  readonly change?: ModelChangeRecord;
 }
 
 /** The log of a scenario has a gap or an entry out of place: the store is corrupt. */

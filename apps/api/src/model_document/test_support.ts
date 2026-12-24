@@ -1,13 +1,20 @@
 import { generateTimeMembers } from '@demandpro/calendar';
 import type { TimeConfiguration } from '@demandpro/domain';
+import { MemoryBlobStore, MemoryLogStore } from '../event_log/memory_stores';
+import { sealBody } from '../event_log/stored_format';
+import { cellCountSource, encodeJson, genesis } from '../event_log/test_support';
 import {
+  encodeDocument,
   ID_KINDS,
+  modelDocumentKey,
   type DocumentCube,
   type DocumentDimension,
   type IdKind,
   type MemberColumns,
   type ModelDocument,
 } from './document';
+import { ModelCache } from './loaded_model';
+import { ModelChangeService } from './model_change_service';
 
 export interface DemoOptions {
   /** Leaf products: ten to a family, ten families to a category. */
@@ -329,4 +336,69 @@ export function dimensionByCode(document: ModelDocument, code: string): Document
     throw new Error(`no dimension ${code}`);
   }
   return dimension;
+}
+
+export function memberIdByCode(
+  document: ModelDocument,
+  dimensionCode: string,
+  code: string,
+): string {
+  const { members } = dimensionByCode(document, dimensionCode);
+  const row = members.codes.indexOf(code);
+  if (row < 0) {
+    throw new Error(`no member ${code}`);
+  }
+  return members.ids[row] as string;
+}
+
+export function levelIdByName(
+  document: ModelDocument,
+  dimensionCode: string,
+  name: string,
+): string {
+  const level = dimensionByCode(document, dimensionCode).levels.find((l) => l.name === name);
+  if (level === undefined) {
+    throw new Error(`no level ${name}`);
+  }
+  return level.id;
+}
+
+/** Model version 1 of the demo model on the memory stores, behind a {@link ModelChangeService}. */
+export interface ChangeHarness {
+  readonly service: ModelChangeService;
+  readonly log: MemoryLogStore;
+  readonly blobs: MemoryBlobStore;
+  readonly document: ModelDocument;
+  readonly scenarioId: string;
+}
+
+/**
+ * Model version 1 on the memory stores: the demo document under its key, and each scenario
+ * started from a base holding `counts` (measure, intersection, non-null cells).
+ */
+export async function changeHarness(
+  counts: readonly (readonly [string, string, number])[] = [],
+  document: ModelDocument = buildDemoDocument(),
+): Promise<ChangeHarness> {
+  const log = new MemoryLogStore({ initialModelVersion: 0 });
+  const blobs = new MemoryBlobStore();
+  const modelKey = modelDocumentKey('v1');
+  await blobs.putIfAbsent(modelKey, await encodeDocument(document));
+  const entries = [];
+  for (const scenario of document.scenarios) {
+    const baseKey = `bases/${scenario.id}`;
+    await blobs.putIfAbsent(baseKey, sealBody(encodeJson({ counts })));
+    entries.push({ ...genesis(scenario.id, 1, baseKey), modelKey });
+  }
+  await log.switchModel({ expectedHead: 0, nextHead: { version: 1, modelKey }, entries });
+  let writes = 0;
+  const service = new ModelChangeService({
+    log,
+    blobs,
+    cache: new ModelCache(blobs),
+    countSource: cellCountSource,
+    newId: () => `w${String((writes += 1))}`,
+    retryDelayMs: 1,
+  });
+  return { service, log, blobs, document, scenarioId: document.scenarios[0]!.id };
 }

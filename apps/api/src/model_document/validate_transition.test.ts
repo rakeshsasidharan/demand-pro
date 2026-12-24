@@ -155,7 +155,16 @@ describe('structural rules (the triggers that used OLD and NEW)', () => {
       [levels[0]!.depth, levels[1]!.depth] = [levels[1]!.depth, levels[0]!.depth];
     });
     const [issue] = blockedBy(run(after));
-    expect(issue).toMatchObject({ kind: 'members', code: 'Category' });
+    const categories = base.dimensions[0]!.members.levelIds.filter(
+      (id) => id === base.dimensions[0]!.levels[0]!.id,
+    ).length;
+    expect(issue).toEqual({
+      kind: 'members',
+      id: base.dimensions[0]!.levels[0]!.id,
+      code: 'Category',
+      count: categories,
+      description: `level Category has ${String(categories)} members`,
+    });
   });
 
   it('lets a level without members change depth', () => {

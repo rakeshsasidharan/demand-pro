@@ -47,6 +47,17 @@ export class DuplicateError extends ModelError {
   }
 }
 
+/**
+ * Other model changes kept winning the race to the model head, or one holds the scenarios right
+ * now (design §5.3). Nothing changed; the client can retry.
+ */
+export class ModelBusyError extends ModelError {
+  constructor() {
+    super(409, 'model_changing', 'Another model change is in progress; try again shortly');
+    this.name = 'ModelBusyError';
+  }
+}
+
 const UNIQUE_VIOLATION = '23505';
 const FOREIGN_KEY_VIOLATION = '23503';
 const CHECK_VIOLATION = '23514';
