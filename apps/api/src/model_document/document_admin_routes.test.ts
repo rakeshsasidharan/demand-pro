@@ -1,7 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { adminModelRoutes, type AdminModelService } from '../model/admin_routes';
-import type { ModelChangeService } from './model_change_service';
+import { adminModelRoutes } from '../model/admin_routes';
 import {
   changeHarness,
   dimensionByCode,
@@ -20,23 +19,8 @@ interface Body {
   };
 }
 
-/**
- * The admin routes driven by the model-document service for the dimension, level and member
- * routes it covers (#143). The other routes are not on the model document yet and answer 500.
- */
-function documentService(service: ModelChangeService): AdminModelService {
-  return new Proxy({} as AdminModelService, {
-    get: (_target, name) => {
-      const method: unknown = Reflect.get(service, name);
-      if (typeof method === 'function') {
-        return (method as (...args: unknown[]) => unknown).bind(service);
-      }
-      return () => Promise.reject(new Error(`${String(name)} is not on the model document yet`));
-    },
-  });
-}
-
-describe('dimension, level and member routes over the model document', () => {
+/** The admin routes of tech spec §8.1 driven by the model-document service (#143, #144). */
+describe('admin routes over the model document', () => {
   let h: ChangeHarness;
   let app: FastifyInstance;
 
@@ -44,7 +28,7 @@ describe('dimension, level and member routes over the model document', () => {
     h = await changeHarness();
     app = Fastify();
     await app.register(adminModelRoutes, {
-      service: documentService(h.service),
+      service: h.service,
       getActor: (request) => String(request.headers['x-test-user'] ?? 'nobody'),
     });
     await app.ready();
@@ -55,7 +39,7 @@ describe('dimension, level and member routes over the model document', () => {
   });
 
   async function call(
-    method: 'POST' | 'PATCH' | 'DELETE',
+    method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     url: string,
     payload?: unknown,
   ): Promise<{ status: number; body: Body }> {
@@ -239,5 +223,101 @@ describe('dimension, level and member routes over the model document', () => {
     });
     expect(rootChange.status).toBe(422);
     expect(rootChange.body.error?.code).toBe('model_invalid');
+  });
+
+  it('PUT /api/admin/time-configuration extends the horizon', async () => {
+    const { status, body } = await call('PUT', '/api/admin/time-configuration', {
+      ...h.document.time,
+      horizonEndYear: h.document.time.horizonEndYear + 1,
+    });
+    expect(status).toBe(200);
+    expect(body.data).toMatchObject({ removedMembers: 0 });
+    const shrunk = await call('PUT', '/api/admin/time-configuration', {
+      ...h.document.time,
+      horizonEndYear: h.document.time.horizonStartYear,
+    });
+    expect(shrunk.status).toBe(409);
+    expect(shrunk.body.error?.code).toBe('model_constraint');
+  });
+
+  it('creates (201), generates intersections for, and deletes a cube', async () => {
+    const product = dimensionByCode(h.document, 'PRODUCT');
+    const created = await call('POST', '/api/admin/cubes', {
+      code: 'SUPPLY',
+      name: 'Supply',
+      dimensionIds: [product.id],
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.data?.id as string;
+    const root = memberIdByCode(h.document, 'PRODUCT', 'ALL');
+    const generated = await call('POST', `/api/admin/cubes/${id}/intersections:generate`, {
+      selections: [[root]],
+    });
+    expect(generated.status).toBe(200);
+    expect(generated.body.data).toEqual({ combinations: 12, created: 12, alreadyExisting: 0 });
+    const patched = await call('PATCH', `/api/admin/cubes/${id}`, { name: 'Supply plan' });
+    expect(patched.body.data).toMatchObject({ name: 'Supply plan' });
+    const deleted = await call('DELETE', `/api/admin/cubes/${id}`);
+    expect(deleted.status).toBe(200);
+    const blocked = await call('DELETE', `/api/admin/cubes/${h.document.cubes[0]!.id}`);
+    expect(blocked.status).toBe(409);
+  });
+
+  it('creates (201), updates and deletes a measure, and blocks deleting one in use', async () => {
+    const cubeId = h.document.cubes[0]!.id;
+    const created = await call('POST', '/api/admin/measures', {
+      code: 'RETURNS',
+      name: 'Returns',
+      cubeId,
+      aggregation: { default: 'sum' },
+      numberFormat: {
+        decimals: 0,
+        thousandsSeparator: true,
+        negativeStyle: 'minus',
+        nullDisplay: '—',
+      },
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.data?.id as string;
+    const patched = await call('PATCH', `/api/admin/measures/${id}`, { name: 'Customer returns' });
+    expect(patched.body.data).toMatchObject({ name: 'Customer returns' });
+    expect((await call('DELETE', `/api/admin/measures/${id}`)).status).toBe(200);
+    const units = h.document.measures[0]!.id;
+    const inUse = await call('DELETE', `/api/admin/measures/${units}`);
+    expect(inUse.status).toBe(409);
+    expect(inUse.body.error?.message).toBe('Measure UNITS is still in use');
+  });
+
+  it('creates (201), updates and deletes a worksheet', async () => {
+    const template = h.document.worksheets[0]!;
+    const created = await call('POST', '/api/admin/worksheets', {
+      name: 'Second plan',
+      rowDimensionIds: template.rowDimensionIds,
+      measureIds: template.measureIds,
+      horizon: template.horizon,
+      defaultView: template.defaultView,
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.data?.id as string;
+    const invalid = await call('PATCH', `/api/admin/worksheets/${id}`, { measureIds: ['9999'] });
+    expect(invalid.status).toBe(422);
+    expect((await call('DELETE', `/api/admin/worksheets/${id}`)).status).toBe(200);
+  });
+
+  it('creates (201), updates and copies (201) a scenario', async () => {
+    const created = await call('POST', '/api/admin/scenarios', { code: 'UPSIDE', name: 'Upside' });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({ isDefault: false, status: 'active' });
+    const id = created.body.data?.id as string;
+    const patched = await call('PATCH', `/api/admin/scenarios/${id}`, { isDefault: true });
+    expect(patched.body.data).toMatchObject({ isDefault: true });
+    const copied = await call('POST', `/api/admin/scenarios/${h.scenarioId}:copy`, {
+      code: 'COPY',
+      name: 'Copy',
+    });
+    expect(copied.status).toBe(201);
+    expect(copied.body.data).toMatchObject({ copiedValues: 0, scenario: { code: 'COPY' } });
+    const archived = await call('PATCH', `/api/admin/scenarios/${id}`, { status: 'archived' });
+    expect(archived.status).toBe(409);
   });
 });

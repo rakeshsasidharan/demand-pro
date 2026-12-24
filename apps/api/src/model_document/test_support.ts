@@ -2,7 +2,16 @@ import { generateTimeMembers } from '@demandpro/calendar';
 import type { TimeConfiguration } from '@demandpro/domain';
 import { MemoryBlobStore, MemoryLogStore } from '../event_log/memory_stores';
 import { sealBody } from '../event_log/stored_format';
-import { cellCountSource, encodeJson, genesis } from '../event_log/test_support';
+import { gunzipSync } from 'node:zlib';
+import type { StateMachine } from '../event_log/scenario_replica';
+import {
+  cellCountSource,
+  cellKey,
+  cellMachine,
+  cellModelDocument,
+  genesis,
+  type CellState,
+} from '../event_log/test_support';
 import {
   encodeDocument,
   ID_KINDS,
@@ -15,6 +24,7 @@ import {
 } from './document';
 import { ModelCache } from './loaded_model';
 import { ModelChangeService } from './model_change_service';
+import { replicaCopier } from './scenario_copy';
 
 export interface DemoOptions {
   /** Leaf products: ten to a family, ten families to a category. */
@@ -363,6 +373,28 @@ export function levelIdByName(
   return level.id;
 }
 
+/** The cell-level test state laid out on a real model document: its cubes' intersections. */
+function cellLayout(model: Uint8Array): Uint8Array {
+  const document = JSON.parse(gunzipSync(model).toString('utf8')) as ModelDocument;
+  return cellModelDocument(
+    document.modelVersion,
+    document.cubes.flatMap((cube) => cube.intersections.ids),
+  );
+}
+
+/** The cell machine of the event-log tests, reading the model documents of this module. */
+export const documentCellMachine: StateMachine<CellState> = {
+  ...cellMachine,
+  empty: (model) => cellMachine.empty(model === undefined ? undefined : cellLayout(model)),
+  rebase: (state, model, fromEpoch, toEpoch) =>
+    cellMachine.rebase(
+      state,
+      model === undefined ? undefined : cellLayout(model),
+      fromEpoch,
+      toEpoch,
+    ),
+};
+
 /** Model version 1 of the demo model on the memory stores, behind a {@link ModelChangeService}. */
 export interface ChangeHarness {
   readonly service: ModelChangeService;
@@ -374,7 +406,8 @@ export interface ChangeHarness {
 
 /**
  * Model version 1 on the memory stores: the demo document under its key, and each scenario
- * started from a base holding `counts` (measure, intersection, non-null cells).
+ * started from a cell-machine base holding `counts` (measure, intersection, non-null cells,
+ * one per week). Scenario copies go through a replica of the cell machine.
  */
 export async function changeHarness(
   counts: readonly (readonly [string, string, number])[] = [],
@@ -387,7 +420,14 @@ export async function changeHarness(
   const entries = [];
   for (const scenario of document.scenarios) {
     const baseKey = `bases/${scenario.id}`;
-    await blobs.putIfAbsent(baseKey, sealBody(encodeJson({ counts })));
+    const cells = new Map<string, number>();
+    for (const [measureId, intersectionId, count] of counts) {
+      for (let week = 0; week < count; week += 1) {
+        cells.set(cellKey(measureId, intersectionId, `w${String(week)}`), week + 1);
+      }
+    }
+    const intersections = new Set(document.cubes.flatMap((cube) => cube.intersections.ids));
+    await blobs.putIfAbsent(baseKey, sealBody(cellMachine.encode({ cells, intersections })));
     entries.push({ ...genesis(scenario.id, 1, baseKey), modelKey });
   }
   await log.switchModel({ expectedHead: 0, nextHead: { version: 1, modelKey }, entries });
@@ -399,6 +439,10 @@ export async function changeHarness(
     countSource: cellCountSource,
     newId: () => `w${String((writes += 1))}`,
     retryDelayMs: 1,
+    copier: replicaCopier(log, blobs, documentCellMachine, (state) => ({
+      copiedValues: state.cells.size,
+      copiedHolds: 0,
+    })),
   });
   return { service, log, blobs, document, scenarioId: document.scenarios[0]!.id };
 }

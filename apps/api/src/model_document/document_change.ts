@@ -4,6 +4,7 @@ import type { ValueCounts } from '../event_log/value_counts';
 import { ModelValidationError, NotFoundError } from '../model/errors';
 import { memberAttributes, type DocumentDimension, type ModelDocument } from './document';
 import type { LoadedModel } from './loaded_model';
+import type { ScenarioCopy } from './scenario_copy';
 
 /** What a change records on `MODEL/HEAD`; the service adds the user (design §5.3). */
 export type ChangeEntry = Omit<ModelChangeRecord, 'user'>;
@@ -21,6 +22,15 @@ export interface DocumentChange<T> {
    * `prepare`, before `validateTransition`, so a blocked change answers with today's message.
    */
   readonly guard?: (counts: ValueCounts) => void;
+  /** A scenario the change creates. It starts empty, or as a copy of `copyFrom`. */
+  readonly newScenario?: NewDocumentScenario<T>;
+}
+
+export interface NewDocumentScenario<T> {
+  readonly scenarioId: string;
+  readonly copyFrom?: string;
+  /** For a copy: the result and the change record, once the copy knows what it copied. */
+  readonly complete?: (copied: ScenarioCopy) => { result: T; change: ChangeEntry };
 }
 
 /** A change that leaves the model as it is and answers `result`. */

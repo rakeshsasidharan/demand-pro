@@ -1,28 +1,52 @@
 import type {
+  CopyScenario,
+  CreateCube,
   CreateDimension,
   CreateLevel,
+  CreateMeasure,
   CreateMember,
+  CreateScenario,
+  CreateWorksheet,
   Dimension,
+  GenerateIntersections,
+  MeasureDefinition,
   Member,
   ReorderLevels,
   ReorderMembers,
+  TimeConfiguration,
+  UpdateCube,
   UpdateDimension,
+  UpdateMeasure,
   UpdateMember,
+  UpdateScenario,
+  UpdateWorksheet,
+  Worksheet,
 } from '@demandpro/domain';
 import { randomUUID } from 'node:crypto';
-import type { BlobStore, LogStore } from '../event_log/log_store';
+import { baseBlobKey, type BlobStore, type LogStore } from '../event_log/log_store';
 import { ModelChangingError } from '../event_log/log_types';
 import { changeModel, type ModelChangeOptions } from '../event_log/model_fence';
 import { frozenCounts, ValueCounts, type CountSource } from '../event_log/value_counts';
+import type { AdminModelService } from '../model/admin_routes';
 import { ModelBusyError } from '../model/errors';
+import type { CubeView, GenerateIntersectionsResult } from '../model/cubes';
+import type { CopyScenarioResult, ScenarioView } from '../model/scenarios';
+import type { TimeConfigurationResult } from '../model/time_configuration';
 import type { Mutated } from '../model/transaction';
+import * as cubes from './cube_changes';
 import * as dimensions from './dimension_changes';
 import { encodeDocument, modelDocumentKey } from './document';
-import type { DocumentChange } from './document_change';
+import type { ChangeEntry, DocumentChange, NewDocumentScenario } from './document_change';
 import type { LoadedModel, ModelCache } from './loaded_model';
+import * as measures from './measure_changes';
+import type { AggregatorRegistry } from './measure_changes';
 import * as members from './member_changes';
+import type { ScenarioCopier } from './scenario_copy';
+import * as scenarios from './scenario_changes';
+import * as time from './time_changes';
 import { validateDocument } from './validate_document';
 import { transitionNeedsCounts, validateTransition } from './validate_transition';
+import * as worksheets from './worksheet_changes';
 
 /**
  * How often a change is tried when another change wins the head first or holds the scenarios.
@@ -44,6 +68,10 @@ export interface ModelChangeServiceOptions {
   readonly newId?: () => string;
   /** The first wait before trying again. Default {@link DEFAULT_RETRY_DELAY_MS}. */
   readonly retryDelayMs?: number;
+  /** Whether a custom aggregator is registered, for measure checks. Default: none is. */
+  readonly isCustomAggregatorRegistered?: AggregatorRegistry;
+  /** Writes the base of a copied scenario. Needed by `copyScenario`. */
+  readonly copier?: ScenarioCopier;
 }
 
 /** The model the head names has no document: nothing has written model version 1 yet. */
@@ -55,18 +83,20 @@ export class ModelNotInitialisedError extends Error {
 }
 
 /**
- * The admin changes to dimensions, levels and members over the model document (design §5.3,
- * §13.4). Each method computes model N+1 in memory from model N and runs it through the
+ * The admin changes over the model document (design §5.3, §13.4): the same methods, results and
+ * errors as the PostgreSQL `ModelService`. Each method computes model N+1 in memory from model N and runs it through the
  * model-change fence: the scenarios are frozen, the document is validated, the value guards
  * read the frozen counts, document N+1 is written under a fresh key and one transaction moves
  * `MODEL/HEAD` with the change record. A change that is rejected, or that changes nothing,
  * leaves the head and every scenario as they were.
  */
-export class ModelChangeService {
+export class ModelChangeService implements AdminModelService {
   private readonly newId: () => string;
+  private readonly isRegistered: AggregatorRegistry;
 
   public constructor(private readonly options: ModelChangeServiceOptions) {
     this.newId = options.newId ?? randomUUID;
+    this.isRegistered = options.isCustomAggregatorRegistered ?? (() => false);
   }
 
   /** The current model, from the cache. */
@@ -154,6 +184,102 @@ export class ModelChangeService {
     return this.run(actor, (model) => members.deleteMember(model, dimensionId, memberId, cascade));
   }
 
+  // Time
+  public updateTimeConfiguration(
+    actor: string,
+    input: TimeConfiguration,
+  ): Promise<Mutated<TimeConfigurationResult>> {
+    return this.run(actor, (model) => time.updateTimeConfiguration(model, input));
+  }
+
+  // Cubes and intersections
+  public createCube(actor: string, input: CreateCube): Promise<Mutated<CubeView>> {
+    return this.run(actor, (model) => cubes.createCube(model, input));
+  }
+  public updateCube(actor: string, id: string, input: UpdateCube): Promise<Mutated<CubeView>> {
+    return this.run(actor, (model) => cubes.updateCube(model, id, input));
+  }
+  public deleteCube(actor: string, id: string): Promise<Mutated<null>> {
+    return this.run(actor, (model) => cubes.deleteCube(model, id));
+  }
+  public generateIntersections(
+    actor: string,
+    cubeId: string,
+    input: GenerateIntersections,
+  ): Promise<Mutated<GenerateIntersectionsResult>> {
+    return this.run(actor, (model) => cubes.generateIntersections(model, cubeId, input));
+  }
+
+  // Measures
+  public createMeasure(actor: string, input: CreateMeasure): Promise<Mutated<MeasureDefinition>> {
+    return this.run(actor, (model) => measures.createMeasure(model, input, this.isRegistered));
+  }
+  public updateMeasure(
+    actor: string,
+    id: string,
+    input: UpdateMeasure,
+  ): Promise<Mutated<MeasureDefinition>> {
+    return this.run(actor, (model) => measures.updateMeasure(model, id, input, this.isRegistered));
+  }
+  public deleteMeasure(actor: string, id: string): Promise<Mutated<null>> {
+    return this.run(actor, (model) => measures.deleteMeasure(model, id));
+  }
+
+  // Worksheets
+  public createWorksheet(actor: string, input: CreateWorksheet): Promise<Mutated<Worksheet>> {
+    return this.run(actor, (model) => worksheets.createWorksheet(model, input));
+  }
+  public updateWorksheet(
+    actor: string,
+    id: string,
+    input: UpdateWorksheet,
+  ): Promise<Mutated<Worksheet>> {
+    return this.run(actor, (model) => worksheets.updateWorksheet(model, id, input));
+  }
+  public deleteWorksheet(actor: string, id: string): Promise<Mutated<null>> {
+    return this.run(actor, (model) => worksheets.deleteWorksheet(model, id));
+  }
+
+  // Scenarios
+  public createScenario(actor: string, input: CreateScenario): Promise<Mutated<ScenarioView>> {
+    return this.run(actor, (model) => scenarios.createScenario(model, input));
+  }
+  public updateScenario(
+    actor: string,
+    id: string,
+    input: UpdateScenario,
+  ): Promise<Mutated<ScenarioView>> {
+    return this.run(actor, (model) => scenarios.updateScenario(model, id, input));
+  }
+  public copyScenario(
+    actor: string,
+    sourceId: string,
+    input: CopyScenario,
+  ): Promise<Mutated<CopyScenarioResult>> {
+    return this.run(actor, (model) => scenarios.copyScenario(model, sourceId, input));
+  }
+
+  /** Writes the base of a copied scenario from its source at the frozen version (§15.4). */
+  private async copy<T>(
+    created: NewDocumentScenario<T>,
+    frozenAt: ReadonlyMap<string, number>,
+    blobKey: string,
+    fallback: { result: T; change: ChangeEntry },
+  ): Promise<{ result: T; change: ChangeEntry }> {
+    const { copier } = this.options;
+    const sourceId = created.copyFrom as string;
+    const version = frozenAt.get(sourceId);
+    if (copier === undefined || version === undefined) {
+      throw new Error(
+        copier === undefined
+          ? 'copying a scenario needs a scenario copier'
+          : `scenario ${sourceId} was not frozen by this change`,
+      );
+    }
+    const copied = await copier.copy(sourceId, version, blobKey);
+    return created.complete?.(copied) ?? fallback;
+  }
+
   /**
    * Computes the change on the current model and switches to its result. When another change
    * wins the head first, the change is computed again on the model that won, so its checks
@@ -176,25 +302,48 @@ export class ModelChangeService {
       }
       const key = modelDocumentKey(this.newId());
       const document = { ...computed.document, modelVersion: version + 1 };
+      const created = computed.newScenario;
+      const copyKey =
+        created?.copyFrom === undefined
+          ? undefined
+          : baseBlobKey(created.scenarioId, version + 1, 1, this.newId());
       let outcome;
       try {
         outcome = await changeModel(
           log,
           {
             scenarioIds: before.document.scenarios.map((scenario) => scenario.id),
+            newScenarios:
+              created === undefined
+                ? []
+                : [
+                    {
+                      scenarioId: created.scenarioId,
+                      ...(copyKey === undefined ? {} : { blobKey: copyKey }),
+                    },
+                  ],
             user: actor,
             modelKey: key,
-            change: { user: actor, ...computed.change },
-            prepare: async (frozenAt) => {
+            change: (prepared: Prepared<T>) => ({ user: actor, ...prepared.change }),
+            prepare: async (frozenAt): Promise<Prepared<T>> => {
+              // The guard answers first, with today's message and blocking data; the validators
+              // then catch anything it does not name.
+              let counts: ValueCounts | undefined;
+              if (computed.guard !== undefined) {
+                counts = await frozenCounts(log, blobs, countSource, frozenAt);
+                computed.guard(counts);
+              }
               const after = validateDocument(document);
-              const counts =
-                computed.guard !== undefined || transitionNeedsCounts(before, after)
-                  ? await frozenCounts(log, blobs, countSource, frozenAt)
-                  : new ValueCounts();
-              computed.guard?.(counts);
+              counts ??= transitionNeedsCounts(before, after)
+                ? await frozenCounts(log, blobs, countSource, frozenAt)
+                : new ValueCounts();
               validateTransition(before, after, counts);
+              let completed = { result: computed.result, change: computed.change as ChangeEntry };
+              if (created?.copyFrom !== undefined && copyKey !== undefined) {
+                completed = await this.copy(created, frozenAt, copyKey, completed);
+              }
               await blobs.putIfAbsent(key, await encodeDocument(after.document));
-              return after;
+              return { model: after, ...completed };
             },
           },
           this.options.fence,
@@ -207,12 +356,19 @@ export class ModelChangeService {
         throw error;
       }
       if (outcome.status === 'changed') {
-        cache.put(outcome.result);
-        return { data: computed.result, modelVersion: outcome.epoch };
+        cache.put(outcome.result.model);
+        return { data: outcome.result.result, modelVersion: outcome.epoch };
       }
     }
     throw new ModelBusyError();
   }
+}
+
+/** What `prepare` hands to the switch: the validated model, and the result and change record. */
+interface Prepared<T> {
+  readonly model: LoadedModel;
+  readonly result: T;
+  readonly change: ChangeEntry;
 }
 
 function wait(ms: number): Promise<void> {

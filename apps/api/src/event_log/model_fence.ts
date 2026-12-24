@@ -52,8 +52,11 @@ export interface ModelChangeRequest<T> {
    * rebase onto the layout of any version it passes through.
    */
   readonly modelKey?: string;
-  /** What the change did, recorded on the new head (design §5.3). */
-  readonly change?: ModelChangeRecord;
+  /**
+   * What the change did, recorded on the new head (design §5.3). A function gets the result of
+   * `prepare`, for a record that depends on it (the values a scenario copy copied).
+   */
+  readonly change?: ModelChangeRecord | ((result: T) => ModelChangeRecord);
   /**
    * Validates and prepares the change while every scenario is frozen at `frozenAt`. It may read
    * the scenarios (they cannot change) and write blobs, such as the model document or the base
@@ -128,6 +131,7 @@ export async function changeModel<T>(
     return { status: 'conflict' };
   }
 
+  const change = typeof request.change === 'function' ? request.change(result) : request.change;
   const at = now();
   const model = request.modelKey === undefined ? {} : { modelKey: request.modelKey };
   const entries: LogEntry[] = [
@@ -148,7 +152,7 @@ export async function changeModel<T>(
       nextHead: {
         version: epoch + 1,
         ...model,
-        ...(request.change === undefined ? {} : { change: request.change }),
+        ...(change === undefined ? {} : { change }),
       },
       entries,
     });
