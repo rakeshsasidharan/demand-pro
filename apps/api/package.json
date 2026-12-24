@@ -17,7 +17,8 @@
     "build:lambda": "node scripts/build_lambda.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate_cli.ts",
-    "db:seed": "tsx src/db/seed/seed_cli.ts"
+    "db:seed": "tsx src/db/seed/seed_cli.ts",
+    "check:references": "tsx src/check_references_cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1194.0",

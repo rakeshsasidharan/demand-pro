@@ -1,5 +1,6 @@
 import { MAX_SWITCH_ENTRIES, type BlobStore, type LogStore, type ModelSwitch } from './log_store';
 import type { GcBlobStore, StoredObject } from './blob_gc';
+import type { DrBucket } from './dr_bundle';
 import type { BasePointer, LogEntry, ModelHead } from './log_types';
 
 /** A store call that can be made to fail. */
@@ -356,6 +357,38 @@ export class MemoryGcBlobStore extends MemoryBlobStore implements GcBlobStore {
     this.remove(key);
     this.tags.delete(key);
     this.modified.delete(key);
+    return Promise.resolve();
+  }
+}
+
+/** The DR bucket in memory: blobs and exports under their keys. */
+export class MemoryDrBucket extends MemoryBlobStore implements DrBucket {
+  public exists(key: string): Promise<boolean> {
+    return Promise.resolve(this.has(key));
+  }
+
+  public async copyFrom(source: BlobStore, key: string): Promise<boolean> {
+    const body = await source.get(key);
+    if (body === undefined) {
+      return false;
+    }
+    await this.putIfAbsent(key, body);
+    return true;
+  }
+
+  public async put(key: string, body: Uint8Array): Promise<void> {
+    this.remove(key);
+    await this.putIfAbsent(key, body);
+  }
+
+  public list(prefix: string): Promise<string[]> {
+    return Promise.resolve(this.keys().filter((key) => key.startsWith(prefix)));
+  }
+
+  public delete(keys: readonly string[]): Promise<void> {
+    for (const key of keys) {
+      this.remove(key);
+    }
     return Promise.resolve();
   }
 }

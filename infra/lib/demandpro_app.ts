@@ -15,6 +15,7 @@ import {
 import { AccountBudgetStack } from './stacks/account_budget_stack';
 import { AppStack } from './stacks/app_stack';
 import { BackupStack, BackupVaultStack } from './stacks/backup_stack';
+import { DrBucketStack, drBucketName } from './stacks/dr_bucket_stack';
 import { CertStack } from './stacks/cert_stack';
 import { DataStack } from './stacks/data_stack';
 import { DeployAccessStack } from './stacks/deploy_access_stack';
@@ -31,6 +32,8 @@ export interface EnvironmentStacks {
   readonly backup: BackupStack | undefined;
   /** Prod only: the destination vault in the disaster-recovery region. */
   readonly backupVault: BackupVaultStack | undefined;
+  /** The bucket of the daily DR bundle in the DR region (design §7.4). */
+  readonly drBucket: DrBucketStack;
 }
 
 export interface DemandProStacks {
@@ -112,6 +115,7 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
       },
       logTableName: data.logTable.tableName,
       dataBucketName: data.dataBucket.bucketName,
+      drBucketName: drBucketName(environment, settings.account),
       certificate: cert.certificate,
       webAclArn: cert.webAclArn,
       description: `DemandPro ${name}: Lambdas, HTTP API, CloudFront and DNS`,
@@ -131,6 +135,18 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
     });
 
     const tagged: Stack[] = [cert, network, data, appStack, observability];
+
+    // The bucket of the daily DR bundle in the same region (design §7.4). The Aurora backup above
+    // stays until the database is decommissioned (#153).
+    const drBucket = new DrBucketStack(app, stackName(name, 'DrBucket'), {
+      ...common,
+      env: { account: settings.account, region: DR_REGION },
+      environment,
+      account: settings.account,
+      description: `DemandPro ${name}: disaster-recovery bundle bucket in ${DR_REGION}`,
+    });
+    appStack.addDependency(drBucket);
+    tagged.push(drBucket);
 
     // Daily Aurora backup with a copy to the DR region (us-east-1), prod only (§15.11).
     let backup: BackupStack | undefined;
@@ -157,7 +173,16 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
     for (const stack of tagged) {
       tagStack(stack, name);
     }
-    environments[name] = { cert, network, data, app: appStack, observability, backup, backupVault };
+    environments[name] = {
+      cert,
+      network,
+      data,
+      app: appStack,
+      observability,
+      backup,
+      backupVault,
+      drBucket,
+    };
   }
 
   return { deployAccess, accountBudget, environments };

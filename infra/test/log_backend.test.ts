@@ -318,12 +318,15 @@ describe('statements per role (design §18.3)', () => {
     ).toBe(false);
   });
 
-  it('the DR bundle job exports the table and reads blobs, and reads no item', () => {
+  it('the DR bundle job exports the table and reads blobs and the tails, and writes no item', () => {
     const statements = rendered('drBundle');
     const actions = statements.flatMap(actionsOf);
     expect(actions).toContain('dynamodb:ExportTableToPointInTime');
-    expect(actions).not.toContain('dynamodb:GetItem');
-    expect(actions).not.toContain('dynamodb:Query');
+    expect(keysOf(statements, 'ReadLog')).toEqual(['SCN#*', 'MODEL']);
+    expect(keysOf(statements, 'WriteLog')).toEqual([]);
+    expect(
+      actions.filter((action) => /dynamodb:(Put|Update|Delete|BatchWrite)/.test(action)),
+    ).toEqual([]);
   });
 });
 

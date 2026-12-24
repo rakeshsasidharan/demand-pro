@@ -24,7 +24,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines the api, auth, gc, import, migrate and snapshot Lambdas, with no stub handlers', () => {
+  it('defines the api, auth, dr-bundle, gc, import, migrate and snapshot Lambdas, with no stub handlers', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
@@ -32,6 +32,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     expect(names).toEqual([
       `demandpro-${env}-api`,
       `demandpro-${env}-auth`,
+      `demandpro-${env}-dr-bundle`,
       `demandpro-${env}-gc`,
       `demandpro-${env}-import`,
       `demandpro-${env}-migrate`,
@@ -97,7 +98,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(6);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(7);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
@@ -185,22 +186,32 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     });
   });
 
-  it('gives s3:DeleteObject to the garbage collector alone, on the blob prefixes of the data bucket', () => {
+  it('gives s3:DeleteObject to the garbage collector on the data bucket and to the DR job on the DR bucket only', () => {
     const policies = Object.values(app.findResources('AWS::IAM::Policy')) as Array<{
       Properties: {
         Roles: unknown[];
         PolicyDocument: { Statement: Array<Record<string, unknown>> };
       };
     }>;
-    const deleters = policies
-      .filter((policy) =>
-        policy.Properties.PolicyDocument.Statement.some((statement) =>
-          JSON.stringify(statement['Action']).includes('s3:DeleteObject'),
-        ),
-      )
-      .map((policy) => JSON.stringify(policy.Properties.Roles));
-    expect(deleters).toHaveLength(1);
-    expect(deleters[0]).toContain('Gc');
+    const deleters = policies.filter((policy) =>
+      policy.Properties.PolicyDocument.Statement.some((statement) =>
+        JSON.stringify(statement['Action']).includes('s3:DeleteObject'),
+      ),
+    );
+    expect(deleters.map((policy) => JSON.stringify(policy.Properties.Roles)).sort()).toEqual([
+      expect.stringContaining('DrBundle'),
+      expect.stringContaining('Gc'),
+    ]);
+    for (const policy of deleters) {
+      for (const statement of policy.Properties.PolicyDocument.Statement) {
+        if (JSON.stringify(statement['Action']).includes('s3:DeleteObject')) {
+          const roles = JSON.stringify(policy.Properties.Roles);
+          expect(JSON.stringify(statement['Resource'])).toContain(
+            roles.includes('DrBundle') ? '-dr-' : 'DataBucket',
+          );
+        }
+      }
+    }
   });
 
   it('runs the auth Lambda outside the VPC with the spec sizing and its own configuration', () => {
