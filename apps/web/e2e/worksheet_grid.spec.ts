@@ -26,9 +26,14 @@ test.describe('worksheet grid', () => {
     expect(await rowCount(page)).toBeLessThan(80);
     await expect(grid(page)).toHaveAttribute('aria-rowcount', /^\d{4,}$/);
     await expect(
-      page.getByRole('rowheader', { name: /^All products, Product Category, expanded$/ }),
+      page.getByRole('rowheader', { name: /^All products, Product, expanded$/ }),
     ).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Q1 2024' })).toBeVisible();
+    // Each member shows its own level (#163).
+    await expect(
+      page.getByRole('rowheader', { name: 'Category 1, Product Category, expanded' }),
+    ).toBeVisible();
+    await expect(page.getByRole('rowheader', { name: 'Item 1-1, Product Item' })).toBeVisible();
   });
 
   test('keeps the tree column frozen and the headers in place while scrolling', async ({
@@ -126,7 +131,7 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
     await page.keyboard.press('Tab');
     expect(await focused(page)).toMatchObject({
       role: 'rowheader',
-      name: 'All products, Product Category, expanded',
+      name: 'All products, Product, expanded',
     });
     await page.keyboard.press('ArrowDown');
     const category = page.getByRole('rowheader', { name: /^Category 1, / });

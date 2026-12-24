@@ -45,15 +45,26 @@ describe('createWorksheetRuntime', () => {
   it('builds a controller whose rows and columns come from the loaded model', () => {
     const runtime = build();
     const model = runtime.controller.getViewModel();
-    expect(model.rows[0]).toMatchObject({
-      kind: 'member',
-      memberId: 'p-all',
-      levelName: 'Category',
-    });
+    // The root "All" belongs to no level; the API numbers the levels below it from 1.
+    expect(model.rows[0]).toMatchObject({ kind: 'member', memberId: 'p-all', levelName: '' });
     expect(model.rows.some((row) => row.kind === 'measure')).toBe(true);
     expect(model.columns.map((column) => column.periodId)).toEqual(['q1', 'q2']);
     expect(runtime.measures.get('m-units')?.name).toBe('Units');
     expect(runtime.dimensionNames[PRODUCT_ID]).toBe('Product');
+    runtime.dispose();
+  });
+
+  it('names each row by its own level, from API-shaped members (#163)', () => {
+    const runtime = build();
+    runtime.controller.expandAllRows();
+    const levelOf = (memberId: string) =>
+      runtime.controller
+        .getViewModel()
+        .rows.find((row) => row.kind === 'member' && row.memberId === memberId);
+    expect(levelOf('p-all')).toMatchObject({ levelName: '' });
+    expect(levelOf('p-laptops')).toMatchObject({ levelName: 'Category' });
+    expect(levelOf('p-desktops')).toMatchObject({ levelName: 'Category' });
+    expect(levelOf('p-a')).toMatchObject({ levelName: 'Item' });
     runtime.dispose();
   });
 

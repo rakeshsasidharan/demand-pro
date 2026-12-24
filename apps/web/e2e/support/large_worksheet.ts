@@ -47,7 +47,7 @@ for (let c = 1; c <= CATEGORIES; c += 1) {
     id: `p-c${c}`,
     parent: 'p-all',
     name: `Category ${c}`,
-    level: 0,
+    level: 1,
     leaf: false,
   });
   for (let i = 1; i <= ITEMS; i += 1) {
@@ -55,7 +55,7 @@ for (let c = 1; c <= CATEGORIES; c += 1) {
       id: `p-c${c}-i${i}`,
       parent: `p-c${c}`,
       name: `Item ${c}-${i}`,
-      level: 1,
+      level: 2,
       leaf: true,
     });
   }
@@ -65,13 +65,13 @@ const timeRows: Row[] = [
   { id: 't-all', parent: undefined, name: 'All time', level: 0, leaf: false },
 ];
 for (const year of YEARS) {
-  timeRows.push({ id: `y-${year}`, parent: 't-all', name: String(year), level: 0, leaf: false });
+  timeRows.push({ id: `y-${year}`, parent: 't-all', name: String(year), level: 1, leaf: false });
   for (let q = 1; q <= 4; q += 1) {
     timeRows.push({
       id: `q-${year}-${q}`,
       parent: `y-${year}`,
       name: `Q${q} ${year}`,
-      level: 1,
+      level: 2,
       leaf: true,
     });
   }

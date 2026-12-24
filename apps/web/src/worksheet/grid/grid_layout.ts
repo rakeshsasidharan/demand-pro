@@ -61,7 +61,9 @@ export function memberRowName(
   level: string,
   state: 'expanded' | 'collapsed' | undefined,
 ): string {
-  return `${member}, ${dimension} ${level}${state === undefined ? '' : `, ${state}`}`;
+  // The root "All" belongs to no level, so its name has the dimension alone.
+  const where = level === '' ? dimension : `${dimension} ${level}`;
+  return `${member}, ${where}${state === undefined ? '' : `, ${state}`}`;
 }
 
 /** The accessible name of a value cell (tech spec §10.8, UI spec §7). */

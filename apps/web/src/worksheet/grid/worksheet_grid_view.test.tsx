@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -220,5 +220,16 @@ describe('WorksheetGridView', () => {
     await waitFor(() => expect(document.activeElement).toHaveAttribute('data-row-key', row.key));
     await user.keyboard('{ArrowRight}');
     await waitFor(() => expect(screen.getByRole('gridcell', { selected: true })).toHaveFocus());
+  });
+
+  it('labels each member row with its own level, and the root with none (#163)', async () => {
+    const { runtime } = mount();
+    await act(async () => runtime.controller.expandAllRows());
+    const root = screen.getByRole('rowheader', { name: 'All products, Product, expanded' });
+    expect(within(root).queryByText(/Category|Item/)).not.toBeInTheDocument();
+    const category = screen.getByRole('rowheader', { name: 'Laptops, Product Category, expanded' });
+    expect(within(category).getByText('Category')).toBeInTheDocument();
+    const item = screen.getByRole('rowheader', { name: 'Laptop A, Product Item' });
+    expect(within(item).getByText('Item')).toBeInTheDocument();
   });
 });
