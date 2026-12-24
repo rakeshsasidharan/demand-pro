@@ -5,6 +5,7 @@ import {
   createExpansion,
   createRowProjector,
   expandAll,
+  isFilterActive,
   projectRows,
   reveal,
   searchMembers,
@@ -407,6 +408,57 @@ describe('filtering (D6)', () => {
     expect(projectRows(input(['product'], full, { filters: { product: { text: '  ' } } }))).toEqual(
       unfiltered,
     );
+    expect(
+      projectRows(input(['product'], full, { filters: { product: { memberIds: [] } } })),
+    ).toEqual(unfiltered);
+  });
+
+  it('filters by level membership, keeping each chosen member with its subtree', () => {
+    const members = (memberIds: string[]) =>
+      shape(projectRows(input(['product'], full, { filters: { product: { memberIds } } })));
+    expect(members(['laptops'])).toEqual([
+      'p:all-',
+      'p:laptops-',
+      'p:a',
+      '  consensus',
+      '  p50',
+      'p:b',
+      '  consensus',
+      '  p50',
+    ]);
+    // Members of different branches and levels combine as a union.
+    expect(members(['a', 'desktops'])).toEqual([
+      'p:all-',
+      'p:laptops-',
+      'p:a',
+      '  consensus',
+      '  p50',
+      'p:desktops-',
+      'p:c',
+      '  consensus',
+      '  p50',
+    ]);
+    // A member that is no longer in the dimension matches nothing.
+    expect(members(['gone'])).toEqual([]);
+  });
+
+  it('combines level membership with text', () => {
+    const rows = projectRows(
+      input(['product'], full, { filters: { product: { memberIds: ['laptops'], text: 'b' } } }),
+    );
+    expect(shape(rows)).toEqual(['p:all-', 'p:laptops-', 'p:b', '  consensus', '  p50']);
+  });
+});
+
+describe('isFilterActive', () => {
+  it('is true only for a filter with a condition', () => {
+    expect(isFilterActive(undefined)).toBe(false);
+    expect(isFilterActive({})).toBe(false);
+    expect(isFilterActive({ text: ' ' })).toBe(false);
+    expect(isFilterActive({ attributes: {}, memberIds: [] })).toBe(false);
+    expect(isFilterActive({ text: 'a' })).toBe(true);
+    expect(isFilterActive({ attributes: { colour: null } })).toBe(true);
+    expect(isFilterActive({ memberIds: ['a'] })).toBe(true);
   });
 });
 
@@ -597,13 +649,14 @@ describe('searchMembers and reveal', () => {
     dimensions,
     rowDimensionIds: ['product', 'location'],
   });
-  const search = (text: string, limit?: number) =>
+  const search = (text: string, limit?: number, filters?: RowProjectionInput['filters']) =>
     searchMembers({
       dimensions,
       rowDimensionIds: ['product', 'location'],
       intersections,
       text,
       ...(limit === undefined ? {} : { limit }),
+      ...(filters === undefined ? {} : { filters }),
     });
   const render = (path: NodePath) => path.map((n) => n.memberId).join('>');
 
@@ -629,6 +682,34 @@ describe('searchMembers and reveal', () => {
     expect(result.matches).toHaveLength(2);
     expect(result.truncated).toBe(true);
     expect(search('z', 10).truncated).toBe(false);
+  });
+
+  it('finds only members the filters keep, in every row dimension', () => {
+    expect(search('west').matches.map(render)).toEqual(['a>west', 'b>west']);
+    expect(
+      search('west', undefined, { product: { memberIds: ['b'] } }).matches.map(render),
+    ).toEqual(['b>west']);
+    // Laptops exist only in the West, so a filter to the East hides them.
+    expect(search('laptops', undefined, { location: { text: 'z' } }).matches).toEqual([]);
+    expect(search('desktops', undefined, { location: { text: 'z' } }).matches.map(render)).toEqual([
+      'desktops',
+    ]);
+    // An empty filter changes nothing.
+    expect(search('west', undefined, { product: { text: ' ' } }).matches.map(render)).toEqual([
+      'a>west',
+      'b>west',
+    ]);
+  });
+
+  it('feeds reveal with a filter, and the match is a row of the filtered view', () => {
+    const filters = { location: { memberIds: ['y'] } };
+    const [match] = search('a', undefined, filters).matches.filter(
+      (path) => path[path.length - 1]?.memberId === 'a',
+    );
+    expect(render(match as NodePath)).toBe('a');
+    const state = reveal(createExpansion(), match as NodePath, dimensions);
+    const rows = projectRows(input(['product', 'location'], state, { filters }));
+    expect(rows.some((row) => row.key === 'product:a')).toBe(true);
   });
 
   it('feeds reveal so the match becomes a visible row', () => {

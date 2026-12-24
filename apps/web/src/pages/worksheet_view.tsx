@@ -12,6 +12,7 @@ import { browserStorage } from '../worksheet/storage';
 import { WorksheetGridView } from '../worksheet/grid/worksheet_grid_view';
 import { ScenarioSelect } from '../components/scenario_select';
 import { WorksheetToolbar } from '../components/worksheet_toolbar';
+import { FilterStatus } from '../components/filter_status';
 import { PageActions } from '../shell/page_actions';
 import { useWorksheetData, type WorksheetData } from './use_worksheet_data';
 
@@ -97,7 +98,7 @@ function LoadedWorksheet({ worksheet, data }: { worksheet: Worksheet; data: Work
         store={runtime.store}
         options={runtime.toolbar}
       />
-      <div className="min-h-0 flex-1 overflow-hidden rounded-md border">
+      <FilterStatus controller={runtime.controller}>
         <WorksheetGridView
           controller={runtime.controller}
           cache={runtime.cache}
@@ -109,7 +110,7 @@ function LoadedWorksheet({ worksheet, data }: { worksheet: Worksheet; data: Work
           timeIndex={runtime.timeIndex}
           measures={runtime.measures}
         />
-      </div>
+      </FilterStatus>
     </div>
   );
 }

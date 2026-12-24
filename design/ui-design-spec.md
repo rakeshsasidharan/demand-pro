@@ -186,10 +186,22 @@ remembers.
 ├ status bar: 1,240 rows · Σ 18,400 · count 12 · Saved ✓ ───────────────────┤
 ```
 
-- **Toolbar:** shadcn `Select` (slicers, depths), `Button` variant `outline` size `sm` (Expand
-  all, Collapse all, with `Tooltip`), `Checkbox` (Period totals), `Command` in a `Popover` for
-  search (Ctrl/Cmd+F, TS §10.7), `DropdownMenu` for filters, `ToggleGroup` where a choice has
-  two or three options.
+- **Toolbar:** shadcn `Select` (depths), `Button` variant `outline` size `sm` (Expand all,
+  Collapse all, with `Tooltip`), `Checkbox` (Period totals), and `ToggleGroup` where a choice
+  has two or three options. Slicers, search and filters search members, so each is a `Command`
+  in a `Popover` that renders only the first 100 matches and counts the rest; a `Select` lists
+  every member and is too slow for large dimensions (#25):
+  - **Slicer:** searches member names and codes, shows each match with its parent path, and keeps
+    the dimension's "All" as the first choice (D10).
+  - **Search** (Ctrl/Cmd+F, TS §10.7): lists every row where a matching member appears, within the
+    slicers and filters, with "n of N" and Previous / Next (also F3 / Shift+F3). Stepping reveals
+    the match, scrolls to it and highlights its row while the search stays open; choosing a match,
+    or closing the search after stepping, also moves the keyboard focus to the row.
+  - **Filter:** a `Tabs` per row dimension, each with a level `Select` and that level's members
+    (level membership: a chosen member keeps its whole subtree), plus a `Select` per attribute
+    ("Any" by default). Changes apply at once. The filter banner (`Alert`) reads "Filtered view —
+    totals include all members" (D6); when no row is left, `Empty` takes the grid's place. Both
+    offer to clear the filters.
 - **Scenario selector** sits in the top bar's actions, since it changes every value on the page.
 - **Status bar:** 28 px, `text-xs text-muted-foreground`, showing row count, selection sum and
   count, and save state ("Saving…", "Saved", or a red "N failed" that opens the error list).
@@ -297,7 +309,7 @@ the cell meta; the renderer contains no business rules (TS §10.8).
 |---|---|
 | Navigation | `Sidebar`, `Breadcrumb`, `Tooltip` |
 | Toolbar choices | `Select`, `DropdownMenu`, `ToggleGroup`, `Checkbox`, `Button` |
-| Search | `Command` in a `Popover` |
+| Search, slicers, filters | `Command` in a `Popover` |
 | Spread confirmation, override reason | `Popover`, `Select`, `Textarea` |
 | Destructive confirmations (clear many overrides, delete) | `AlertDialog` |
 | Cell actions | `ContextMenu` |

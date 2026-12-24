@@ -69,6 +69,16 @@ describe('worksheet store', () => {
   });
 });
 
+describe('worksheet store filters', () => {
+  it('clears the filters of every dimension at once', () => {
+    const store = create(createMemoryStorage());
+    store.getState().setFilter('product', { memberIds: ['laptops'] });
+    store.getState().setFilter('location', { text: 'site' });
+    store.getState().clearFilters();
+    expect(store.getState().filters).toEqual({});
+  });
+});
+
 describe('view state persistence', () => {
   it('survives a reload', () => {
     const storage = createMemoryStorage();
@@ -78,6 +88,7 @@ describe('view state persistence', () => {
     first.getState().setShowTotals(true);
     first.getState().setSort('product', { by: { attribute: 'brand' } });
     first.getState().setFilter('product', { text: 'lap', attributes: { brand: 'Acme' } });
+    first.getState().setFilter('location', { memberIds: ['east', 'x'] });
     first.getState().toggleRow([{ dimensionId: 'product', memberId: 'laptops', depth: 1 }]);
     first.getState().setRowDepth('location', 2);
 

@@ -1,4 +1,3 @@
-import type { AttributeValue } from '@demandpro/domain';
 import type { DimensionIndex } from './dimension_index';
 import {
   escapeKeyPart,
@@ -8,6 +7,9 @@ import {
   type PathNode,
 } from './expansion';
 import type { IntersectionIndex } from './intersection_index';
+import { filterKeepSet, isFilterActive, type MemberFilter } from './member_filter';
+
+export type { MemberFilter } from './member_filter';
 
 /** A measure as the projection needs it. */
 export interface ProjectionMeasure {
@@ -15,14 +17,6 @@ export interface ProjectionMeasure {
   displayOrder: number;
   /** The cube's non-time dimensions the measure is defined over. */
   dimensionIds: readonly string[];
-}
-
-/** Keeps members that match, plus their ancestors. All given conditions must hold. */
-export interface MemberFilter {
-  /** Case-insensitive substring of the member's name or code. */
-  text?: string;
-  /** Attribute equality; every listed attribute must match. */
-  attributes?: Readonly<Record<string, AttributeValue>>;
 }
 
 export interface MemberSort {
@@ -159,52 +153,6 @@ function eachAllowedSibling(
   }
 }
 
-function matchesFilter(index: DimensionIndex, member: number, filter: MemberFilter): boolean {
-  const text = filter.text?.trim().toLowerCase();
-  if (text) {
-    const name = (index.names[member] as string).toLowerCase();
-    const code = (index.codes[member] as string).toLowerCase();
-    if (!name.includes(text) && !code.includes(text)) return false;
-  }
-  for (const [attribute, wanted] of Object.entries(filter.attributes ?? {})) {
-    if (index.attributes[attribute]?.[member] !== wanted) return false;
-  }
-  return true;
-}
-
-function isActive(filter: MemberFilter | undefined): filter is MemberFilter {
-  return (
-    filter !== undefined &&
-    ((filter.text?.trim() ?? '') !== '' || Object.keys(filter.attributes ?? {}).length > 0)
-  );
-}
-
-/**
- * keep[i] = 1 when member i matches, a descendant matches (so ancestors of
- * matches stay), or an ancestor matches (a matched member keeps its subtree).
- * Runs in O(n).
- */
-function keepSet(index: DimensionIndex, filter: MemberFilter): Uint8Array {
-  const keep = new Uint8Array(index.size);
-  const inSubtree = new Uint8Array(index.size);
-  for (let position = 0; position < index.size; position++) {
-    const member = index.dfsOrder[position] as number;
-    const parent = index.parent[member] as number;
-    if (matchesFilter(index, member, filter) || (parent !== -1 && inSubtree[parent] === 1)) {
-      inSubtree[member] = 1;
-    }
-  }
-  for (let position = index.size - 1; position >= 0; position--) {
-    const member = index.dfsOrder[position] as number;
-    if (inSubtree[member] === 1 || keep[member] === 1) {
-      keep[member] = 1;
-      const parent = index.parent[member] as number;
-      if (parent !== -1) keep[parent] = 1;
-    }
-  }
-  return keep;
-}
-
 function sortedSiblings(index: DimensionIndex, siblings: Int32Array, sort: MemberSort): Int32Array {
   const read = (member: number): string | number | boolean | null | undefined => {
     if (sort.by === 'name') return index.names[member];
@@ -255,7 +203,7 @@ function createProjection(input: RowProjectionInput): Projection {
 
   const keeps = rowDimensionIds.map((id, d) => {
     const filter = input.filters?.[id];
-    return isActive(filter) ? keepSet(dims[d] as DimensionIndex, filter) : undefined;
+    return isFilterActive(filter) ? filterKeepSet(dims[d] as DimensionIndex, filter) : undefined;
   });
   const sorts = rowDimensionIds.map((id) => input.sort?.[id]);
   const orderCache = rowDimensionIds.map(() => new Map<number, Int32Array>());

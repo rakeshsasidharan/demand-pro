@@ -1,3 +1,5 @@
+import { encodeMembers } from '@demandpro/domain';
+import { buildDimensionIndex } from '@demandpro/hierarchy';
 import { describe, expect, it, vi } from 'vitest';
 import {
   INTERSECTIONS,
@@ -151,11 +153,11 @@ describe('toolbarOptions', () => {
         name: 'Location',
         allLabel: 'All locations',
         members: [
-          { id: 'east', name: 'East', depth: 0 },
-          { id: 'x', name: 'Site X', depth: 1 },
-          { id: 'y', name: 'Site Y', depth: 1 },
-          { id: 'west', name: 'West', depth: 0 },
-          { id: 'z', name: 'Site Z', depth: 1 },
+          { id: 'east', name: 'East', code: 'EAST', depth: 0, path: '' },
+          { id: 'x', name: 'Site X', code: 'X', depth: 1, path: 'East' },
+          { id: 'y', name: 'Site Y', code: 'Y', depth: 1, path: 'East' },
+          { id: 'west', name: 'West', code: 'WEST', depth: 0, path: '' },
+          { id: 'z', name: 'Site Z', code: 'Z', depth: 1, path: 'West' },
         ],
       },
     ]);
@@ -167,5 +169,76 @@ describe('toolbarOptions', () => {
     ]);
     expect(options.rowDepths[0]?.name).toBe('product');
     expect(options.timeDepths.map((option) => option.label)).toEqual(['Year', 'Quarter', 'Month']);
+  });
+
+  it('offers a filter per row dimension: its levels, members and attribute values', () => {
+    const tagged = buildDimensionIndex(
+      encodeMembers([
+        { id: 'all', code: 'ALL', name: 'All', levelIndex: 0, sortOrder: 0, isLeaf: false },
+        ...[
+          ['east', 'East', { zone: 'EU' }],
+          ['west', 'West', { zone: 'US', size: 2 }],
+          ['north', 'North', { zone: 'EU', size: 10, note: null }],
+        ].map(([id, name, attributes], i) => ({
+          id: id as string,
+          code: (id as string).toUpperCase(),
+          name: name as string,
+          parentId: 'all',
+          levelIndex: 1,
+          sortOrder: i,
+          isLeaf: false,
+          attributes: attributes as Record<string, string | number | null>,
+        })),
+        {
+          id: 'x',
+          code: 'X',
+          name: 'Site X',
+          parentId: 'east',
+          levelIndex: 2,
+          sortOrder: 0,
+          isLeaf: true,
+        },
+      ]),
+    );
+    const model = {
+      ...MODEL,
+      dimensions: [
+        ...MODEL.dimensions,
+        {
+          id: 'location',
+          code: 'LOCATION',
+          name: 'Location',
+          kind: 'standard' as const,
+          levels: [
+            { id: 'lvl-region', name: 'Region', depth: 0 },
+            { id: 'lvl-site', name: 'Site', depth: 1 },
+          ],
+        },
+      ],
+    };
+    const options = toolbarOptions(
+      { ...WORKSHEET_FIXTURE, rowDimensionIds: ['location'], slicerDimensionIds: [] },
+      model,
+      new Map([['location', tagged]]),
+      TIME,
+    );
+    expect(options.filters).toHaveLength(1);
+    const [filter] = options.filters;
+    expect(filter?.name).toBe('Location');
+    expect(filter?.levels).toEqual([
+      { depth: 0, label: 'Region' },
+      { depth: 1, label: 'Site' },
+    ]);
+    expect(filter?.members.map((member) => [member.id, member.depth, member.path])).toEqual([
+      ['east', 0, ''],
+      ['x', 1, 'East'],
+      ['west', 0, ''],
+      ['north', 0, ''],
+    ]);
+    // Distinct non-null values, numbers in numeric order; attributes by name.
+    expect(filter?.attributes).toEqual([
+      { name: 'size', values: [2, 10] },
+      { name: 'zone', values: ['EU', 'US'] },
+    ]);
   });
 });

@@ -18,7 +18,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import type { CellAddress } from '../interaction_store';
+import type { CellAddress, RowReveal } from '../interaction_store';
 import type { Viewport, WorksheetViewModel } from '../view_model';
 import {
   COLUMN_WIDTH,
@@ -119,6 +119,8 @@ export interface WorksheetGridProps {
    */
   cellAt(row: Extract<ProjectedRow, { kind: 'measure' }>, column: TimeColumn): GridCell | undefined;
   readonly selected?: CellAddress | undefined;
+  /** A row to scroll to and highlight, and maybe focus: the current search match. */
+  readonly revealed?: RowReveal | undefined;
   onViewportChange(viewport: Viewport): void;
   onToggleMember(path: NodePath): void;
   onTogglePeriod(path: NodePath): void;
@@ -144,10 +146,12 @@ interface TreeCellProps {
   readonly row: ProjectedRow;
   readonly labels: GridLabels;
   readonly onToggle: (path: NodePath) => void;
+  /** The current search match (tech spec §9.5). */
+  readonly highlighted: boolean;
 }
 
 /** The frozen first cell of a row: indentation, chevron, rule and level badge, or a measure label. */
-const TreeCell = memo(function TreeCell({ row, labels, onToggle }: TreeCellProps) {
+const TreeCell = memo(function TreeCell({ row, labels, onToggle, highlighted }: TreeCellProps) {
   if (row.kind === 'measure') {
     const ignored = row.nonDimensioned;
     const memberDepth = row.path[row.path.length - 1]?.depth ?? 0;
@@ -179,11 +183,16 @@ const TreeCell = memo(function TreeCell({ row, labels, onToggle }: TreeCellProps
   return (
     <div
       role="rowheader"
+      // Focusable from code only, so a search match can take the keyboard (tech spec §9.5).
+      tabIndex={-1}
+      data-row-key={row.key}
+      aria-current={highlighted || undefined}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
       aria-label={memberRowName(name, dimension, row.levelName, state)}
       className={cn(
-        'sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b border-l-4 bg-background pr-2 text-sm font-medium',
+        'sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b border-l-4 bg-background pr-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
         ruleClass(labels.dimensionOrder, row.dimensionId),
+        highlighted && 'bg-accent text-accent-foreground',
       )}
       style={{ paddingLeft: row.depth * INDENT_PX }}
     >
@@ -542,6 +551,7 @@ export function WorksheetGrid({
   labels,
   cellAt,
   selected,
+  revealed,
   onViewportChange,
   onToggleMember,
   onTogglePeriod,
@@ -692,6 +702,37 @@ export function WorksheetGrid({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRow, selectedColumn]);
 
+  // A revealed row is scrolled into the middle of the view. With `focus`, it takes the keyboard
+  // once the virtualizer has rendered it, which can take a render or two after the scroll.
+  const pendingFocus = useRef<string | undefined>(undefined);
+  const revealSeq = revealed?.seq;
+  useEffect(() => {
+    if (revealed === undefined) {
+      return;
+    }
+    const index = model.rows.findIndex((row) => row.key === revealed.rowKey);
+    if (index < 0) {
+      return;
+    }
+    rowVirtualizer.scrollToIndex(index, { align: 'center' });
+    pendingFocus.current = revealed.focus ? revealed.rowKey : undefined;
+    // Only a new request scrolls; later renders leave the user's scrolling alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealSeq]);
+  useEffect(() => {
+    const rowKey = pendingFocus.current;
+    if (rowKey === undefined) {
+      return;
+    }
+    const element = [
+      ...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? []),
+    ].find((candidate) => candidate.dataset.rowKey === rowKey);
+    if (element !== undefined) {
+      pendingFocus.current = undefined;
+      element.focus({ preventScroll: true });
+    }
+  });
+
   return (
     <div
       ref={scrollRef}
@@ -756,7 +797,12 @@ export function WorksheetGrid({
                   width: TREE_COLUMN_WIDTH + columnWidth,
                 }}
               >
-                <TreeCell row={row} labels={labels} onToggle={onToggleMember} />
+                <TreeCell
+                  row={row}
+                  labels={labels}
+                  onToggle={onToggleMember}
+                  highlighted={revealed?.rowKey === row.key}
+                />
                 {row.kind === 'measure' ? (
                   <>
                     <div

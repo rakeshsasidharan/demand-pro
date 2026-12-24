@@ -40,6 +40,7 @@ export type {
   ProjectionMeasure,
   RowProjectionInput,
 } from './row_projection';
+export { filterKeepSet, isFilterActive } from './member_filter';
 export { searchMembers } from './search';
 export type { SearchInput, SearchResult } from './search';
 

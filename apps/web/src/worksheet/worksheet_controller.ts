@@ -4,11 +4,13 @@ import {
   buildIntersectionIndex,
   createColumnProjector,
   createRowProjector,
+  isFilterActive,
   pathKey,
   searchMembers,
   type CubeIntersections,
   type DimensionIndex,
   type IntersectionIndex,
+  type MemberFilter,
   type NodePath,
   type ProjectionMeasure,
   type SearchResult,
@@ -68,6 +70,9 @@ export class WorksheetController {
   private readonly cellRequestListeners = new Set<(request: CellRequest) => void>();
   private readonly unsubscribe: () => void;
   private intersections: { key: string; index: IntersectionIndex } | undefined;
+  private slicers:
+    | { input: Readonly<Record<string, string>>; known: Readonly<Record<string, string>> }
+    | undefined;
   private viewModel: { source: unknown; model: WorksheetViewModel } | undefined;
   private viewport: Viewport | undefined;
   private pendingViewport: unknown;
@@ -110,10 +115,11 @@ export class WorksheetController {
       return last.model;
     }
     const worksheet = options.worksheet;
+    const slicers = this.knownSlicers(state.slicers);
     const rows = this.projectRows({
       dimensions: options.dimensions,
       rowDimensionIds: worksheet.rowDimensionIds,
-      intersections: this.intersectionIndex(state.slicers),
+      intersections: this.intersectionIndex(slicers),
       expansion: state.rowExpansion,
       measures: options.measures,
       hideNonDimensionedMeasures: worksheet.hideNonDimensionedMeasures,
@@ -134,12 +140,8 @@ export class WorksheetController {
       columns,
       bands,
       showTotals: state.showTotals,
-      slicers: state.slicers,
-      filtered: Object.values(state.filters).some(
-        (filter) =>
-          (filter.text !== undefined && filter.text.trim() !== '') ||
-          Object.keys(filter.attributes ?? {}).length > 0,
-      ),
+      slicers,
+      filtered: worksheet.rowDimensionIds.some((id) => isFilterActive(state.filters[id])),
     };
     this.viewModel = { source, model };
     return model;
@@ -251,14 +253,34 @@ export class WorksheetController {
     this.options.store.getState().setShowTotals(show);
   }
 
-  /** Substring search over the row dimensions (§9.5), within the current slicers. */
+  /**
+   * Filters the rows of one row dimension; `undefined` or a filter with no condition removes it.
+   * Aggregates are unchanged (D6): filters only choose which rows show.
+   */
+  setFilter(dimensionId: string, filter: MemberFilter | undefined): void {
+    this.options.store
+      .getState()
+      .setFilter(dimensionId, isFilterActive(filter) ? filter : undefined);
+  }
+
+  /** Removes every row filter. */
+  clearFilters(): void {
+    this.options.store.getState().clearFilters();
+  }
+
+  /**
+   * Substring search over the row dimensions (§9.5), within the current slicers and filters, so
+   * every match is a row the view can show.
+   */
   search(text: string, limit?: number): SearchResult {
     const { options } = this;
+    const state = options.store.getState();
     return searchMembers({
       dimensions: options.dimensions,
       rowDimensionIds: options.worksheet.rowDimensionIds,
-      intersections: this.intersectionIndex(options.store.getState().slicers),
+      intersections: this.intersectionIndex(this.knownSlicers(state.slicers)),
       text,
+      filters: state.filters,
       ...(limit === undefined ? {} : { limit }),
     });
   }
@@ -272,6 +294,58 @@ export class WorksheetController {
     );
   }
 
+  /** Removes the highlight of the last search match. */
+  clearMatch(): void {
+    this.options.interaction.getState().clearRevealed();
+  }
+
+  /**
+   * Names a search match for the result list: the member's name, and where it sits, as the outer
+   * members of the path followed by the member's ancestors below the root, for example
+   * `{ name: 'Site X', context: 'Laptop A › East' }`.
+   */
+  describeMatch(path: NodePath): { name: string; context: string } {
+    const parts: string[] = [];
+    let name = '';
+    path.forEach((node, i) => {
+      const index = this.options.dimensions.get(node.dimensionId);
+      const at = index?.idToIndex.get(node.memberId);
+      if (index === undefined || at === undefined) {
+        if (i < path.length - 1) parts.push(node.memberId);
+        else name = node.memberId;
+        return;
+      }
+      if (i < path.length - 1) {
+        parts.push(index.names[at] as string);
+        return;
+      }
+      name = index.names[at] as string;
+      const ancestors: number[] = [];
+      for (let parent = index.parent[at] as number; parent !== -1;) {
+        ancestors.unshift(parent);
+        parent = index.parent[parent] as number;
+      }
+      // The single root "All" is not a place worth naming.
+      if (index.roots.length === 1) ancestors.shift();
+      parts.push(...ancestors.map((ancestor) => index.names[ancestor] as string));
+    });
+    return { name, context: parts.join(' › ') };
+  }
+
+  /**
+   * Goes to a search match (§9.5): reveals it, then asks the grid to scroll to its row and
+   * highlight it, and with `focus` to move the keyboard there. False when the row cannot show.
+   */
+  goToMatch(path: NodePath, options: { focus: boolean }): boolean {
+    const index = this.reveal(path);
+    const row = this.getViewModel().rows[index];
+    if (row === undefined) {
+      return false;
+    }
+    this.options.interaction.getState().revealRow(row.key, options.focus);
+    return true;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.unsubscribe();
@@ -281,6 +355,26 @@ export class WorksheetController {
   }
 
   // --- Internals -----------------------------------------------------------------------------
+
+  /**
+   * The slicers without members that are no longer in their dimension: a saved member that was
+   * deleted reads as All (D10) instead of breaking the worksheet. Same input, same object.
+   */
+  private knownSlicers(
+    slicers: Readonly<Record<string, string>>,
+  ): Readonly<Record<string, string>> {
+    if (this.slicers?.input === slicers) {
+      return this.slicers.known;
+    }
+    const entries = Object.entries(slicers);
+    const kept = entries.filter(
+      ([dimensionId, memberId]) =>
+        this.options.dimensions.get(dimensionId)?.idToIndex.has(memberId) === true,
+    );
+    const known = kept.length === entries.length ? slicers : Object.fromEntries(kept);
+    this.slicers = { input: slicers, known };
+    return known;
+  }
 
   private intersectionIndex(slicers: Readonly<Record<string, string>>): IntersectionIndex {
     const key = JSON.stringify(Object.entries(slicers).sort(([a], [b]) => (a < b ? -1 : 1)));

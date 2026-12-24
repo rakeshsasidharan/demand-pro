@@ -1,4 +1,5 @@
 import type {
+  AttributeValue,
   IntersectionsResponse,
   MembersResponse,
   ModelResponse,
@@ -52,11 +53,15 @@ export interface RowDepthControl {
   readonly options: readonly DepthOption[];
 }
 
-export interface SlicerMember {
+/** A member as the searchable pickers list it (slicers, filters). */
+export interface PickerMember {
   readonly id: string;
   readonly name: string;
-  /** Depth below the "All" choice, for indenting: 0 for its direct children. */
+  readonly code: string;
+  /** Depth below the root "All": 0 for its direct children. */
   readonly depth: number;
+  /** The names of its ancestors below the root, outermost first, for example "East › Site X". */
+  readonly path: string;
 }
 
 export interface SlicerControl {
@@ -65,7 +70,31 @@ export interface SlicerControl {
   /** The label of the default choice, the dimension's root (D10). */
   readonly allLabel: string;
   /** Every member below the root, in tree order. */
-  readonly members: readonly SlicerMember[];
+  readonly members: readonly PickerMember[];
+}
+
+/** A level the filter can pick members from. */
+export interface FilterLevel {
+  /** The `PickerMember.depth` of the level's members. */
+  readonly depth: number;
+  readonly label: string;
+}
+
+/** An attribute of a dimension's members and every value it takes, for the filter. */
+export interface FilterAttribute {
+  readonly name: string;
+  /** Distinct non-null values, sorted. */
+  readonly values: readonly AttributeValue[];
+}
+
+/** The filter choices of one row dimension (PS §5.8, D6). */
+export interface FilterControl {
+  readonly dimensionId: string;
+  readonly name: string;
+  readonly levels: readonly FilterLevel[];
+  /** Every member below the root, in tree order. */
+  readonly members: readonly PickerMember[];
+  readonly attributes: readonly FilterAttribute[];
 }
 
 export interface ScenarioOption {
@@ -79,6 +108,8 @@ export interface WorksheetToolbarOptions {
   /** Depths as `WorksheetController.setTimeDepth` takes them: 0 is the first visible level. */
   readonly timeDepths: readonly DepthOption[];
   readonly slicers: readonly SlicerControl[];
+  /** One per row dimension, in row order. */
+  readonly filters: readonly FilterControl[];
   /** The active scenarios; the selector shows only when there is more than one (D7). */
   readonly scenarios: readonly ScenarioOption[];
 }
@@ -119,21 +150,82 @@ function rowDepthOptions(index: DimensionIndex, levels: readonly string[]): Dept
   return options;
 }
 
-function slicerControl(dimensionId: string, name: string, index: DimensionIndex): SlicerControl {
+/** Ancestor path separator in picker rows. */
+export const PATH_SEPARATOR = ' › ';
+
+/** Every member below the single root (or every member of a forest), in tree order. */
+function pickerMembers(index: DimensionIndex): PickerMember[] {
   const singleRoot = index.roots.length === 1;
-  const members: SlicerMember[] = [];
+  const paths = new Array<string>(index.size);
+  const members: PickerMember[] = [];
   for (const member of index.dfsOrder) {
     const depth = index.depth[member] as number;
+    const parent = index.parent[member] as number;
+    const name = index.names[member] as string;
     if (singleRoot && depth === 0) {
+      paths[member] = '';
       continue;
     }
+    // Parents come before their children in DFS order, so their own path is ready. The root
+    // "All" is never part of a path.
+    let path = '';
+    if (parent !== -1 && !(singleRoot && parent === index.roots[0])) {
+      const parentPath = paths[parent] as string;
+      const parentName = index.names[parent] as string;
+      path = parentPath === '' ? parentName : `${parentPath}${PATH_SEPARATOR}${parentName}`;
+    }
+    paths[member] = path;
     members.push({
       id: index.ids[member] as string,
-      name: index.names[member] as string,
+      name,
+      code: index.codes[member] as string,
       depth: singleRoot ? depth - 1 : depth,
+      path,
     });
   }
-  return { dimensionId, name, allLabel: rootName(index) ?? 'All', members };
+  return members;
+}
+
+function slicerControl(dimensionId: string, name: string, index: DimensionIndex): SlicerControl {
+  return { dimensionId, name, allLabel: rootName(index) ?? 'All', members: pickerMembers(index) };
+}
+
+function compareValues(a: AttributeValue, b: AttributeValue): number {
+  if (typeof a === 'number' && typeof b === 'number') {
+    return a - b;
+  }
+  if (typeof a !== typeof b) {
+    return typeof a < typeof b ? -1 : 1;
+  }
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function filterControl(
+  dimensionId: string,
+  name: string,
+  index: DimensionIndex,
+  levels: readonly string[],
+): FilterControl {
+  const members = pickerMembers(index);
+  const depths = [...new Set(members.map((member) => member.depth))].sort((a, b) => a - b);
+  const attributes = Object.entries(index.attributes)
+    .map(([attribute, values]) => ({
+      name: attribute,
+      values: [
+        ...new Set(values.filter((value): value is Exclude<AttributeValue, null> => value != null)),
+      ].sort(compareValues),
+    }))
+    .filter((attribute) => attribute.values.length > 0)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    dimensionId,
+    name,
+    // Below a single root "All" (not a level of the model), picker depth `d` is the model's
+    // level `d`, the same mapping the depth selectors use.
+    levels: depths.map((depth) => ({ depth, label: levels[depth] ?? `Level ${depth + 1}` })),
+    members,
+    attributes,
+  };
 }
 
 /** The toolbar's choices, from the model and the dimension trees. */
@@ -173,11 +265,18 @@ export function toolbarOptions(
     return index === undefined ? [] : [slicerControl(dimensionId, nameOf(dimensionId), index)];
   });
 
+  const filters = worksheet.rowDimensionIds.flatMap((dimensionId) => {
+    const index = dimensions.get(dimensionId);
+    return index === undefined
+      ? []
+      : [filterControl(dimensionId, nameOf(dimensionId), index, levelsOf(dimensionId))];
+  });
+
   const scenarios = model.scenarios
     .filter((scenario) => scenario.status === 'active')
     .map((scenario) => ({ id: scenario.id, name: scenario.name }));
 
-  return { rowDepths, timeDepths, slicers, scenarios };
+  return { rowDepths, timeDepths, slicers, filters, scenarios };
 }
 
 /** The dimension ids and cubes the worksheet needs data for, in a stable order. */
