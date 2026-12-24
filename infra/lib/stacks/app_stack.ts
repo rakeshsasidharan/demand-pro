@@ -1,5 +1,6 @@
 import {
   Annotations,
+  Duration,
   CfnDynamicReference,
   CfnDynamicReferenceService,
   CfnOutput,
@@ -25,6 +26,7 @@ import {
   SecurityPolicyProtocol,
   ViewerProtocolPolicy,
 } from 'aws-cdk-lib/aws-cloudfront';
+import { StartingPosition } from 'aws-cdk-lib/aws-lambda';
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import type { IVpc, ISecurityGroup } from 'aws-cdk-lib/aws-ec2';
 import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
@@ -66,6 +68,9 @@ export interface AppStackProps extends StackProps {
   readonly snapshotsBucket: IBucket;
   /** The log table, stream and data bucket. Nothing reads them until the switch (#152). */
   readonly logAccess: LogResources;
+  /** Names the projection consumer reads from its environment. */
+  readonly logTableName: string;
+  readonly dataBucketName: string;
   readonly certificate: ICertificate;
   readonly webAclArn: string | undefined;
 }
@@ -108,6 +113,7 @@ export class AppStack extends Stack {
   public readonly migrateFunction: DemandProFunction;
   public readonly importFunction: DemandProFunction;
   public readonly snapshotFunction: DemandProFunction;
+  public readonly projectionFunction: DemandProFunction;
   public readonly originVerifySecret: Secret;
 
   public constructor(scope: Construct, id: string, props: AppStackProps) {
@@ -314,6 +320,39 @@ export class AppStack extends Stack {
       new LambdaDestination(this.snapshotFunction.alias),
       { prefix: 'snapshot-requests/' },
     );
+
+    // Reads the table stream and writes the audit trail and the model log (design §5.6). It is
+    // the only role allowed to write those partitions, and it sits outside the VPC: it needs no
+    // database. Replayed batches are harmless, because every item is keyed by version and index.
+    this.projectionFunction = new DemandProFunction(this, 'Projection', {
+      environmentName: envName,
+      functionName: 'projection',
+      codeDirectory: join(settings.lambdaBundleDir, 'projection'),
+      memoryMb: environment.projection.memoryMb,
+      timeout: environment.projection.timeout,
+      reservedConcurrency: environment.projection.reservedConcurrency,
+      pinnedLiveVersion: settings.liveVersions['projection'],
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      environment: {
+        LOG_TABLE_NAME: props.logTableName,
+        DATA_BUCKET: props.dataBucketName,
+      },
+      policyStatements: logAccessStatements('projectionConsumer', props.logAccess),
+    });
+    // A table restored from a backup has a stream label only AWS knows: its mapping is created
+    // by hand after the restore (runbook), so a wildcard ARN gets none.
+    if (!props.logAccess.streamArn.endsWith('/stream/*')) {
+      this.projectionFunction.alias.addEventSourceMapping('LogStream', {
+        eventSourceArn: props.logAccess.streamArn,
+        startingPosition: StartingPosition.TRIM_HORIZON,
+        batchSize: 100,
+        maxBatchingWindow: Duration.seconds(1),
+        reportBatchItemFailures: true,
+        retryAttempts: 10,
+        bisectBatchOnError: true,
+      });
+    }
 
     this.migrateFunction = new DemandProFunction(this, 'Migrate', {
       environmentName: envName,

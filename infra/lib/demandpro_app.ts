@@ -110,6 +110,8 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
         streamArn: data.logStreamArn,
         bucketArn: data.dataBucket.bucketArn,
       },
+      logTableName: data.logTable.tableName,
+      dataBucketName: data.dataBucket.bucketName,
       certificate: cert.certificate,
       webAclArn: cert.webAclArn,
       description: `DemandPro ${name}: Lambdas, HTTP API, CloudFront and DNS`,

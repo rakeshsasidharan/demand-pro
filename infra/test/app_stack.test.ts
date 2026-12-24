@@ -24,7 +24,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines the api, auth, import, migrate and snapshot Lambdas, with no stub handlers', () => {
+  it('defines the api, auth, import, migrate, projection and snapshot Lambdas, with no stub handlers', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
@@ -34,6 +34,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       `demandpro-${env}-auth`,
       `demandpro-${env}-import`,
       `demandpro-${env}-migrate`,
+      `demandpro-${env}-projection`,
       `demandpro-${env}-snapshot`,
     ]);
   });
@@ -96,7 +97,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(5);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(6);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
