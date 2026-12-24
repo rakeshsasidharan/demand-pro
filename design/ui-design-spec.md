@@ -178,7 +178,7 @@ remembers.
 ┌ top bar: [≡] Worksheets / Consensus Plan        [Scenario ▾] [⋯]          ┐
 ├ toolbar ──────────────────────────────────────────────────────────────────┤
 │ Customer: [All ▾]  │ Product depth ▾ Location depth ▾ [⊞][⊟] │ Time ▾ [⊞][⊟]│
-│ ☐ Period totals │ [🔍 Search ⌘F] │ [Filter ▾] │ Legend ⓘ                      │
+│ ☐ Period totals │ [🔍 Search ⌘F] │ [Filter ▾] [⌨] │ Legend ⓘ                  │
 ├ filter banner (when filtered) ────────────────────────────────────────────┤
 ├ grid ─────────────────────────────────────────────────────────────────────┤
 │ frozen tree column        │ 2026 ▸ │ 2027 ▾                               │
@@ -202,6 +202,9 @@ remembers.
     ("Any" by default). Changes apply at once. The filter banner (`Alert`) reads "Filtered view —
     totals include all members" (D6); when no row is left, `Empty` takes the grid's place. Both
     offer to clear the filters.
+  - **Keyboard shortcuts** (`Keyboard` icon button with a `Tooltip`, #28): a `Popover` listing the
+    keyboard map of TS §10.7 in sections (Value cell, Tree column, Anywhere), each key drawn with
+    `Kbd`. The list comes from the same table the grid's key handling uses.
 - **Scenario selector** sits in the top bar's actions, since it changes every value on the page.
 - **Status bar:** 28 px, `text-xs text-muted-foreground`, showing row count, selection sum and
   count, and save state ("Saving…", "Saved", or a red "N failed" that opens the error list).
@@ -336,6 +339,10 @@ the cell meta; the renderer contains no business rules (TS §10.8).
   Forecast for Laptops, EMEA, Q2 2027: 1,250, overridden, held, editable".
 - Contrast: text ≥ 4.5:1, glyphs and focus rings ≥ 3:1 against the cell background in light and
   dark mode. The theme issue checks the chosen tweakcn theme against these ratios.
+  A unit test computes the `--ring` contrast from `theme.css` against the plain, selected, locked
+  and aggregate cell backgrounds in both modes, so a theme change that breaks 3:1 fails the build.
+- The grid is one tab stop with a roving `tabindex` (TS §10.7): every tree cell and value cell
+  takes focus and shows the `focus-visible` ring; chevrons are for the mouse (`tabindex="-1"`).
 
 ## 8. Responsive behaviour
 

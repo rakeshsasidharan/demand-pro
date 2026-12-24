@@ -18,7 +18,8 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import type { CellAddress, RowReveal } from '../interaction_store';
+import { TREE_COLUMN_KEY, type CellAddress, type RowReveal } from '../interaction_store';
+import { columnIndexOf, commandForKey, rowIndexOf, type GridCommand } from '../keyboard_navigation';
 import type { Viewport, WorksheetViewModel } from '../view_model';
 import {
   COLUMN_WIDTH,
@@ -118,6 +119,10 @@ export interface WorksheetGridProps {
    * Cells are compared by content, so a new object for an unchanged cell costs no repaint.
    */
   cellAt(row: Extract<ProjectedRow, { kind: 'measure' }>, column: TimeColumn): GridCell | undefined;
+  /**
+   * The cell with keyboard focus: a value cell (which is also the selection) or, with the column
+   * key `TREE_COLUMN_KEY`, a row's tree cell.
+   */
   readonly selected?: CellAddress | undefined;
   /** A row to scroll to and highlight, and maybe focus: the current search match. */
   readonly revealed?: RowReveal | undefined;
@@ -125,6 +130,13 @@ export interface WorksheetGridProps {
   onToggleMember(path: NodePath): void;
   onTogglePeriod(path: NodePath): void;
   onSelectCell?(cell: CellAddress): void;
+  /** A tree cell was clicked or took focus with Tab; without it, tree cells cannot be focused. */
+  onFocusTreeCell?(rowKey: string): void;
+  /**
+   * A navigation key (tech spec §10.7) at the focused cell; `pageSize` is the number of rows one
+   * screen shows. Returns false when the browser should handle the key (Tab out of the grid).
+   */
+  onCommand?(command: GridCommand, pageSize: number): boolean;
   /** Without it, the grid is read-only: no editor opens. */
   readonly editing?: GridEditing | undefined;
 }
@@ -148,17 +160,42 @@ interface TreeCellProps {
   readonly onToggle: (path: NodePath) => void;
   /** The current search match (tech spec §9.5). */
   readonly highlighted: boolean;
+  /** The cell has the grid's keyboard focus. */
+  readonly focused: boolean;
+  /** The cell is the grid's tab stop (roving tabindex). */
+  readonly tabbable: boolean;
 }
 
+const TREE_CELL_FOCUS =
+  'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
+
 /** The frozen first cell of a row: indentation, chevron, rule and level badge, or a measure label. */
-const TreeCell = memo(function TreeCell({ row, labels, onToggle, highlighted }: TreeCellProps) {
+const TreeCell = memo(function TreeCell({
+  row,
+  labels,
+  onToggle,
+  highlighted,
+  focused,
+  tabbable,
+}: TreeCellProps) {
+  // Every tree cell takes focus from code and with the keyboard; only the tab stop takes Tab.
+  const focus = {
+    tabIndex: tabbable ? 0 : -1,
+    'data-row-key': row.key,
+    'data-column-key': TREE_COLUMN_KEY,
+    'data-focused': focused || undefined,
+  };
   if (row.kind === 'measure') {
     const ignored = row.nonDimensioned;
     const memberDepth = row.path[row.path.length - 1]?.depth ?? 0;
     return (
       <div
         role="rowheader"
-        className="sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b bg-background py-0 pr-2 text-sm text-row-measure"
+        {...focus}
+        className={cn(
+          'sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b bg-background py-0 pr-2 text-sm text-row-measure',
+          TREE_CELL_FOCUS,
+        )}
         style={{ paddingLeft: (memberDepth + 1) * INDENT_PX + CHEVRON_SLOT_PX }}
       >
         <span className="min-w-0 truncate">{labels.measureName(row.measureId)}</span>
@@ -183,14 +220,13 @@ const TreeCell = memo(function TreeCell({ row, labels, onToggle, highlighted }: 
   return (
     <div
       role="rowheader"
-      // Focusable from code only, so a search match can take the keyboard (tech spec §9.5).
-      tabIndex={-1}
-      data-row-key={row.key}
+      {...focus}
       aria-current={highlighted || undefined}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
       aria-label={memberRowName(name, dimension, row.levelName, state)}
       className={cn(
-        'sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b border-l-4 bg-background pr-2 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+        'sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b border-l-4 bg-background pr-2 text-sm font-medium',
+        TREE_CELL_FOCUS,
         ruleClass(labels.dimensionOrder, row.dimensionId),
         highlighted && 'bg-accent text-accent-foreground',
       )}
@@ -201,7 +237,10 @@ const TreeCell = memo(function TreeCell({ row, labels, onToggle, highlighted }: 
           variant="ghost"
           size="icon"
           className="size-6 shrink-0"
+          // The row's tree cell is the keyboard's place; the chevron is for the mouse.
+          tabIndex={-1}
           aria-label={`${state === 'expanded' ? 'Collapse' : 'Expand'} ${name}`}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => onToggle(row.path)}
         >
           <ChevronRight
@@ -253,6 +292,8 @@ interface CellHandlers {
 interface ValueCellProps {
   readonly rowIndex: number;
   readonly columnIndex: number;
+  readonly rowKey: string;
+  readonly columnKey: string;
   readonly name: string;
   readonly cell: GridCell | undefined;
   readonly selected: boolean;
@@ -410,6 +451,8 @@ const ValueCell = memo(
   function ValueCell({
     rowIndex,
     columnIndex,
+    rowKey,
+    columnKey,
     name,
     cell,
     selected,
@@ -418,17 +461,25 @@ const ValueCell = memo(
     handlers,
   }: ValueCellProps) {
     const base =
-      'group relative flex h-7 w-24 items-center justify-end border-r border-b px-2 text-sm tabular-nums outline-none';
+      'group relative flex h-7 w-24 items-center justify-end border-r border-b px-2 text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
+    // A loading cell takes focus too, so the keyboard can move across cells still on their way.
+    const position = {
+      tabIndex: selected ? 0 : -1,
+      'aria-selected': selected,
+      'aria-label': name,
+      'data-cell': '',
+      'data-row-index': rowIndex,
+      'data-column-index': columnIndex,
+      'data-row-key': rowKey,
+      'data-column-key': columnKey,
+    };
     if (cell === undefined) {
       return (
         <div
           role="gridcell"
           aria-busy="true"
-          aria-label={name}
-          data-cell=""
-          data-row-index={rowIndex}
-          data-column-index={columnIndex}
-          className={base}
+          {...position}
+          className={cn(base, selected && 'border border-primary bg-accent')}
         >
           <Skeleton className="h-3 w-12" />
         </div>
@@ -439,18 +490,12 @@ const ValueCell = memo(
     return (
       <div
         role="gridcell"
-        tabIndex={selected ? 0 : -1}
-        aria-selected={selected}
+        {...position}
         aria-readonly={!cell.editable}
         aria-busy={cell.pending || undefined}
-        aria-label={name}
         title={title}
-        data-cell=""
-        data-row-index={rowIndex}
-        data-column-index={columnIndex}
         className={cn(
           base,
-          'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
           cell.aggregate && 'bg-cell-aggregate',
           cell.locked && 'bg-cell-locked',
           !cell.editable && 'text-muted-foreground',
@@ -478,6 +523,8 @@ const ValueCell = memo(
   (prev, next) =>
     prev.rowIndex === next.rowIndex &&
     prev.columnIndex === next.columnIndex &&
+    prev.rowKey === next.rowKey &&
+    prev.columnKey === next.columnKey &&
     prev.name === next.name &&
     prev.selected === next.selected &&
     prev.notice === next.notice &&
@@ -512,8 +559,9 @@ function HeaderCellView({
         cell.partial && 'italic',
       )}
       style={{
-        left: cell.colStart * COLUMN_WIDTH,
-        top: cell.band * HEADER_HEIGHT,
+        // Placed in its band's row, after the frozen tree column.
+        left: TREE_COLUMN_WIDTH + cell.colStart * COLUMN_WIDTH,
+        top: 0,
         width: cell.colSpan * COLUMN_WIDTH,
         height: cell.rowSpan * HEADER_HEIGHT,
       }}
@@ -523,6 +571,8 @@ function HeaderCellView({
           variant="ghost"
           size="icon"
           className="size-6 shrink-0"
+          // Alt+→ and Alt+← expand and collapse periods from the keyboard (tech spec §10.7).
+          tabIndex={-1}
           aria-label={`${expanded ? 'Collapse' : 'Expand'} ${cell.label}`}
           onClick={() => onToggle(headerCellPath(cell, columns))}
         >
@@ -556,6 +606,8 @@ export function WorksheetGrid({
   onToggleMember,
   onTogglePeriod,
   onSelectCell,
+  onFocusTreeCell,
+  onCommand,
   editing,
 }: WorksheetGridProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -597,37 +649,73 @@ export function WorksheetGrid({
     [firstColumn, lastColumn],
   );
   const columnWidth = model.columns.length * COLUMN_WIDTH;
-  const headerHeight = Math.max(model.bands.length, 1) * HEADER_HEIGHT;
+  // Without columns there are no bands, but the header still has its row for "Rows".
+  const headerRows = Math.max(model.bands.length, 1);
+  const headerHeight = headerRows * HEADER_HEIGHT;
+
+  /** The cell a focusable grid element stands for, from its data attributes. */
+  const addressOfElement = (element: HTMLElement): CellAddress | undefined => {
+    const { rowKey, columnKey } = element.dataset;
+    return rowKey === undefined || columnKey === undefined ? undefined : { rowKey, columnKey };
+  };
+
+  // The latest focus, read by the event handlers without making them change on every move.
+  const selectedRef = useRef(selected);
+  useLayoutEffect(() => {
+    selectedRef.current = selected;
+  });
+
+  /** Moves the store's focus to a cell the user clicked or tabbed to, unless it is there. */
+  const takeFocus = useCallback(
+    (address: CellAddress) => {
+      const current = selectedRef.current;
+      if (current?.rowKey === address.rowKey && current.columnKey === address.columnKey) {
+        return;
+      }
+      if (address.columnKey === TREE_COLUMN_KEY) {
+        onFocusTreeCell?.(address.rowKey);
+      } else {
+        onSelectCell?.(address);
+      }
+    },
+    [onFocusTreeCell, onSelectCell],
+  );
 
   const handleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      const target = (event.target as HTMLElement).closest<HTMLElement>('[data-cell]');
-      if (target === null || onSelectCell === undefined) {
+      const target = (event.target as HTMLElement).closest<HTMLElement>('[data-column-key]');
+      const address = target === null ? undefined : addressOfElement(target);
+      if (address === undefined) {
         return;
       }
-      const row = model.rows[Number(target.dataset.rowIndex)];
-      const column = model.columns[Number(target.dataset.columnIndex)];
-      if (row !== undefined && column !== undefined) {
-        onSelectCell({ rowKey: row.key, columnKey: column.key });
+      if (address.columnKey === TREE_COLUMN_KEY) {
+        onFocusTreeCell?.(address.rowKey);
+      } else {
+        onSelectCell?.(address);
       }
     },
-    [model.rows, model.columns, onSelectCell],
+    [onFocusTreeCell, onSelectCell],
   );
 
-  const addressOf = useCallback(
-    (target: EventTarget): CellAddress | undefined => {
-      const element = (target as HTMLElement).closest<HTMLElement>('[data-cell]');
-      if (element === null) {
-        return undefined;
+  // Tab into the grid lands on its tab stop, which may not be the store's focus yet.
+  const handleFocus = useCallback(
+    (event: React.FocusEvent<HTMLDivElement>) => {
+      const target = event.target as HTMLElement;
+      if (!target.matches('[data-column-key]')) {
+        return;
       }
-      const row = model.rows[Number(element.dataset.rowIndex)];
-      const column = model.columns[Number(element.dataset.columnIndex)];
-      return row === undefined || column === undefined
-        ? undefined
-        : { rowKey: row.key, columnKey: column.key };
+      const address = addressOfElement(target);
+      if (address !== undefined) {
+        takeFocus(address);
+      }
     },
-    [model.rows, model.columns],
+    [takeFocus],
   );
+
+  const addressOf = useCallback((target: EventTarget): CellAddress | undefined => {
+    const element = (target as HTMLElement).closest<HTMLElement>('[data-cell]');
+    return element === null ? undefined : addressOfElement(element);
+  }, []);
 
   // The cell handlers are one stable object that reads the latest callbacks, so a keystroke in
   // the editor repaints that one cell and no other.
@@ -644,31 +732,54 @@ export function WorksheetGrid({
     [],
   );
 
-  const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (
-        editing === undefined ||
-        editing.cell !== undefined ||
-        !(event.target as HTMLElement).matches('[data-cell]')
-      ) {
-        return;
-      }
-      const cell = addressOf(event.target);
-      if (cell === undefined || event.ctrlKey || event.metaKey || event.altKey) {
-        return;
-      }
+  /** The rows one screen shows, for Page Up and Page Down. */
+  const pageSize = (): number => {
+    const height = (scrollRef.current?.clientHeight ?? 0) - headerHeight;
+    return Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    // Keys from the editor, a notice or a chevron are theirs; only a focused cell navigates.
+    if (event.defaultPrevented || !target.matches('[data-column-key]')) {
+      return;
+    }
+    const address = addressOfElement(target);
+    if (address === undefined) {
+      return;
+    }
+    const inCell = address.columnKey !== TREE_COLUMN_KEY;
+    if (
+      inCell &&
+      editing !== undefined &&
+      editing.cell === undefined &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
       // Enter, F2 or a digit opens the editor (tech spec §10.4); a digit, sign or decimal mark
       // starts the text, anything else edits the current value.
       if (event.key === 'Enter' || event.key === 'F2') {
         event.preventDefault();
-        editing.onStart(cell);
-      } else if (/^[0-9]$/.test(event.key) || ['-', '.', ','].includes(event.key)) {
-        event.preventDefault();
-        editing.onStart(cell, event.key);
+        editing.onStart(address);
+        return;
       }
-    },
-    [editing, addressOf],
-  );
+      if (/^[0-9]$/.test(event.key) || ['-', '.', ','].includes(event.key)) {
+        event.preventDefault();
+        editing.onStart(address, event.key);
+        return;
+      }
+    }
+    const command = commandForKey(event, inCell ? 'cell' : 'tree');
+    if (command === undefined || onCommand === undefined) {
+      return;
+    }
+    // The command acts on the cell that has the keyboard, which the store may not know yet.
+    takeFocus(address);
+    if (onCommand(command, pageSize())) {
+      event.preventDefault();
+    }
+  };
 
   const handleDoubleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
@@ -680,70 +791,135 @@ export function WorksheetGrid({
     [editing, addressOf],
   );
 
+  /** Focuses the rendered element of a cell; false when it is not rendered (yet). */
+  const focusElement = (address: CellAddress): boolean => {
+    const element = [
+      ...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-column-key]') ?? []),
+    ].find(
+      (candidate) =>
+        candidate.dataset.rowKey === address.rowKey &&
+        candidate.dataset.columnKey === address.columnKey,
+    );
+    if (element === undefined) {
+      return false;
+    }
+    if (document.activeElement !== element) {
+      element.focus({ preventScroll: true });
+    }
+    return true;
+  };
+
   // When the editor closes, the cell it was in takes the keyboard back.
   const editedCell = editing?.cell;
   const wasEditing = useRef(false);
   useEffect(() => {
-    if (editedCell === undefined && wasEditing.current) {
-      scrollRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    const focus = selectedRef.current;
+    if (editedCell === undefined && wasEditing.current && focus !== undefined) {
+      focusElement(focus);
     }
     wasEditing.current = editedCell !== undefined;
   }, [editedCell]);
 
-  // A cell that gains selection takes keyboard focus; the grid is a roving-tabindex widget. An
-  // open editor keeps it, and the cell is compared by its keys, not by object identity.
+  // The grid is a roving-tabindex widget: when the focus moves, the cell is scrolled into view
+  // and takes the keyboard once the virtualizer has rendered it, which can take a render or two
+  // after the scroll. A revealed search match is scrolled into the middle of the view instead.
+  // An open editor keeps the keyboard.
+  const pendingFocus = useRef<CellAddress | undefined>(undefined);
+  const lastReveal = useRef<number | undefined>(undefined);
+  const lastFocus = useRef<CellAddress | undefined>(undefined);
   const selectedRow = selected?.rowKey;
   const selectedColumn = selected?.columnKey;
-  useEffect(() => {
-    if (selectedRow !== undefined && editedCell === undefined) {
-      scrollRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
-    }
-    // `editedCell` is not a dependency: closing the editor is handled above.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedRow, selectedColumn]);
-
-  // A revealed row is scrolled into the middle of the view. With `focus`, it takes the keyboard
-  // once the virtualizer has rendered it, which can take a render or two after the scroll.
-  const pendingFocus = useRef<string | undefined>(undefined);
   const revealSeq = revealed?.seq;
   useEffect(() => {
-    if (revealed === undefined) {
+    const element = scrollRef.current;
+    const newReveal = revealSeq !== undefined && revealSeq !== lastReveal.current;
+    lastReveal.current = revealSeq;
+    if (newReveal && revealed !== undefined) {
+      const index = rowIndexOf(model.rows, revealed.rowKey);
+      if (index >= 0) {
+        rowVirtualizer.scrollToIndex(index, { align: 'center' });
+      }
+    }
+    const previous = lastFocus.current;
+    lastFocus.current = selected;
+    const moved = previous?.rowKey !== selectedRow || previous?.columnKey !== selectedColumn;
+    const revealFocus = newReveal && revealed?.focus === true && revealed.rowKey === selectedRow;
+    if (
+      (!moved && !revealFocus) ||
+      selectedRow === undefined ||
+      selectedColumn === undefined ||
+      element === null
+    ) {
       return;
     }
-    const index = model.rows.findIndex((row) => row.key === revealed.rowKey);
-    if (index < 0) {
+    const rowIndex = rowIndexOf(model.rows, selectedRow);
+    if (rowIndex < 0) {
       return;
     }
-    rowVirtualizer.scrollToIndex(index, { align: 'center' });
-    pendingFocus.current = revealed.focus ? revealed.rowKey : undefined;
-    // Only a new request scrolls; later renders leave the user's scrolling alone.
+    if (!revealFocus) {
+      // Rows and columns have fixed sizes, so the cell's place needs no measuring. The sticky
+      // header and tree column cover the top and the left of the scroll area.
+      const top = rowIndex * ROW_HEIGHT;
+      const rowSpace = element.clientHeight - headerHeight;
+      if (top < element.scrollTop) {
+        element.scrollTop = top;
+      } else if (top + ROW_HEIGHT > element.scrollTop + rowSpace) {
+        element.scrollTop = top + ROW_HEIGHT - rowSpace;
+      }
+      const columnIndex =
+        selectedColumn === TREE_COLUMN_KEY ? -1 : columnIndexOf(model.columns, selectedColumn);
+      if (columnIndex >= 0) {
+        const left = columnIndex * COLUMN_WIDTH;
+        const columnSpace = element.clientWidth - TREE_COLUMN_WIDTH;
+        if (left < element.scrollLeft) {
+          element.scrollLeft = left;
+        } else if (left + COLUMN_WIDTH > element.scrollLeft + columnSpace) {
+          element.scrollLeft = left + COLUMN_WIDTH - columnSpace;
+        }
+      }
+    }
+    if (editedCell === undefined) {
+      pendingFocus.current = { rowKey: selectedRow, columnKey: selectedColumn };
+    }
+    // Only a new focus or a new reveal scrolls; later renders leave the user's scrolling alone.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revealSeq]);
+  }, [selectedRow, selectedColumn, revealSeq]);
   useEffect(() => {
-    const rowKey = pendingFocus.current;
-    if (rowKey === undefined) {
-      return;
-    }
-    const element = [
-      ...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-row-key]') ?? []),
-    ].find((candidate) => candidate.dataset.rowKey === rowKey);
-    if (element !== undefined) {
+    const address = pendingFocus.current;
+    if (address !== undefined && focusElement(address)) {
       pendingFocus.current = undefined;
-      element.focus({ preventScroll: true });
     }
   });
+
+  // The tab stop is the focused cell while it is rendered, else the first rendered row's tree
+  // cell, so that Tab always reaches the grid.
+  const focusRowIndex = selected === undefined ? -1 : rowIndexOf(model.rows, selected.rowKey);
+  const focusColumnIndex =
+    selected === undefined || selected.columnKey === TREE_COLUMN_KEY
+      ? -1
+      : columnIndexOf(model.columns, selected.columnKey);
+  const focusRendered =
+    focusRowIndex >= firstRow &&
+    focusRowIndex <= lastRow &&
+    virtualRows.length > 0 &&
+    (selected?.columnKey === TREE_COLUMN_KEY ||
+      (focusColumnIndex >= firstColumn &&
+        focusColumnIndex <= lastColumn &&
+        model.rows[focusRowIndex]?.kind === 'measure'));
+  const fallbackStop = focusRendered ? undefined : model.rows[firstRow]?.key;
 
   return (
     <div
       ref={scrollRef}
       role="grid"
       aria-label="Worksheet"
-      aria-rowcount={model.rows.length + model.bands.length}
+      aria-rowcount={model.rows.length + headerRows}
       aria-colcount={model.columns.length + 1}
       className="relative h-full min-h-0 overflow-auto bg-background"
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
       onKeyDown={handleKeyDown}
+      onFocus={handleFocus}
     >
       <div
         className="relative"
@@ -754,27 +930,45 @@ export function WorksheetGrid({
       >
         <div
           role="rowgroup"
-          className="sticky top-0 z-20 flex bg-background"
+          className="sticky top-0 z-20 bg-background"
           style={{ height: headerHeight, width: TREE_COLUMN_WIDTH + columnWidth }}
         >
-          <div
-            role="columnheader"
-            className="sticky left-0 z-30 flex w-80 shrink-0 items-end border-r border-b bg-muted px-3 pb-1 text-xs font-medium text-muted-foreground"
-          >
-            Rows
-          </div>
-          <div className="relative" style={{ width: columnWidth, height: headerHeight }}>
-            {model.bands.map((band) =>
-              visibleHeaderCells(band, range).map((cell) => (
-                <HeaderCellView
-                  key={cell.key}
-                  cell={cell}
-                  columns={model.columns}
-                  onToggle={onTogglePeriod}
-                />
-              )),
-            )}
-          </div>
+          {/* One row per header band, so that every column header sits in a row. A header cell
+              of a period with no level below spans the bands under its own one. */}
+          {(model.bands.length === 0 ? [undefined] : model.bands).map((band, index) => (
+            <div
+              key={band?.band ?? 'empty'}
+              role="row"
+              aria-rowindex={index + 1}
+              className="absolute left-0"
+              style={{
+                top: index * HEADER_HEIGHT,
+                height: HEADER_HEIGHT,
+                width: TREE_COLUMN_WIDTH + columnWidth,
+              }}
+            >
+              {index === 0 ? (
+                <div
+                  role="columnheader"
+                  aria-rowspan={headerRows}
+                  className="sticky left-0 z-30 flex w-80 items-end border-r border-b bg-muted px-3 pb-1 text-xs font-medium text-muted-foreground"
+                  style={{ height: headerHeight }}
+                >
+                  Rows
+                </div>
+              ) : null}
+              {band === undefined
+                ? null
+                : visibleHeaderCells(band, range).map((cell) => (
+                    <HeaderCellView
+                      key={cell.key}
+                      cell={cell}
+                      columns={model.columns}
+                      onToggle={onTogglePeriod}
+                    />
+                  ))}
+            </div>
+          ))}
         </div>
         <div role="rowgroup">
           {virtualRows.map((virtualRow) => {
@@ -789,7 +983,7 @@ export function WorksheetGrid({
               <div
                 key={row.key}
                 role="row"
-                aria-rowindex={virtualRow.index + model.bands.length + 1}
+                aria-rowindex={virtualRow.index + headerRows + 1}
                 className="absolute left-0 flex"
                 style={{
                   top: headerHeight + virtualRow.start,
@@ -802,6 +996,12 @@ export function WorksheetGrid({
                   labels={labels}
                   onToggle={onToggleMember}
                   highlighted={revealed?.rowKey === row.key}
+                  focused={selectedRow === row.key && selectedColumn === TREE_COLUMN_KEY}
+                  tabbable={
+                    fallbackStop === undefined
+                      ? selectedRow === row.key && selectedColumn === TREE_COLUMN_KEY
+                      : fallbackStop === row.key
+                  }
                 />
                 {row.kind === 'measure' ? (
                   <>
@@ -821,6 +1021,8 @@ export function WorksheetGrid({
                           key={column.key}
                           rowIndex={virtualRow.index}
                           columnIndex={virtualColumn.index}
+                          rowKey={row.key}
+                          columnKey={column.key}
                           name={cellName({
                             measure: measureName,
                             path: pathName,

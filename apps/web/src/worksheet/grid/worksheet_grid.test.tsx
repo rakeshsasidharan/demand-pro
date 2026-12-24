@@ -247,11 +247,29 @@ describe('WorksheetGrid interactions', () => {
     expect(viewport.lastRow).toBeLessThan(model.rows.length);
   });
 
+  it('puts every column header in a header row, one row per band', () => {
+    const model = expanded();
+    view(model);
+    const headers = screen.getAllByRole('columnheader');
+    expect(headers.length).toBeGreaterThan(1);
+    for (const header of headers) {
+      expect(header.parentElement).toHaveAttribute('role', 'row');
+    }
+    const headerRows = new Set(headers.map((header) => header.parentElement));
+    expect(headerRows.size).toBe(model.bands.length);
+    expect(screen.getByRole('columnheader', { name: 'Rows' }).parentElement).toHaveAttribute(
+      'aria-rowindex',
+      '1',
+    );
+  });
+
   it('renders nothing and reports no viewport for an empty view model', () => {
     const base = setup().controller.getViewModel();
     const { onViewportChange } = view({ ...base, rows: [], columns: [], bands: [] });
     expect(onViewportChange).not.toHaveBeenCalled();
-    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '0');
+    // The header row with the "Rows" heading is the only row left.
+    expect(screen.getByRole('grid')).toHaveAttribute('aria-rowcount', '1');
+    expect(screen.getAllByRole('row')).toHaveLength(1);
   });
 });
 

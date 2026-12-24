@@ -12,10 +12,13 @@ import {
   type IntersectionIndex,
   type MemberFilter,
   type NodePath,
+  type ProjectedRow,
   type ProjectionMeasure,
   type SearchResult,
+  type TimeColumn,
 } from '@demandpro/hierarchy';
-import type { InteractionStore } from './interaction_store';
+import { TREE_COLUMN_KEY, type CellAddress, type InteractionStore } from './interaction_store';
+import { GridNavigator, columnIndexOf, rowIndexOf, type GridCommand } from './keyboard_navigation';
 import type { CellRequest, Viewport, WorksheetViewModel } from './view_model';
 import type { WorksheetStore } from './worksheet_store';
 
@@ -69,6 +72,7 @@ export class WorksheetController {
   private readonly listeners = new Set<Listener>();
   private readonly cellRequestListeners = new Set<(request: CellRequest) => void>();
   private readonly unsubscribe: () => void;
+  private readonly navigator: GridNavigator;
   private intersections: { key: string; index: IntersectionIndex } | undefined;
   private slicers:
     | { input: Readonly<Record<string, string>>; known: Readonly<Record<string, string>> }
@@ -84,6 +88,7 @@ export class WorksheetController {
       clearTimeout: (handle) => globalThis.clearTimeout(handle as number),
     };
     this.firstVisibleTimeDepth = options.firstVisibleTimeDepth ?? 1;
+    this.navigator = new GridNavigator(options.dimensions);
     this.unsubscribe = options.store.subscribe(() => {
       this.listeners.forEach((listener) => listener());
       // New structure means new cells may be visible.
@@ -346,6 +351,97 @@ export class WorksheetController {
     return true;
   }
 
+  /**
+   * Runs a grid keyboard command (tech spec §10.7) at the focused cell: moves the focus, or
+   * expands or collapses a member or a period and keeps the focus on the same logical row and
+   * column. `pageSize` is the number of rows Page Up and Page Down move. Returns false when the
+   * key should keep its browser behaviour: Tab past the first or last cell leaves the grid.
+   */
+  runGridCommand(command: GridCommand, pageSize = 1): boolean {
+    const { interaction } = this.options;
+    const focus = interaction.getState().focus;
+    if (focus === undefined) {
+      return false;
+    }
+    const model = this.getViewModel();
+    const rowIndex = rowIndexOf(model.rows, focus.rowKey);
+    const row = model.rows[rowIndex];
+    if (row === undefined) {
+      return false;
+    }
+    const inTree = focus.columnKey === TREE_COLUMN_KEY;
+    const columnIndex = inTree ? -1 : columnIndexOf(model.columns, focus.columnKey);
+    const column = model.columns[columnIndex];
+    switch (command) {
+      case 'toggleMember':
+        if (row.kind === 'member' && row.hasChildren) {
+          this.toggleMember(row.path);
+        }
+        return true;
+      case 'right':
+        if (inTree && row.kind === 'member' && row.hasChildren && !row.expanded) {
+          this.toggleMember(row.path);
+          return true;
+        }
+        break;
+      case 'left':
+        if (inTree && row.kind === 'member' && row.expanded) {
+          this.toggleMember(row.path);
+          return true;
+        }
+        break;
+      case 'expandPeriod':
+        if (column?.kind === 'period' && column.hasChildren) {
+          this.togglePeriod(column.path);
+          this.refocus(row, rowIndex, column, columnIndex);
+        }
+        return true;
+      case 'collapsePeriod': {
+        const target = column === undefined ? undefined : this.collapsiblePeriod(column);
+        if (column !== undefined && target !== undefined) {
+          this.togglePeriod(target);
+          this.refocus(row, rowIndex, column, columnIndex);
+        }
+        return true;
+      }
+      case 'expandMember': {
+        // Alt+↓ and Alt+↑ act from a value cell (tech spec §10.7); the tree column has → and ←.
+        const member =
+          row.kind === 'measure' && !inTree
+            ? model.rows[rowIndexOf(model.rows, pathKey(row.path))]
+            : undefined;
+        if (member?.kind === 'member' && member.hasChildren && !member.expanded) {
+          this.toggleMember(member.path);
+          this.refocus(row, rowIndex, column, columnIndex);
+        }
+        return true;
+      }
+      case 'collapseMember': {
+        if (row.kind === 'measure' && !inTree) {
+          const ancestor = this.navigator
+            .ancestorRows(model.rows, rowIndex)
+            .map((index) => model.rows[index])
+            .find((candidate) => candidate?.kind === 'member' && candidate.expanded);
+          if (ancestor !== undefined) {
+            this.toggleMember(ancestor.path);
+            this.refocus(row, rowIndex, column, columnIndex);
+          }
+        }
+        return true;
+      }
+      default:
+        break;
+    }
+    const next = this.navigator.move(model, focus, command, Math.max(1, pageSize));
+    if (next === undefined) {
+      return false;
+    }
+    if (next.rowKey !== focus.rowKey || next.columnKey !== focus.columnKey) {
+      interaction.getState().focusCell(next);
+    }
+    return true;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.unsubscribe();
@@ -374,6 +470,53 @@ export class WorksheetController {
     const known = kept.length === entries.length ? slicers : Object.fromEntries(kept);
     this.slicers = { input: slicers, known };
     return known;
+  }
+
+  /**
+   * The period Alt+← collapses from a column: a total column's own period, or the period a column
+   * sits under, unless that is above the first visible level (the years cannot be collapsed).
+   */
+  private collapsiblePeriod(column: TimeColumn): NodePath | undefined {
+    if (column.kind === 'total') {
+      return column.path;
+    }
+    const { timeIndex } = this.options;
+    const parent = timeIndex.parent[column.memberIndex] as number;
+    if (parent < 0 || (timeIndex.depth[parent] as number) < this.firstVisibleTimeDepth) {
+      return undefined;
+    }
+    return [
+      {
+        dimensionId: TIME_AXIS_ID,
+        memberId: timeIndex.ids[parent] as string,
+        depth: timeIndex.depth[parent] as number,
+      },
+    ];
+  }
+
+  /** After an expand or a collapse, moves the focus to the row and column it turned into. */
+  private refocus(
+    row: ProjectedRow,
+    rowIndex: number,
+    column: TimeColumn | undefined,
+    columnIndex: number,
+  ): void {
+    const model = this.getViewModel();
+    const nextRow = model.rows[this.navigator.relocateRow(model.rows, row, rowIndex)];
+    if (nextRow === undefined) {
+      this.options.interaction.getState().setFocus(undefined);
+      return;
+    }
+    const nextColumn =
+      column === undefined
+        ? undefined
+        : model.columns[this.navigator.relocateColumn(model.columns, column, columnIndex)];
+    const address: CellAddress = {
+      rowKey: nextRow.key,
+      columnKey:
+        nextRow.kind === 'measure' && nextColumn !== undefined ? nextColumn.key : TREE_COLUMN_KEY,
+    };
+    this.options.interaction.getState().focusCell(address);
   }
 
   private intersectionIndex(slicers: Readonly<Record<string, string>>): IntersectionIndex {

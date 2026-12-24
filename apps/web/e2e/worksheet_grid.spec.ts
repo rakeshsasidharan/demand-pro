@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 import { expect, openShell, setSidebarCookie, test } from './support/test';
 import { scrollBudget, scrollBudgetViolations } from './support/scroll_budget';
@@ -100,6 +101,137 @@ test.describe('worksheet grid', () => {
     await expect(
       page.getByRole('gridcell', { name: /^Price for Item 1-1, Q1 2024: .+, read-only$/ }),
     ).toHaveClass(/text-muted-foreground/);
+  });
+});
+
+/** What has the keyboard: its role, its accessible name and the row it belongs to. */
+async function focused(page: Page) {
+  return page.evaluate(() => {
+    const element = document.activeElement as HTMLElement | null;
+    return {
+      role: element?.getAttribute('role') ?? null,
+      name: element?.getAttribute('aria-label') ?? element?.textContent?.trim() ?? null,
+      row: element?.dataset['rowKey'] ?? null,
+    };
+  });
+}
+
+test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
+  test('walks the tree column and the value cells, expanding and collapsing on the way', async ({
+    page,
+  }) => {
+    await openGrid(page);
+    // The grid is one tab stop after the toolbar; it starts on the first row.
+    await page.getByRole('button', { name: 'Keyboard shortcuts' }).focus();
+    await page.keyboard.press('Tab');
+    expect(await focused(page)).toMatchObject({
+      role: 'rowheader',
+      name: 'All products, Product Category, expanded',
+    });
+    await page.keyboard.press('ArrowDown');
+    const category = page.getByRole('rowheader', { name: /^Category 1, / });
+    await expect(category).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(category).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('rowheader', { name: /^Item 1-1,/ })).toHaveCount(0);
+    await page.keyboard.press('Enter');
+    await expect(category).toHaveAttribute('aria-expanded', 'true');
+    await expect(category).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('rowheader', { name: /^Item 1-1,/ })).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    expect(await focused(page)).toMatchObject({ role: 'rowheader', name: 'Units' });
+    await page.keyboard.press('ArrowRight');
+    const first = page.getByRole('gridcell', { name: /^Units for Item 1-1, Q1 2024: / });
+    await expect(first).toBeFocused();
+    await expect(first).toHaveAttribute('aria-selected', 'true');
+    // The focus ring shows on keyboard focus.
+    const ring = await first.evaluate((element) => getComputedStyle(element).boxShadow);
+    expect(ring).not.toBe('none');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowDown');
+    await expect(
+      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q2 2024: / }),
+    ).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(
+      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q1 2024: / }),
+    ).toBeFocused();
+
+    // Alt+← collapses the year the quarter sits in; Alt+→ opens it again on its first quarter.
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(page.getByRole('gridcell', { name: /^Price for Item 1-1, 2024: / })).toBeFocused();
+    await expect(page).toHaveURL(/\/worksheets\/30$/);
+    await page.keyboard.press('Alt+ArrowRight');
+    await expect(
+      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q1 2024: / }),
+    ).toBeFocused();
+    // Alt+↑ collapses the category of the row; the focus follows to the category's row.
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect(
+      page.getByRole('gridcell', { name: /^Price for Category 1, Q1 2024: / }),
+    ).toBeFocused();
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect(
+      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q1 2024: / }),
+    ).toBeFocused();
+  });
+
+  test('keeps the focused cell in view while paging and jumping to the ends', async ({ page }) => {
+    await openGrid(page);
+    await page.getByRole('gridcell', { name: /^Units for Item 1-1, Q1 2024: / }).click();
+    for (let step = 0; step < 5; step += 1) {
+      await page.keyboard.press('PageDown');
+    }
+    const paged = page.locator(':focus');
+    await expect(paged).toHaveAttribute('role', 'gridcell');
+    await expect(paged).toBeInViewport();
+    await page.keyboard.press('Control+End');
+    const last = page.getByRole('gridcell', { name: /^Price for Item 50-40, Q4 2027: / });
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport();
+    await page.keyboard.press('Control+Home');
+    const start = page.getByRole('gridcell', { name: /^Units for Item 1-1, Q1 2024: / });
+    await expect(start).toBeFocused();
+    await expect(start).toBeInViewport();
+    // Tab past the last cell of the grid leaves it.
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[role="grid"] :focus')).toHaveCount(0);
+  });
+
+  test('documents the keys in the keyboard shortcuts popover', async ({ page }) => {
+    await openGrid(page);
+    await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
+    const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(help).toBeVisible();
+    await expect(help.getByText('Expand or collapse the innermost member')).toBeVisible();
+    await expect(help.getByText('Collapse, or move to the parent')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(help).toBeHidden();
+  });
+
+  test('has no serious or critical axe violations, with focus in the grid and the help open', async ({
+    page,
+  }) => {
+    await openGrid(page);
+    const scan = async () =>
+      (
+        await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+          .analyze()
+      ).violations
+        .filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')
+        .map((violation) => ({
+          id: violation.id,
+          targets: violation.nodes.map((node) => node.target.join(' ')),
+        }));
+    await page.getByRole('gridcell', { name: /^Units for Item 1-1, Q1 2024: / }).click();
+    await page.keyboard.press('ArrowLeft');
+    expect(await scan()).toEqual([]);
+    await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
+    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+    expect(await scan()).toEqual([]);
   });
 });
 
