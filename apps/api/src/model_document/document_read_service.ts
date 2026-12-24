@@ -199,7 +199,7 @@ export class DocumentReadService implements ReadModelService {
 }
 
 /** A dimension's members in id order, as `encodeMembers` takes them. */
-function membersOf(model: LoadedModel, dimensionId: string): MembersResponse['members'] {
+export function membersOf(model: LoadedModel, dimensionId: string): MembersResponse['members'] {
   const index = model.dimensionIndexById.get(dimensionId);
   const dimension =
     index === undefined ? undefined : (model.document.dimensions[index] as DocumentDimension);
