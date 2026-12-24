@@ -206,7 +206,7 @@ describe('only two stores delete objects', () => {
     });
   }
 
-  it('imports a DeleteObject command nowhere in the API sources but the two stores that own a bucket's cleanup', () => {
+  it('imports a DeleteObject command nowhere in the API sources but the two stores that clean up their own bucket', () => {
     const offenders = sources(join(here, '..'))
       .filter((path) => /DeleteObjects?(Command|Input)\b/.test(readFileSync(path, 'utf8')))
       .map((path) => relative(join(here, '..'), path));
