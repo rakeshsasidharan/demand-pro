@@ -8,6 +8,17 @@ export interface ImportIssue {
   readonly reason: string;
 }
 
+/** What a value import did to one scenario (design §5.5: an import is atomic per scenario). */
+export interface ScenarioOutcome {
+  readonly scenario: string;
+  /** `unchanged`: the file changes nothing in it, so nothing was written. */
+  readonly status: 'committed' | 'unchanged' | 'failed';
+  /** The version the scenario reached, for `committed`. */
+  readonly version?: number;
+  /** Why nothing was written, for `failed`. */
+  readonly message?: string;
+}
+
 export interface ImportReport {
   readonly type: ImportType;
   /** True when the merge was committed. Any issue aborts the merge, so ok implies no issues. */
@@ -21,6 +32,8 @@ export interface ImportReport {
   readonly stats: Readonly<Record<string, number>>;
   /** Version each scenario reached through a value import, by scenario code. */
   readonly scenarioVersions?: Readonly<Record<string, number>>;
+  /** One entry per scenario of a value import on the new stores, in file order. */
+  readonly scenarioOutcomes?: readonly ScenarioOutcome[];
   readonly durationMs: number;
 }
 

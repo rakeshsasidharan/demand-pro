@@ -14,5 +14,6 @@ export {
   type ImportIssue,
   type ImportReport,
   type ImportType,
+  type ScenarioOutcome,
 } from './report';
 export { fileSource, textSource, type CsvSource } from './source';

@@ -35,6 +35,21 @@ describe('LocalDiskObjectStore', () => {
     expect(await readFile(join(directory, 'imports/a/b.csv'), 'utf8')).toBe(text);
   });
 
+  it('reads a byte range, half open, as raw bytes', async () => {
+    await store.write('imports/a/r.csv', Readable.from(['héllo,world\n']), 100);
+    const read = async (start: number, end: number): Promise<string> => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of await store.openRange('imports/a/r.csv', start, end)) {
+        chunks.push(chunk as Buffer);
+      }
+      return Buffer.concat(chunks).toString('utf8');
+    };
+    // "é" is two bytes, so "héllo," is seven bytes.
+    expect(await read(0, 7)).toBe('héllo,');
+    expect(await read(7, 12)).toBe('world');
+    expect(await read(5, 5)).toBe('');
+  });
+
   it('reports a missing file as undefined', async () => {
     expect(await store.size('imports/none/x.csv')).toBeUndefined();
   });
@@ -52,6 +67,27 @@ describe('LocalDiskObjectStore', () => {
 });
 
 describe('S3ImportObjectStore', () => {
+  it('asks S3 for the inclusive byte range of a half open range', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      send: (command: unknown) => {
+        sent.push(command);
+        return Promise.resolve({ Body: Readable.from([Buffer.from('abc')]) });
+      },
+    } as unknown as S3Client;
+    const store = new S3ImportObjectStore('imports-bucket', client);
+    const body = await store.openRange('imports/job/values.csv', 10, 20);
+    const chunks: Buffer[] = [];
+    for await (const chunk of body as AsyncIterable<Buffer>) {
+      chunks.push(chunk);
+    }
+    expect(Buffer.concat(chunks).toString()).toBe('abc');
+    expect((sent[0] as { input: { Range: string } }).input.Range).toBe('bytes=10-19');
+    expect(sent).toHaveLength(1);
+    await store.openRange('imports/job/values.csv', 5, 5);
+    expect(sent).toHaveLength(1);
+  });
+
   it('signs a 15 minute PUT for the exact length, locally', async () => {
     const client = new S3Client({
       region: 'us-west-2',

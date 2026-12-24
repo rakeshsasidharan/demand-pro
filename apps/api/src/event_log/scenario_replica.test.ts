@@ -78,6 +78,115 @@ describe('ScenarioReplica', () => {
     expect(log.history('s1').map((entry) => entry.version)).toEqual([1, 2, 3]);
   });
 
+  describe('a plan that replaces the state with a base (an import, design §5.5)', () => {
+    /** A plan that sets `cell` to `to` by writing the whole state as a base. */
+    function replace(
+      cell: string,
+      to: number,
+    ): (state: CounterState) => {
+      base: Uint8Array;
+      result: number;
+    } {
+      return (state) => {
+        const next = { cells: new Map(state.cells), epochs: state.epochs };
+        next.cells.set(cell, to);
+        return { base: counterMachine.encode(next), result: to };
+      };
+    }
+
+    it('appends a base entry with its own blob, and every replica reads the new state', async () => {
+      const { log, blobs } = await fixture();
+      const a = replicaOf(log, blobs);
+      await a.commit({ epoch: 1, plan: increment('a') });
+      const outcome = await a.commit({
+        epoch: 1,
+        commitId: 'import:j:BASE',
+        user: 'planner',
+        plan: replace('b', 5),
+      });
+      expect(outcome).toEqual({ status: 'committed', version: 3, result: 5 });
+      const entry = log.history('s1')[2] as LogEntry;
+      expect(entry).toMatchObject({
+        kind: 'base',
+        commitId: 'import:j:BASE',
+        user: 'planner',
+        epoch: 1,
+        version: 3,
+      });
+      expect(entry.payload).toBeUndefined();
+      expect(entry.blobKey).toMatch(/^bases\/s1\/\d+-\d+-/);
+      const fresh = replicaOf(log, blobs);
+      expect(await fresh.read((view) => plain(view.state))).toEqual({
+        cells: { a: 1, b: 5 },
+        epochs: [],
+      });
+      // The committing replica holds the same state, and the next delta applies on top of it.
+      expect(await valueOf(a, 'b')).toBe(5);
+      expect(await fresh.commit({ epoch: 1, plan: increment('b') })).toMatchObject({
+        version: 4,
+        result: 6,
+      });
+      expect(await valueOf(a, 'b')).toBe(6);
+    });
+
+    it('plans again on the state of the winner after losing the race', async () => {
+      const { log, blobs } = await fixture();
+      const hooked = new HookedLog(log);
+      const winner = replicaOf(log, blobs);
+      const loser = replicaOf(hooked, blobs);
+      await valueOf(loser);
+      let planned = 0;
+      hooked.beforeAppend = async () => {
+        hooked.beforeAppend = undefined;
+        await winner.commit({ epoch: 1, plan: increment('a') });
+      };
+      const outcome = await loser.commit({
+        epoch: 1,
+        plan: (state) => {
+          planned += 1;
+          // The base keeps what the winner wrote: it is built from the state the plan is given.
+          return replace('b', 9)(state);
+        },
+      });
+      expect(planned).toBe(2);
+      expect(outcome).toMatchObject({ status: 'committed', version: 3 });
+      expect(await valueOf(replicaOf(log, blobs), 'a')).toBe(1);
+      expect(await valueOf(replicaOf(log, blobs), 'b')).toBe(9);
+      expect(log.history('s1').map((entry) => entry.kind)).toEqual(['genesis', 'delta', 'base']);
+    });
+
+    it('is found by its commit id after a lost acknowledgement, and written once', async () => {
+      const { log, blobs } = await fixture({
+        faults: scriptedFaults({ append: ['lost_ack'] }),
+      });
+      const replica = replicaOf(log, blobs);
+      const outcome = await replica.commit({
+        epoch: 1,
+        commitId: 'import:j:BASE',
+        plan: replace('a', 3),
+      });
+      expect(outcome).toMatchObject({ status: 'committed', version: 2 });
+      expect(log.history('s1').filter((entry) => entry.commitId === 'import:j:BASE')).toHaveLength(
+        1,
+      );
+      expect((await replicaOf(log, blobs).findCommit('import:j:BASE', 1))?.version).toBe(2);
+    });
+
+    it('refuses a plan that carries both a delta and a base', async () => {
+      const { log, blobs } = await fixture();
+      await expect(
+        replicaOf(log, blobs).commit({
+          epoch: 1,
+          plan: () => ({
+            payload: encodeJson([]),
+            base: counterMachine.encode({ cells: new Map(), epochs: [] }),
+            result: 0,
+          }),
+        }),
+      ).rejects.toThrow('a delta or a base, not both');
+    });
+  });
+
   it('writes nothing when the plan has no payload', async () => {
     const { log, blobs } = await fixture();
     const outcome = await replicaOf(log, blobs).commit({

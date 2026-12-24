@@ -3,6 +3,7 @@ import {
   ModelChangingError,
   ScenarioBusyError,
   UnknownScenarioError,
+  type LogEntry,
 } from '../event_log/log_types';
 import {
   ScenarioReplica,
@@ -75,6 +76,19 @@ export class ScenarioRegistry implements ScenarioAccess {
   public async read<T>(scenarioId: string, use: (view: ScenarioView) => T): Promise<T> {
     try {
       return await this.replica(scenarioId).read(use);
+    } catch (error) {
+      throw translate(scenarioId, error);
+    }
+  }
+
+  /** The entry that carries `commitId`, looking from `fromVersion` on (an idempotent retry). */
+  public async findCommit(
+    scenarioId: string,
+    commitId: string,
+    fromVersion: number,
+  ): Promise<LogEntry | undefined> {
+    try {
+      return await this.replica(scenarioId).findCommit(commitId, fromVersion);
     } catch (error) {
       throw translate(scenarioId, error);
     }

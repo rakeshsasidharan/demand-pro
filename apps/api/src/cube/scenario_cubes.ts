@@ -4,7 +4,7 @@ import { membersOf } from '../model_document/document_read_service';
 import type { LoadedModel } from '../model_document/loaded_model';
 import { normalizeAggregation, type LoadedCube } from './load_from_db';
 import { ScenarioCube, type CubeMeasure, type ScenarioCubeOptions } from './scenario_cube';
-import { buildCubeStructure } from './structure';
+import { buildCubeStructure, type CubeStructure } from './structure';
 
 /**
  * The state of one scenario in a replica (design §5.1, §10): the model it is laid out on and one
@@ -106,6 +106,11 @@ function cubeShape(
     measures,
     measureCodes: new Map(measureRows.map((measure) => [measure.id, measure.code])),
   };
+}
+
+/** The structure of a cube of `model`: its rows (intersections) and weeks, without any values. */
+export function cubeStructureOf(model: LoadedModel, cubeIndex: number): CubeStructure {
+  return cubeShape(model, cubeIndex).structure;
 }
 
 /** The week member id at each week index of a cube structure. */
