@@ -13,7 +13,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:bench": "DEMANDPRO_BENCH=1 vitest run benchmark",
+    "test:bench": "DEMANDPRO_BENCH=1 vitest run benchmark --no-file-parallelism",
     "e2e": "pnpm --filter @demandpro/web e2e",
     "build": "tsc -b && pnpm -r --if-present build",
     "dev": "pnpm -r --parallel --if-present dev",
