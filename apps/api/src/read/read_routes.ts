@@ -10,10 +10,10 @@ import { z } from 'zod';
 import { ModelError } from '../model/errors';
 import { RESUMING_HEADER } from '../telemetry/emf_metrics';
 import type { HealthProbe } from './health';
-import type { ReadService } from './read_service';
+import type { ReadModelService } from './read_service';
 
 export interface ReadRoutesOptions {
-  service: ReadService;
+  service: ReadModelService;
   health: HealthProbe;
   /** Reported by `/health` so the app can badge non-production environments. Defaults to `DEMANDPRO_ENVIRONMENT`. */
   environment?: string | undefined;
@@ -89,22 +89,23 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       request: FastifyRequest,
       reply: FastifyReply,
       resource: string,
-      read: () => Promise<T>,
+      read: (atVersion: number) => Promise<T>,
     ): Promise<T | FastifyReply> {
       // Revalidate on every use; the ETag makes that cheap.
       reply.header('cache-control', 'private, no-cache');
-      const current = etagFor(resource, await service.currentModelVersion());
+      const version = await service.currentModelVersion();
+      const current = etagFor(resource, version);
       if (matchesEtag(request.headers['if-none-match'], current)) {
         return reply.code(304).header('etag', current).send();
       }
-      const body = await read();
+      const body = await read(version);
       // The body's own version names the ETag: it is what the response actually contains.
       reply.header('etag', etagFor(resource, body.modelVersion));
       return body;
     }
 
     scoped.get('/model', (request, reply) =>
-      serve(request, reply, 'model', () => service.getModel()),
+      serve(request, reply, 'model', (at) => service.getModel(at)),
     );
 
     // Registered in code, not in the model, so the model version cannot version this response.
@@ -124,23 +125,25 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
 
     scoped.get('/dimensions/:id/members', (request, reply) => {
       const { id } = IdParams.parse(request.params);
-      return serve(request, reply, `dimension-${id}`, () => service.getMembers(id));
+      return serve(request, reply, `dimension-${id}`, (at) => service.getMembers(id, at));
     });
 
     scoped.get('/cubes/:id/intersections', (request, reply) => {
       const { id } = IdParams.parse(request.params);
-      return serve(request, reply, `cube-${id}`, () => service.getIntersections(id));
+      return serve(request, reply, `cube-${id}`, (at) => service.getIntersections(id, at));
     });
 
     // The bodies are the plain definitions; the model version travels in the ETag.
     scoped.get('/worksheets', async (request, reply) => {
-      const result = await serve(request, reply, 'worksheets', () => service.listWorksheets());
+      const result = await serve(request, reply, 'worksheets', (at) => service.listWorksheets(at));
       return 'worksheets' in result ? result.worksheets : result;
     });
 
     scoped.get('/worksheets/:id', async (request, reply) => {
       const { id } = IdParams.parse(request.params);
-      const result = await serve(request, reply, `worksheet-${id}`, () => service.getWorksheet(id));
+      const result = await serve(request, reply, `worksheet-${id}`, (at) =>
+        service.getWorksheet(id, at),
+      );
       return 'worksheet' in result ? result.worksheet : result;
     });
 
