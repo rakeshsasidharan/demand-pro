@@ -215,7 +215,97 @@ describe('framework independence', () => {
   });
 });
 
+describe('WorksheetController filters and search matches', () => {
+  it('sets and clears filters, dropping filters with no condition', () => {
+    const { controller, store } = setup();
+    controller.setFilter('product', { memberIds: ['laptops'] });
+    expect(controller.getViewModel().filtered).toBe(true);
+    expect(labelOf(controller.getViewModel())).not.toContain('desktops');
+    controller.setFilter('product', { memberIds: [], text: ' ' });
+    expect(store.getState().filters).toEqual({});
+    expect(controller.getViewModel().filtered).toBe(false);
+
+    controller.setFilter('product', { memberIds: ['laptops'] });
+    controller.setFilter('location', { text: 'site' });
+    controller.clearFilters();
+    expect(store.getState().filters).toEqual({});
+  });
+
+  it('only counts filters on the row dimensions as filtering the view', () => {
+    const { controller } = setupSlicerSheet();
+    controller.setFilter('location', { text: 'site' });
+    expect(controller.getViewModel().filtered).toBe(false);
+  });
+
+  it('searches within the filters', () => {
+    const { controller } = setup();
+    expect(controller.search('site x').matches).toHaveLength(3);
+    controller.setFilter('product', { memberIds: ['desktops'] });
+    expect(controller.search('site x').matches.map((path) => pathKey(path))).toEqual([
+      'product:c/location:x',
+    ]);
+  });
+
+  it('names a match with its outer members and ancestors, without the root', () => {
+    const { controller } = setup();
+    const [site] = controller.search('site y').matches;
+    const [laptop] = controller.search('laptop a').matches;
+    if (site === undefined || laptop === undefined) throw new Error('matches are expected');
+    expect(controller.describeMatch(site)).toEqual({ name: 'Site Y', context: 'Laptop A › East' });
+    expect(controller.describeMatch(laptop)).toEqual({ name: 'Laptop A', context: 'Laptops' });
+  });
+
+  it('goes to a match: reveals it and asks the grid to show, and maybe focus, its row', () => {
+    const { controller, interaction } = setup();
+    const [match] = controller.search('site z').matches;
+    if (match === undefined) throw new Error('a match is expected');
+    expect(controller.goToMatch(match, { focus: false })).toBe(true);
+    const revealed = interaction.getState().revealed;
+    expect(revealed).toMatchObject({ rowKey: pathKey(match), focus: false });
+    expect(labelOf(controller.getViewModel())).toContain('z');
+
+    // Asking again for the same row is a new request.
+    controller.goToMatch(match, { focus: true });
+    expect(interaction.getState().revealed).toMatchObject({ rowKey: pathKey(match), focus: true });
+    expect(interaction.getState().revealed?.seq).toBe((revealed?.seq ?? 0) + 1);
+  });
+
+  it('reports a match whose row cannot show, such as one a newer filter hides', () => {
+    const { controller, interaction } = setup();
+    const [match] = controller.search('laptop a').matches;
+    if (match === undefined) throw new Error('a match is expected');
+    controller.setFilter('product', { memberIds: ['desktops'] });
+    expect(controller.goToMatch(match, { focus: true })).toBe(false);
+    expect(interaction.getState().revealed).toBeUndefined();
+  });
+});
+
+describe('WorksheetController saved slicers', () => {
+  it('reads a slicer member that is no longer in the dimension as All', () => {
+    const { controller, store } = setupSlicerSheet();
+    const all = controller.getViewModel().rows.length;
+    store.getState().setSlicer('location', 'gone');
+    const model = controller.getViewModel();
+    expect(model.slicers).toEqual({});
+    expect(model.rows).toHaveLength(all);
+    expect(controller.search('laptop').matches.length).toBeGreaterThan(0);
+
+    store.getState().setSlicer('location', 'x');
+    expect(controller.getViewModel().slicers).toEqual({ location: 'x' });
+  });
+});
+
 describe('interaction store', () => {
+  it('reveals a row with a new request each time, and clears it', () => {
+    const store = createInteractionStore();
+    store.getState().revealRow('r1', false);
+    expect(store.getState().revealed).toEqual({ rowKey: 'r1', focus: false, seq: 1 });
+    store.getState().revealRow('r1', true);
+    expect(store.getState().revealed).toEqual({ rowKey: 'r1', focus: true, seq: 2 });
+    store.getState().clearRevealed();
+    expect(store.getState().revealed).toBeUndefined();
+  });
+
   it('tracks selection, focus and the edit in progress', () => {
     const store = createInteractionStore();
     const a = { rowKey: 'r1', columnKey: 'c1' };

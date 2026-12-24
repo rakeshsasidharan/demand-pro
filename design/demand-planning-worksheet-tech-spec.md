@@ -835,8 +835,14 @@ the grid adapter renders.
 ### 9.5 Search
 
 Search is a substring match over members of the row dimensions. It returns
-every *path* where the member appears ("3 matches"). Next/previous calls
-`reveal(path)`, scrolls to the row, and focuses it.
+every *path* where the member appears ("3 matches"), within the slicers and
+the row filters, so every match is a row the view can show. Next/previous calls
+`reveal(path)`, scrolls to the row, and focuses it (UI spec §4.1).
+
+A row filter (`MemberFilter`) combines text, attribute equality and **level
+membership** (`memberIds`: chosen members keep their whole subtrees, and the
+text and attribute conditions apply inside them). Filters choose rows only;
+aggregates still include every descendant (D6).
 
 ---
 

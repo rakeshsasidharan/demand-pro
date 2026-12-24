@@ -45,6 +45,7 @@ const OPTIONS: WorksheetToolbarOptions = {
     { depth: 2, label: 'Week' },
   ],
   slicers: [],
+  filters: [],
   scenarios: [{ id: 's-plan', name: 'Plan' }],
 };
 
@@ -57,9 +58,9 @@ const SLICER_OPTIONS: WorksheetToolbarOptions = {
       name: 'Location',
       allLabel: 'All locations',
       members: [
-        { id: 'east', name: 'East', depth: 0 },
-        { id: 'x', name: 'Site X', depth: 1 },
-        { id: 'west', name: 'West', depth: 0 },
+        { id: 'east', name: 'East', code: 'EAST', depth: 0, path: '' },
+        { id: 'x', name: 'Site X', code: 'X', depth: 1, path: 'East' },
+        { id: 'west', name: 'West', code: 'WEST', depth: 0, path: '' },
       ],
     },
   ],
@@ -207,14 +208,16 @@ describe('WorksheetToolbar slicers', () => {
     const user = userEvent.setup();
     const world = mount(setupSlicerSheet(), SLICER_OPTIONS);
     const { rowExpansion, timeExpansion } = world.store.getState();
-    await choose(user, 'Location', 'Site X');
+    await user.click(screen.getByRole('combobox', { name: 'Location' }));
+    await user.click(await screen.findByRole('option', { name: /^Site X/ }));
     expect(world.store.getState().slicers).toEqual({ location: 'x' });
     expect(world.controller.getViewModel().slicers).toEqual({ location: 'x' });
     expect(world.store.getState().rowExpansion).toBe(rowExpansion);
     expect(world.store.getState().timeExpansion).toBe(timeExpansion);
     expect(screen.getByRole('combobox', { name: 'Location' })).toHaveTextContent('Site X');
 
-    await choose(user, 'Location', 'All locations');
+    await user.click(screen.getByRole('combobox', { name: 'Location' }));
+    await user.click(await screen.findByRole('option', { name: 'All locations' }));
     expect(world.store.getState().slicers).toEqual({});
   });
 

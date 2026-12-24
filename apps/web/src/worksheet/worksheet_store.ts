@@ -34,6 +34,8 @@ export interface WorksheetActions {
   revealRow(path: NodePath, indexes: ReadonlyMap<string, DimensionIndex>): void;
   /** `undefined` removes the filter of the dimension. */
   setFilter(dimensionId: string, filter: MemberFilter | undefined): void;
+  /** Removes the filters of every dimension. */
+  clearFilters(): void;
   /** `undefined` restores the dimension's own order. */
   setSort(dimensionId: string, sort: MemberSort | undefined): void;
   setShowTotals(show: boolean): void;
@@ -119,6 +121,7 @@ export function createWorksheetStore(options: WorksheetStoreOptions): WorksheetS
             ? without(state.filters, dimensionId)
             : { ...state.filters, [dimensionId]: filter },
       })),
+    clearFilters: () => set({ filters: {} }),
     setSort: (dimensionId, sort) =>
       set((state) => ({
         sort:

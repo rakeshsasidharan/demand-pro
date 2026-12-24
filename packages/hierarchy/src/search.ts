@@ -1,6 +1,7 @@
 import type { DimensionIndex } from './dimension_index';
 import type { NodePath, PathNode } from './expansion';
 import type { IntersectionIndex } from './intersection_index';
+import { filterKeepSet, isFilterActive, type MemberFilter } from './member_filter';
 
 export interface SearchInput {
   dimensions: ReadonlyMap<string, DimensionIndex>;
@@ -10,6 +11,11 @@ export interface SearchInput {
   text: string;
   /** Maximum matches returned (default 1000). */
   limit?: number;
+  /**
+   * The worksheet's row filters. Only combinations the filters keep are searched, so every match
+   * is a row the filtered view can show.
+   */
+  filters?: Readonly<Record<string, MemberFilter>>;
 }
 
 export interface SearchResult {
@@ -55,6 +61,14 @@ export function searchMembers(input: SearchInput): SearchResult {
     return flags;
   });
 
+  // A combination is visible when the filters keep every one of its leaves (a kept leaf keeps
+  // its ancestors).
+  const keeps = rowDimensionIds.map((id, d) => {
+    const filter = input.filters?.[id];
+    return isFilterActive(filter) ? filterKeepSet(dims[d] as DimensionIndex, filter) : undefined;
+  });
+  const filtered = keeps.some((keep) => keep !== undefined);
+
   const perDimension: NodePath[][] = dims.map(() => []);
   const seen = dims.map(() => new Set<string>());
   let total = 0;
@@ -68,6 +82,16 @@ export function searchMembers(input: SearchInput): SearchResult {
   });
 
   scan: for (let t = 0; t < count; t++) {
+    if (filtered) {
+      let visible = true;
+      for (let d = 0; d < k && visible; d++) {
+        const keep = keeps[d];
+        const dim = dims[d] as DimensionIndex;
+        visible =
+          keep === undefined || keep[dim.leafMembers[tuples[t * k + d] as number] as number] === 1;
+      }
+      if (!visible) continue;
+    }
     for (let d = 0; d < k; d++) {
       const dim = dims[d] as DimensionIndex;
       const flags = matching[d] as Uint8Array;

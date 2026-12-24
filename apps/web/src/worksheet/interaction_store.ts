@@ -23,11 +23,26 @@ export interface CellEditState {
   readonly selectAll: boolean;
 }
 
+/** A row the grid must scroll into view, for example the current search match (tech spec §9.5). */
+export interface RowReveal {
+  readonly rowKey: string;
+  /** Move keyboard focus to the row as well; off while the user is still in the search box. */
+  readonly focus: boolean;
+  /** Bumped on every request, so asking for the same row again scrolls to it again. */
+  readonly seq: number;
+}
+
 export interface InteractionState {
   readonly selection: CellSelection | undefined;
   /** The cell with keyboard focus; usually the selection's focus end. */
   readonly focus: CellAddress | undefined;
   readonly edit: CellEditState | undefined;
+  /** The last row asked to be revealed; it stays highlighted until another is revealed. */
+  readonly revealed: RowReveal | undefined;
+  /** Scrolls the grid to a row and highlights it; `focus` also moves the keyboard there. */
+  revealRow(rowKey: string, focus: boolean): void;
+  /** Removes the highlight, for example when the search is cleared. */
+  clearRevealed(): void;
   /** Selects a single cell and focuses it. Ends an edit in progress. */
   selectCell(cell: CellAddress): void;
   /** Extends the selection from its anchor to `cell` (shift+click, shift+arrow). */
@@ -48,6 +63,10 @@ export function createInteractionStore(): InteractionStore {
     selection: undefined,
     focus: undefined,
     edit: undefined,
+    revealed: undefined,
+    revealRow: (rowKey, focus) =>
+      set((state) => ({ revealed: { rowKey, focus, seq: (state.revealed?.seq ?? 0) + 1 } })),
+    clearRevealed: () => set({ revealed: undefined }),
     selectCell: (cell) =>
       set({ selection: { anchor: cell, focus: cell }, focus: cell, edit: undefined }),
     extendSelection: (cell) =>

@@ -142,17 +142,18 @@ export function setup(
     storage,
   });
   const scheduler = new FakeScheduler();
+  const interaction = createInteractionStore();
   const controller = new WorksheetController({
     worksheet,
     store,
-    interaction: createInteractionStore(),
+    interaction,
     dimensions,
     timeIndex: TIME,
     cubes: cubes(),
     measures: MEASURES,
     scheduler,
   });
-  return { store, controller, scheduler, storage, dimensions };
+  return { store, controller, scheduler, storage, dimensions, interaction };
 }
 
 /** Product on the rows and Location as a slicer. */

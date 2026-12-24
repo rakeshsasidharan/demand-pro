@@ -135,6 +135,7 @@ export function WorksheetGridView({
     () => cellsVersion,
   );
   const selected = useStore(interaction, (state) => state.focus);
+  const revealed = useStore(interaction, (state) => state.revealed);
   const edit = useStore(interaction, (state) => state.edit);
   const session = useSyncExternalStore(
     useCallback(
@@ -345,6 +346,7 @@ export function WorksheetGridView({
       labels={labels}
       cellAt={cellAt}
       selected={selected}
+      revealed={revealed}
       onViewportChange={(viewport) => controller.setViewport(viewport)}
       onToggleMember={(path) => controller.toggleMember(path)}
       onTogglePeriod={(path) => controller.togglePeriod(path)}

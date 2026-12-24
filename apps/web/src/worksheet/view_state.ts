@@ -51,6 +51,7 @@ export function defaultViewState(
 const MemberFilterSchema = z.strictObject({
   text: z.string().optional(),
   attributes: z.record(z.string(), AttributeValueSchema).optional(),
+  memberIds: z.array(z.string()).optional(),
 });
 
 const MemberSortSchema = z.strictObject({
