@@ -252,9 +252,11 @@ const TreeCell = memo(function TreeCell({
         <span aria-hidden="true" className="size-6 shrink-0" />
       )}
       <span className="min-w-0 truncate">{name}</span>
-      <Badge variant="outline" className="ml-auto shrink-0">
-        {row.levelName}
-      </Badge>
+      {row.levelName === '' ? null : (
+        <Badge variant="outline" className="ml-auto shrink-0">
+          {row.levelName}
+        </Badge>
+      )}
     </div>
   );
 });

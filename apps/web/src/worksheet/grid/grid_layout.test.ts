@@ -76,6 +76,10 @@ describe('accessible names', () => {
       'Laptops, Product Category, expanded',
     );
     expect(memberRowName('Item', 'Product', 'Item', undefined)).toBe('Item, Product Item');
+    // The root belongs to no level (#163).
+    expect(memberRowName('All products', 'Product', '', 'expanded')).toBe(
+      'All products, Product, expanded',
+    );
     expect(
       cellName({
         measure: 'Forecast',

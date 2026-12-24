@@ -1019,7 +1019,10 @@ The adapter never calls the API and contains no business rules.
 
 **Accessibility:**
 - Accessible names:
-  - Member row: "{member}, {dimension} {level}, expanded"
+  - Member row: "{member}, {dimension} {level}, expanded". The level is the
+    member's own (`levelIndex` `i` is the model's level `i - 1`); the root
+    "All" belongs to no level, so it reads "{member}, {dimension}, expanded"
+    and shows no level badge.
   - Cell: "{measure} for {path}, {period}: {value}, editable/read-only"
 - A visible focus ring with contrast of at least 3:1 against every cell
   background, in light and dark mode (checked by a unit test on the theme).

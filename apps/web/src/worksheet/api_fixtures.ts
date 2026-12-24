@@ -97,7 +97,8 @@ export const PRODUCT_MEMBERS: MembersResponse = {
       ['p-b', 'p-laptops', 'Laptop B', true],
       ['p-desktops', 'p-all', 'Desktops', true],
     ],
-    { 'p-all': 0, 'p-laptops': 0, 'p-a': 1, 'p-b': 1, 'p-desktops': 0 },
+    // The API numbers levels from 1 and gives the root 0 (tech spec §8.2).
+    { 'p-all': 0, 'p-laptops': 1, 'p-a': 2, 'p-b': 2, 'p-desktops': 1 },
   ),
 };
 
@@ -112,7 +113,7 @@ export const TIME_MEMBERS: MembersResponse = {
       ['q1', 'y26', 'Q1 2026', true],
       ['q2', 'y26', 'Q2 2026', true],
     ],
-    { 't-all': 0, y26: 0, q1: 1, q2: 1 },
+    { 't-all': 0, y26: 1, q1: 2, q2: 2 },
   ),
 };
 

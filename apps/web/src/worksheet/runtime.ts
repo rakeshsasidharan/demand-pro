@@ -346,10 +346,13 @@ export function createWorksheetRuntime(input: WorksheetRuntimeInput): WorksheetR
   }
 
   const interaction = createInteractionStore();
+  // A member's `levelIndex` counts from the system root: 0 is the root "All", which belongs to
+  // no level, and `i` is the model's level `i - 1` (tech spec §8.2). The root's entry is blank,
+  // so its row shows no level badge.
   const levelNames = Object.fromEntries(
     model.dimensions
       .filter((dimension) => dimension.id !== time.id)
-      .map((dimension) => [dimension.id, dimension.levels.map((level) => level.name)]),
+      .map((dimension) => [dimension.id, ['', ...dimension.levels.map((level) => level.name)]]),
   );
   const controller = new WorksheetController({
     worksheet,

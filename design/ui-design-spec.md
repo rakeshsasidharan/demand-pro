@@ -214,7 +214,8 @@ remembers.
 - **Member rows:** chevron button (`ChevronRight`, rotated when expanded), indentation of 16 px
   per depth, member name, and a level `Badge` (variant `outline`, text-xs) coloured by the
   dimension token. A 3 px left rule in the dimension colour marks which dimension the row
-  belongs to (TS §10.5).
+  belongs to (TS §10.5). The member's own level names the badge; the root "All" has no level
+  and no badge (#163).
 - **Measure rows:** no chevron, label in `--row-measure-fg`, indented one step below their
   member. D15 rows (not by this dimension) show an `Info` icon with a `Tooltip` and muted
   values.

@@ -126,10 +126,10 @@ describe('grid keyboard navigation', () => {
 
   it('moves through the tree column, expanding and collapsing with the arrows', async () => {
     const { user } = mount();
-    await user.click(screen.getByRole('rowheader', { name: 'ALL, product , expanded' }));
+    await user.click(screen.getByRole('rowheader', { name: 'ALL, product, expanded' }));
     expect(active()).toHaveAttribute('data-row-key', 'product:all');
     await user.keyboard('{ArrowDown}');
-    const laptops = screen.getByRole('rowheader', { name: 'LAPTOPS, product , collapsed' });
+    const laptops = screen.getByRole('rowheader', { name: 'LAPTOPS, product, collapsed' });
     expect(active()).toBe(laptops);
     await user.keyboard('{ArrowRight}');
     expect(laptops).toHaveAttribute('aria-expanded', 'true');
@@ -259,7 +259,7 @@ describe('grid keyboard navigation', () => {
   it('focuses the tree cell of a row when its label is clicked, and not its chevron', async () => {
     const { user, interaction } = mount();
     await user.click(screen.getByRole('button', { name: 'Expand LAPTOPS' }));
-    expect(screen.getByRole('rowheader', { name: 'LAPTOPS, product , expanded' })).toBe(active());
+    expect(screen.getByRole('rowheader', { name: 'LAPTOPS, product, expanded' })).toBe(active());
     expect(interaction.getState().focus).toEqual({
       rowKey: 'product:laptops',
       columnKey: TREE_COLUMN_KEY,
