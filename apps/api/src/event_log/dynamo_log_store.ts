@@ -20,6 +20,7 @@ import {
   type BasePointer,
   type EntryKind,
   type LogEntry,
+  type ModelChangeRecord,
   type ModelHead,
 } from './log_types';
 
@@ -95,6 +96,47 @@ export function entryItem(entry: LogEntry): Item {
     item['user'] = { S: entry.user };
   }
   return item;
+}
+
+const CHANGE_ACTIONS = new Set<ModelChangeRecord['action']>([
+  'create',
+  'update',
+  'delete',
+  'copy',
+  'generate',
+]);
+
+/** The attributes of the head item that record the change which moved it. */
+function changeAttributes(change: ModelChangeRecord): Item {
+  return {
+    changeUser: { S: change.user },
+    changeEntity: { S: change.entity },
+    changeEntityId: change.entityId === null ? { NULL: true } : { S: change.entityId },
+    changeAction: { S: change.action },
+    changeSummary: { S: JSON.stringify(change.summary) },
+  };
+}
+
+/** The inverse of `changeAttributes`; a head without them was written by no recorded change. */
+function itemChange(item: Item): ModelChangeRecord | undefined {
+  const user = text(item, 'changeUser');
+  if (user === undefined) {
+    return undefined;
+  }
+  const action = required(text(item, 'changeAction'), item, 'changeAction');
+  if (!CHANGE_ACTIONS.has(action as ModelChangeRecord['action'])) {
+    throw new CorruptLogError(`the model head records the unknown action ${action}`);
+  }
+  return {
+    user,
+    entity: required(text(item, 'changeEntity'), item, 'changeEntity'),
+    entityId: text(item, 'changeEntityId') ?? null,
+    action: action as ModelChangeRecord['action'],
+    summary: JSON.parse(required(text(item, 'changeSummary'), item, 'changeSummary')) as Record<
+      string,
+      unknown
+    >,
+  };
 }
 
 /** The inverse of `entryItem`. An item that does not read as an entry is corruption. */
@@ -280,9 +322,11 @@ export class DynamoLogStore implements LogStore {
       return { version: this.initialModelVersion };
     }
     const modelKey = text(item, 'modelKey');
+    const change = itemChange(item);
     return {
       version: required(number(item, 'version'), item, 'version'),
       ...(modelKey === undefined ? {} : { modelKey }),
+      ...(change === undefined ? {} : { change }),
     };
   }
 
@@ -295,6 +339,9 @@ export class DynamoLogStore implements LogStore {
     const head: Item = { ...MODEL_KEY, version: { N: String(change.nextHead.version) } };
     if (change.nextHead.modelKey !== undefined) {
       head['modelKey'] = { S: change.nextHead.modelKey };
+    }
+    if (change.nextHead.change !== undefined) {
+      Object.assign(head, changeAttributes(change.nextHead.change));
     }
     // Before the first change the table has no head item; it stands for the initial version.
     const headCondition =

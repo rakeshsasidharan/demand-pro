@@ -6,6 +6,7 @@ import {
   ModelChangingError,
   UnknownScenarioError,
   type LogEntry,
+  type ModelChangeRecord,
 } from './log_types';
 
 /**
@@ -51,6 +52,8 @@ export interface ModelChangeRequest<T> {
    * rebase onto the layout of any version it passes through.
    */
   readonly modelKey?: string;
+  /** What the change did, recorded on the new head (design §5.3). */
+  readonly change?: ModelChangeRecord;
   /**
    * Validates and prepares the change while every scenario is frozen at `frozenAt`. It may read
    * the scenarios (they cannot change) and write blobs, such as the model document or the base
@@ -142,7 +145,11 @@ export async function changeModel<T>(
   try {
     switched = await log.switchModel({
       expectedHead: epoch,
-      nextHead: { version: epoch + 1, ...model },
+      nextHead: {
+        version: epoch + 1,
+        ...model,
+        ...(request.change === undefined ? {} : { change: request.change }),
+      },
       entries,
     });
   } catch {
