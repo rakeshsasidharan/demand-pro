@@ -24,7 +24,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines the api, auth, compaction, import, migrate and snapshot Lambdas, with no stub handlers', () => {
+  it('defines the api, auth, compaction, import, migrate, projection and snapshot Lambdas, with no stub handlers', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
@@ -35,6 +35,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       `demandpro-${env}-compaction`,
       `demandpro-${env}-import`,
       `demandpro-${env}-migrate`,
+      `demandpro-${env}-projection`,
       `demandpro-${env}-snapshot`,
     ]);
   });

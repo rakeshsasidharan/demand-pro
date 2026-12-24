@@ -1,4 +1,12 @@
 import { MAX_SWITCH_ENTRIES, type BlobStore, type LogStore, type ModelSwitch } from './log_store';
+import {
+  auditPartition,
+  type AuditItem,
+  type AuditPage,
+  type AuditQuery,
+  type AuditStore,
+  type ModelLogItem,
+} from './audit_projection';
 import type { BasePointer, LogEntry, ModelHead } from './log_types';
 
 /** A store call that can be made to fail. */
@@ -302,4 +310,59 @@ export class MemoryBlobStore implements BlobStore {
   public keys(): string[] {
     return [...this.objects.keys()];
   }
+}
+
+/** The audit projection in memory, with the semantics of the DynamoDB one. */
+export class MemoryAuditStore implements AuditStore {
+  private readonly audit = new Map<string, AuditItem>();
+  private readonly modelLog = new Map<string, ModelLogItem>();
+
+  public putAudit(items: readonly AuditItem[]): Promise<void> {
+    for (const item of items) {
+      this.audit.set(`${item.pk}|${item.sk}`, item);
+    }
+    return Promise.resolve();
+  }
+
+  public putModelLog(items: readonly ModelLogItem[]): Promise<void> {
+    for (const item of items) {
+      this.modelLog.set(item.sk, item);
+    }
+    return Promise.resolve();
+  }
+
+  public queryAudit(scenarioId: string, measureId: string, query: AuditQuery): Promise<AuditPage> {
+    const partition = auditPartition(scenarioId, measureId);
+    return Promise.resolve(
+      page(
+        [...this.audit.values()].filter((item) => item.pk === partition),
+        query,
+      ),
+    );
+  }
+
+  public queryModelLog(
+    query: AuditQuery,
+  ): Promise<{ items: readonly ModelLogItem[]; next?: string }> {
+    return Promise.resolve(page([...this.modelLog.values()], query));
+  }
+
+  /** Every item, for tests. */
+  public get size(): number {
+    return this.audit.size + this.modelLog.size;
+  }
+}
+
+function page<T extends { readonly sk: string }>(
+  items: readonly T[],
+  query: AuditQuery,
+): { items: readonly T[]; next?: string } {
+  const newestFirst = [...items]
+    .sort((a, b) => (a.sk < b.sk ? 1 : a.sk > b.sk ? -1 : 0))
+    .filter((item) => query.startAfter === undefined || item.sk < query.startAfter);
+  const taken = newestFirst.slice(0, query.limit);
+  const last = taken[taken.length - 1];
+  return newestFirst.length > query.limit && last !== undefined
+    ? { items: taken, next: last.sk }
+    : { items: taken };
 }
