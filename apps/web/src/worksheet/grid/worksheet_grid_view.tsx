@@ -9,7 +9,7 @@ import type {
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_LOCALE, formatMeasureValue, userLocale } from '../../format/number_format';
 import type { CachedCell, CellCache } from '../cell_cache';
-import type { CellAddress, InteractionStore } from '../interaction_store';
+import { TREE_COLUMN_KEY, type CellAddress, type InteractionStore } from '../interaction_store';
 import type { WorksheetController } from '../worksheet_controller';
 import {
   WorksheetGrid,
@@ -351,6 +351,10 @@ export function WorksheetGridView({
       onToggleMember={(path) => controller.toggleMember(path)}
       onTogglePeriod={(path) => controller.togglePeriod(path)}
       onSelectCell={(cell: CellAddress) => interaction.getState().selectCell(cell)}
+      onFocusTreeCell={(rowKey) =>
+        interaction.getState().focusCell({ rowKey, columnKey: TREE_COLUMN_KEY })
+      }
+      onCommand={(command, pageSize) => controller.runGridCommand(command, pageSize)}
       editing={editing}
     />
   );

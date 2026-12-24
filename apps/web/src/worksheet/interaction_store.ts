@@ -1,5 +1,11 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
+/**
+ * The column key of the frozen tree column. A focus address with this key is on a row's tree
+ * cell (its member or measure label) rather than on a value cell.
+ */
+export const TREE_COLUMN_KEY = '#tree';
+
 /** A cell of the grid: a row and a column, by their stable keys. */
 export interface CellAddress {
   readonly rowKey: string;
@@ -39,7 +45,10 @@ export interface InteractionState {
   readonly edit: CellEditState | undefined;
   /** The last row asked to be revealed; it stays highlighted until another is revealed. */
   readonly revealed: RowReveal | undefined;
-  /** Scrolls the grid to a row and highlights it; `focus` also moves the keyboard there. */
+  /**
+   * Scrolls the grid to a row and highlights it; `focus` also moves the keyboard to the row's tree
+   * cell, which clears the cell selection.
+   */
   revealRow(rowKey: string, focus: boolean): void;
   /** Removes the highlight, for example when the search is cleared. */
   clearRevealed(): void;
@@ -48,6 +57,11 @@ export interface InteractionState {
   /** Extends the selection from its anchor to `cell` (shift+click, shift+arrow). */
   extendSelection(cell: CellAddress): void;
   setFocus(cell: CellAddress | undefined): void;
+  /**
+   * Moves the keyboard to a cell: a value cell is selected (as `selectCell`), the tree cell of a
+   * row is focused with no cell selected. Ends an edit in progress.
+   */
+  focusCell(cell: CellAddress): void;
   clearSelection(): void;
   startEdit(cell: CellAddress, initialDraft: string, selectAll?: boolean): void;
   updateDraft(draft: string): void;
@@ -65,7 +79,16 @@ export function createInteractionStore(): InteractionStore {
     edit: undefined,
     revealed: undefined,
     revealRow: (rowKey, focus) =>
-      set((state) => ({ revealed: { rowKey, focus, seq: (state.revealed?.seq ?? 0) + 1 } })),
+      set((state) => ({
+        revealed: { rowKey, focus, seq: (state.revealed?.seq ?? 0) + 1 },
+        ...(focus
+          ? {
+              focus: { rowKey, columnKey: TREE_COLUMN_KEY },
+              selection: undefined,
+              edit: undefined,
+            }
+          : {}),
+      })),
     clearRevealed: () => set({ revealed: undefined }),
     selectCell: (cell) =>
       set({ selection: { anchor: cell, focus: cell }, focus: cell, edit: undefined }),
@@ -75,6 +98,12 @@ export function createInteractionStore(): InteractionStore {
         focus: cell,
       })),
     setFocus: (focus) => set({ focus }),
+    focusCell: (cell) =>
+      set(
+        cell.columnKey === TREE_COLUMN_KEY
+          ? { selection: undefined, focus: cell, edit: undefined }
+          : { selection: { anchor: cell, focus: cell }, focus: cell, edit: undefined },
+      ),
     clearSelection: () => set({ selection: undefined, edit: undefined }),
     startEdit: (cell, initialDraft, selectAll = false) =>
       set({ edit: { cell, draft: initialDraft, selectAll } }),

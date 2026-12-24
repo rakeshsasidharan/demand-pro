@@ -15,6 +15,7 @@ import {
 import { createWorksheetRuntime } from '../runtime';
 import { createMemoryStorage } from '../storage';
 import { formatMeasureValue, userLocale } from '../../format/number_format';
+import { TREE_COLUMN_KEY } from '../interaction_store';
 import { WorksheetGridView, NOT_EDITABLE_REASONS } from './worksheet_grid_view';
 
 vi.mock('../../format/number_format', async (importOriginal) => {
@@ -200,6 +201,24 @@ describe('WorksheetGridView', () => {
     await user.click(cell);
     const row = runtime.controller.getViewModel().rows.find((r) => r.kind === 'measure')!;
     expect(runtime.interaction.getState().focus).toEqual({ rowKey: row.key, columnKey: 't:q1' });
+    await waitFor(() => expect(screen.getByRole('gridcell', { selected: true })).toHaveFocus());
+  });
+
+  it('runs the keyboard map through the controller: into the tree column and back', async () => {
+    const { runtime } = mount();
+    const user = userEvent.setup();
+    const cell = await screen.findByRole('gridcell', {
+      name: /^Units for Laptops, Q1 2026: 200\.00/,
+    });
+    await user.click(cell);
+    await user.keyboard('{ArrowLeft}');
+    const row = runtime.controller.getViewModel().rows.find((r) => r.kind === 'measure')!;
+    expect(runtime.interaction.getState().focus).toEqual({
+      rowKey: row.key,
+      columnKey: TREE_COLUMN_KEY,
+    });
+    await waitFor(() => expect(document.activeElement).toHaveAttribute('data-row-key', row.key));
+    await user.keyboard('{ArrowRight}');
     await waitFor(() => expect(screen.getByRole('gridcell', { selected: true })).toHaveFocus());
   });
 });

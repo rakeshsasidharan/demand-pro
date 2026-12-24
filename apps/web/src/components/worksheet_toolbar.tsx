@@ -16,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { DepthOption, WorksheetToolbarOptions } from '../worksheet/runtime';
 import type { WorksheetController } from '../worksheet/worksheet_controller';
 import type { WorksheetStore } from '../worksheet/worksheet_store';
+import { KeyboardHelp } from './keyboard_help';
 import { SlicerPicker } from './slicer_picker';
 import { WorksheetFilter } from './worksheet_filter';
 import { WorksheetSearch } from './worksheet_search';
@@ -29,7 +30,7 @@ export interface WorksheetToolbarProps {
 /**
  * The worksheet toolbar (tech spec §10.5, UI spec §4.1): slicers, a depth selector per row
  * dimension and for time, Expand all and Collapse all per axis, the period totals toggle, member
- * search and the row filters.
+ * search, the row filters and the keyboard shortcuts.
  * Each control changes one thing in the store through the controller; the grid follows the store.
  */
 export function WorksheetToolbar({ controller, store, options }: WorksheetToolbarProps) {
@@ -102,6 +103,7 @@ export function WorksheetToolbar({ controller, store, options }: WorksheetToolba
       {options.filters.length === 0 ? null : (
         <WorksheetFilter controller={controller} store={store} filters={options.filters} />
       )}
+      <KeyboardHelp />
     </div>
   );
 }

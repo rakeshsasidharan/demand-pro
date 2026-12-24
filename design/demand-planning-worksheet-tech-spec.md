@@ -975,17 +975,33 @@ These are routes under `/admin`, shown only to admins:
 
 | Focus | Key | Action |
 |---|---|---|
-| Value cell | Arrow keys / Tab / Shift+Tab | Navigate |
+| Value cell | Arrow keys | Navigate; ↑/↓ skip member rows, ← from the first column goes to the tree column |
+| Value cell | Tab / Shift+Tab | Next / previous cell, wrapping to the next / previous row; past the first or last cell, focus leaves the grid |
+| Value cell | Home / End | First / last cell of the row |
+| Value cell, tree column | Ctrl/Cmd+Home / End | First / last cell (tree column: first / last row) |
+| Value cell, tree column | Page Up / Page Down | Move by one screen of rows |
 | Value cell | Enter / F2 / digit | Edit, if editable |
 | Value cell | Esc | Cancel |
-| Value cell | Alt+→ / Alt+← | Expand / collapse the focused period |
-| Value cell | Alt+↓ / Alt+↑ | Expand / collapse the innermost member of the focused row |
-| Tree column | → / ← | Expand / collapse, or move to child / parent |
+| Value cell | Alt+→ / Alt+← | Expand the focused period / collapse it (a total column) or the period it sits in; the first visible level does not collapse |
+| Value cell | Alt+↓ / Alt+↑ | Expand the innermost member of the focused row / collapse the nearest expanded member above it |
+| Tree column | ↑ / ↓ | Previous / next row, member and measure rows alike |
+| Tree column | → / ← | Expand / collapse, or move to child / parent (a measure label moves into its first cell / to its member) |
 | Tree column | Enter / Space | Toggle |
 | Any | Ctrl/Cmd+C / V / F | Copy / paste / search |
 
 These keys are checked for conflicts with the grid and browsers in the proof
-of concept. Expansion keeps focus on the same logical row.
+of concept. Alt+← is always consumed in the grid, so it never goes back in
+the browser's history. Expansion keeps focus on the same logical row: the row
+itself when it stays, otherwise the first row of the same measure whose
+members are the old ones, their ancestors or their descendants; the column
+follows the same rule along the time axis.
+
+The grid is one tab stop with a roving `tabindex`. The focus is held in the
+interaction store as a cell address; the tree column uses the reserved column
+key `#tree`. The key-to-command map and the movement rules live in
+`keyboard_navigation.ts`, framework-free, and the controller's
+`runGridCommand` applies them, so any grid adapter gets the same behaviour.
+The toolbar's "Keyboard shortcuts" popover lists this map from the same table.
 
 ### 10.8 Grid adapter boundary and accessibility
 
@@ -1005,7 +1021,8 @@ The adapter never calls the API and contains no business rules.
 - Accessible names:
   - Member row: "{member}, {dimension} {level}, expanded"
   - Cell: "{measure} for {path}, {period}: {value}, editable/read-only"
-- A visible focus ring with contrast of at least 3:1.
+- A visible focus ring with contrast of at least 3:1 against every cell
+  background, in light and dark mode (checked by a unit test on the theme).
 - Selection is shown by both fill and border.
 - The proof of concept tests a canvas grid with a screen reader (PS §12).
 
