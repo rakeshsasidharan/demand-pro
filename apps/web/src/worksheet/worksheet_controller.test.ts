@@ -228,7 +228,7 @@ describe('interaction store', () => {
 
     store.getState().startEdit(b, '12');
     store.getState().updateDraft('125');
-    expect(store.getState().edit).toEqual({ cell: b, draft: '125' });
+    expect(store.getState().edit).toEqual({ cell: b, draft: '125', selectAll: false });
     store.getState().endEdit();
     expect(store.getState().edit).toBeUndefined();
 

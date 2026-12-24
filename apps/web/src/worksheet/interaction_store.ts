@@ -16,6 +16,11 @@ export interface CellEditState {
   readonly cell: CellAddress;
   /** What the user has typed so far. */
   readonly draft: string;
+  /**
+   * True when the editor opened on the cell's current value (Enter, F2, double-click), so the
+   * text is selected and typing replaces it; false when a typed character opened it.
+   */
+  readonly selectAll: boolean;
 }
 
 export interface InteractionState {
@@ -29,7 +34,7 @@ export interface InteractionState {
   extendSelection(cell: CellAddress): void;
   setFocus(cell: CellAddress | undefined): void;
   clearSelection(): void;
-  startEdit(cell: CellAddress, initialDraft: string): void;
+  startEdit(cell: CellAddress, initialDraft: string, selectAll?: boolean): void;
   updateDraft(draft: string): void;
   /** Leaves editing; the caller decides whether the draft is committed. */
   endEdit(): void;
@@ -52,7 +57,8 @@ export function createInteractionStore(): InteractionStore {
       })),
     setFocus: (focus) => set({ focus }),
     clearSelection: () => set({ selection: undefined, edit: undefined }),
-    startEdit: (cell, initialDraft) => set({ edit: { cell, draft: initialDraft } }),
+    startEdit: (cell, initialDraft, selectAll = false) =>
+      set({ edit: { cell, draft: initialDraft, selectAll } }),
     updateDraft: (draft) =>
       set((state) => (state.edit === undefined ? state : { edit: { ...state.edit, draft } })),
     endEdit: () => set({ edit: undefined }),

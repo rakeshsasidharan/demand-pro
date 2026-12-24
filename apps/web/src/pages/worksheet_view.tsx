@@ -48,6 +48,7 @@ function LoadedWorksheet({ worksheet, data }: { worksheet: Worksheet; data: Work
       ...data,
       fetcher: { cellsQuery: endpoints.cellsQuery, versions: endpoints.versions },
       storage: browserStorage(),
+      editApi: { cellsEdit: endpoints.cellsEdit },
       onCellError: setCellError,
     }),
   );
@@ -101,6 +102,7 @@ function LoadedWorksheet({ worksheet, data }: { worksheet: Worksheet; data: Work
           controller={runtime.controller}
           cache={runtime.cache}
           interaction={runtime.interaction}
+          editor={runtime.editor}
           dimensions={runtime.dimensions}
           dimensionNames={runtime.dimensionNames}
           rowDimensionIds={worksheet.rowDimensionIds}

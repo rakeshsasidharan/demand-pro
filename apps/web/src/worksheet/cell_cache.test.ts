@@ -493,6 +493,50 @@ describe('staleness', () => {
   });
 });
 
+describe('acknowledging our own edit', () => {
+  it('keeps the cache when the scenario moved by exactly one version', async () => {
+    const { cache, input } = build();
+    await cache.request(input);
+    await cache.observeVersions(SCENARIO, { model: 1, scenario: 1 });
+    const size = cache.size;
+    await cache.acknowledgeEdit(SCENARIO, { model: 1, scenario: 2 });
+    expect(cache.size).toBe(size);
+    // The next observation of the same version is no change.
+    await cache.observeVersions(SCENARIO, { model: 1, scenario: 2 });
+    expect(cache.size).toBe(size);
+  });
+
+  it('clears the scenario when someone else edited too (a jump of more than one)', async () => {
+    const { cache, fetcher, input } = build();
+    await cache.request(input);
+    await cache.observeVersions(SCENARIO, { model: 1, scenario: 1 });
+    fetcher.queries.length = 0;
+    await cache.acknowledgeEdit(SCENARIO, { model: 1, scenario: 3 });
+    // Everything was dropped and the visible cells are fetched again.
+    await vi.waitFor(() => expect(fetcher.queries.length).toBeGreaterThan(0));
+  });
+
+  it('treats a model change as stale, and only records when nothing was known', async () => {
+    const { cache, onModel, input } = build();
+    await cache.acknowledgeEdit(SCENARIO, { model: 1, scenario: 5 });
+    await cache.request(input);
+    await cache.acknowledgeEdit(SCENARIO, { model: 2, scenario: 6 });
+    expect(onModel).toHaveBeenCalledWith(2);
+  });
+});
+
+describe('idle', () => {
+  it('resolves at once with nothing running, and waits for running fetches', async () => {
+    const { cache, fetcher, input } = build();
+    await cache.idle();
+    const started = cache.request(input);
+    await cache.idle();
+    expect(fetcher.queries.length).toBeGreaterThan(0);
+    expect(cache.size).toBeGreaterThan(0);
+    await started;
+  });
+});
+
 describe('StalenessMonitor', () => {
   function environment() {
     let tick: (() => void) | undefined;

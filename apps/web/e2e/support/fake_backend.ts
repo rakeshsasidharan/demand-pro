@@ -41,6 +41,40 @@ function ok(body: unknown): FakeResponse {
   return { kind: 'json', status: 200, body };
 }
 
+interface FakeEditRequest {
+  readonly dryRun?: boolean;
+  readonly edits: ReadonlyArray<{ readonly value: number | null }>;
+}
+
+/** The leaves an edit of an aggregate cell reaches in the fake backend's answers. */
+export const FAKE_LEAF_COUNT = 26;
+/** The value the fake backend refuses, as a closed period. */
+export const FAKE_REJECTED_VALUE = 13;
+
+/** Accepts every edit but the one of {@link FAKE_REJECTED_VALUE}; nothing is stored. */
+function answerEdit(request: FakeEditRequest) {
+  const value = request.edits[0]?.value;
+  return {
+    versions: { model: 1, scenario: request.dryRun === true ? 1 : 2 },
+    applied:
+      value === FAKE_REJECTED_VALUE
+        ? []
+        : [
+            {
+              index: 0,
+              method: 'proportional',
+              leafCount: FAKE_LEAF_COUNT,
+              heldCount: 0,
+              resultingValue: value,
+            },
+          ],
+    rejected:
+      value === FAKE_REJECTED_VALUE
+        ? [{ index: 0, reason: 'locked_in_scope', message: 'closed period' }]
+        : [],
+  };
+}
+
 /**
  * The fake backend of the browser tests: no database, no AWS. Answers the calls the app shell
  * and the worksheet list make. Anything else fails loudly with a 501, so a test that starts
@@ -91,6 +125,9 @@ export function respond(request: FakeRequest, scenario: Scenario, body?: unknown
   }
   if (method === 'POST' && pathname === '/api/cells/query') {
     return ok(answerLargeCells(body as Parameters<typeof answerLargeCells>[0]));
+  }
+  if (method === 'PATCH' && pathname === '/api/cells') {
+    return ok(answerEdit(body as FakeEditRequest));
   }
   if (method === 'GET' && pathname === '/api/versions') {
     return ok({ model: 1, scenario: 1 });

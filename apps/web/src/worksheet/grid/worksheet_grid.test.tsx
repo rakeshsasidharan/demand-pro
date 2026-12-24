@@ -39,6 +39,7 @@ const LOADED: GridCell = {
   aggregate: false,
   locked: false,
   rejection: undefined,
+  pending: false,
 };
 
 function view(model: WorksheetViewModel, props: Partial<Parameters<typeof WorksheetGrid>[0]> = {}) {

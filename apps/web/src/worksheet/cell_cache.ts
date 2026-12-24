@@ -151,6 +151,8 @@ export class CellCache {
   /** Bumped by every invalidation; answers fetched before it are dropped. */
   private generation = 0;
   private lastRequest: CellRequestInput | undefined;
+  /** The fetches that are running, so a caller can wait for the cache to settle. */
+  private readonly running = new Set<Promise<void>>();
 
   constructor(private readonly options: CellCacheOptions) {
     this.maxEntries = options.maxEntries ?? CELL_CACHE_LIMIT;
@@ -240,7 +242,20 @@ export class CellCache {
         }
       }
     }
-    await Promise.all(queries.map((query) => this.run(scenarioId, slicers, query)));
+    await Promise.all(
+      queries.map((query) => {
+        const fetch = this.run(scenarioId, slicers, query);
+        this.running.add(fetch);
+        return fetch.finally(() => this.running.delete(fetch));
+      }),
+    );
+  }
+
+  /** Resolves once no fetch is running, including fetches started while it waits. */
+  async idle(): Promise<void> {
+    while (this.running.size > 0) {
+      await Promise.allSettled([...this.running]);
+    }
   }
 
   private async run(
@@ -402,6 +417,25 @@ export class CellCache {
     } else if (known.scenario !== versions.scenario) {
       this.clearScenario(scenarioId);
     }
+  }
+
+  /**
+   * Records the versions an edit of ours produced. When the scenario moved by exactly our own
+   * edit (one version), the targeted invalidation of the edit has already dropped what it
+   * changed and nothing else needs to go. A bigger jump means someone else changed the scenario
+   * too, which {@link observeVersions} treats as stale. The first observation only records.
+   */
+  async acknowledgeEdit(scenarioId: string, versions: Versions): Promise<void> {
+    const known = this.versions.get(scenarioId);
+    if (
+      known !== undefined &&
+      known.model === versions.model &&
+      versions.scenario === known.scenario + 1
+    ) {
+      this.versions.set(scenarioId, versions);
+      return;
+    }
+    await this.observeVersions(scenarioId, versions);
   }
 
   private notify(): void {

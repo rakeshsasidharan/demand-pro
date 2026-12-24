@@ -1,5 +1,6 @@
 import {
   AggregatorsResponseSchema,
+  CellEditResultSchema,
   CellQueryResultSchema,
   HealthResponseSchema,
   IntersectionsResponseSchema,
@@ -8,6 +9,7 @@ import {
   SessionUserSchema,
   VersionsSchema,
   WorksheetSchema,
+  type CellEditRequest,
   type CellQuery,
   type CreateCube,
   type CopyScenario,
@@ -85,6 +87,9 @@ export function createEndpoints(client: ApiClient) {
     /** `POST /cells/query` (§8.3). */
     cellsQuery: (query: CellQuery) =>
       client.postJson('/api/cells/query', query, CellQueryResultSchema),
+    /** `PATCH /cells` (§8.4): an ordered edit batch, or its dry run. */
+    cellsEdit: (request: CellEditRequest) =>
+      client.sendJson('PATCH', '/api/cells', request, CellEditResultSchema),
     /** `GET /model` (§8.1): dimensions, cubes, measures, time configuration and scenarios. */
     model: (signal?: AbortSignal) => client.get('/api/model', ModelResponseSchema, signal),
     /** `GET /aggregators`: the custom aggregators registered on the server, with their flags. */
