@@ -27,6 +27,11 @@ import {
 export interface ScenarioCubesState extends ScenarioCubes {
   /** The stored bytes of `model`, as `models/<writeId>.json.gz` holds them. */
   readonly modelBytes: Uint8Array;
+  /**
+   * Cells of deltas applied since this state was loaded, which is how far it has run past its
+   * base. The registry asks for a compaction when it grows large (design §5.4).
+   */
+  catchUpCells: number;
 }
 
 /** The base blob is not one this release can read. */
@@ -77,7 +82,11 @@ export class ScenarioCubesMachine implements StateMachine<ScenarioCubesState> {
     if (model === undefined) {
       throw new BaseFormatError('a scenario cannot start without a model document');
     }
-    return { ...emptyScenarioCubes(this.loadModel(model), this.options.cube), modelBytes: model };
+    return {
+      ...emptyScenarioCubes(this.loadModel(model), this.options.cube),
+      modelBytes: model,
+      catchUpCells: 0,
+    };
   }
 
   public decode(body: Uint8Array, model?: Uint8Array): ScenarioCubesState {
@@ -142,7 +151,12 @@ export class ScenarioCubesMachine implements StateMachine<ScenarioCubesState> {
     if (offset !== buffer.length) {
       throw new BaseFormatError('the base has trailing bytes');
     }
-    const state: ScenarioCubesState = { model: stored, cubes: decoded, modelBytes: embedded };
+    const state: ScenarioCubesState = {
+      model: stored,
+      cubes: decoded,
+      modelBytes: embedded,
+      catchUpCells: 0,
+    };
     return model === undefined ? state : this.rebase(state, model);
   }
 
@@ -183,7 +197,9 @@ export class ScenarioCubesMachine implements StateMachine<ScenarioCubesState> {
   }
 
   public apply(state: ScenarioCubesState, payload: Uint8Array): void {
-    this.applyDelta(state, decodeDelta(payload));
+    const delta = decodeDelta(payload);
+    this.applyDelta(state, delta);
+    state.catchUpCells += delta.cubes.reduce((sum, cube) => sum + cube.cells.length, 0);
   }
 
   /** Applies an already decoded delta, as the replica of the request that wrote it does. */
@@ -203,7 +219,11 @@ export class ScenarioCubesMachine implements StateMachine<ScenarioCubesState> {
       return state;
     }
     const next = this.loadModel(model);
-    return { ...rebaseScenarioCubes(state, next, this.options.cube), modelBytes: model };
+    return {
+      ...rebaseScenarioCubes(state, next, this.options.cube),
+      modelBytes: model,
+      catchUpCells: state.catchUpCells,
+    };
   }
 
   /** The loaded model of stored document bytes, shared between states of the same content. */
