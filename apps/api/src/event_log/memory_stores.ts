@@ -1,4 +1,5 @@
 import { MAX_SWITCH_ENTRIES, type BlobStore, type LogStore, type ModelSwitch } from './log_store';
+import type { GcBlobStore, StoredObject } from './blob_gc';
 import type { BasePointer, LogEntry, ModelHead } from './log_types';
 
 /** A store call that can be made to fail. */
@@ -301,5 +302,60 @@ export class MemoryBlobStore implements BlobStore {
 
   public keys(): string[] {
     return [...this.objects.keys()];
+  }
+
+  /** Removes an object, as the garbage collector's store does. */
+  protected remove(key: string): void {
+    this.objects.delete(key);
+  }
+}
+
+/** A blob store the garbage collector can list, tag and delete from, in memory. */
+export class MemoryGcBlobStore extends MemoryBlobStore implements GcBlobStore {
+  private readonly modified = new Map<string, number>();
+  private readonly tags = new Map<string, number>();
+
+  public constructor(
+    private readonly clock: () => number = Date.now,
+    faults: FaultPlan = NO_FAULTS,
+  ) {
+    super(faults);
+  }
+
+  public override async putIfAbsent(key: string, body: Uint8Array): Promise<boolean> {
+    const written = await super.putIfAbsent(key, body);
+    if (written) {
+      this.modified.set(key, this.clock());
+    }
+    return written;
+  }
+
+  public list(prefix: string): Promise<StoredObject[]> {
+    return Promise.resolve(
+      this.keys()
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => ({ key, lastModified: this.modified.get(key) ?? 0 })),
+    );
+  }
+
+  public retiredAt(key: string): Promise<number | undefined> {
+    return Promise.resolve(this.tags.get(key));
+  }
+
+  public retire(key: string, at: number): Promise<void> {
+    this.tags.set(key, at);
+    return Promise.resolve();
+  }
+
+  public unretire(key: string): Promise<void> {
+    this.tags.delete(key);
+    return Promise.resolve();
+  }
+
+  public delete(key: string): Promise<void> {
+    this.remove(key);
+    this.tags.delete(key);
+    this.modified.delete(key);
+    return Promise.resolve();
   }
 }

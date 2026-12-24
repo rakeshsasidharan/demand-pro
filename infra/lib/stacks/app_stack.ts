@@ -1,5 +1,6 @@
 import {
   Annotations,
+  Duration,
   CfnDynamicReference,
   CfnDynamicReferenceService,
   CfnOutput,
@@ -25,6 +26,8 @@ import {
   SecurityPolicyProtocol,
   ViewerProtocolPolicy,
 } from 'aws-cdk-lib/aws-cloudfront';
+import { Rule, Schedule } from 'aws-cdk-lib/aws-events';
+import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
 import type { IVpc, ISecurityGroup } from 'aws-cdk-lib/aws-ec2';
 import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
@@ -37,7 +40,13 @@ import { CfnSecret, Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { StringListParameter, StringParameter } from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 import { join } from 'node:path';
-import { parameterPath, secretName, type EnvironmentConfig, type InfraSettings } from '../config';
+import {
+  namePrefix,
+  parameterPath,
+  secretName,
+  type EnvironmentConfig,
+  type InfraSettings,
+} from '../config';
 import { DemandProFunction } from '../constructs/demandpro_function';
 import { logAccessStatements, type LogResources } from '../log_access';
 import { DATABASE_NAME } from './data_stack';
@@ -66,6 +75,9 @@ export interface AppStackProps extends StackProps {
   readonly snapshotsBucket: IBucket;
   /** The log table, stream and data bucket. Nothing reads them until the switch (#152). */
   readonly logAccess: LogResources;
+  /** Names the garbage collector reads from its environment. */
+  readonly logTableName: string;
+  readonly dataBucketName: string;
   readonly certificate: ICertificate;
   readonly webAclArn: string | undefined;
 }
@@ -108,6 +120,7 @@ export class AppStack extends Stack {
   public readonly migrateFunction: DemandProFunction;
   public readonly importFunction: DemandProFunction;
   public readonly snapshotFunction: DemandProFunction;
+  public readonly gcFunction: DemandProFunction;
   public readonly originVerifySecret: Secret;
 
   public constructor(scope: Construct, id: string, props: AppStackProps) {
@@ -314,6 +327,33 @@ export class AppStack extends Stack {
       new LambdaDestination(this.snapshotFunction.alias),
       { prefix: 'snapshot-requests/' },
     );
+
+    // Once a day: retires blobs nothing references, and deletes those retired for 16 days
+    // (design §7.2). The only function with s3:DeleteObject, on the three blob prefixes of the
+    // data bucket. It never touches an item. One run at a time, and a missed run only delays
+    // collection, so there is no retry storm to guard against.
+    this.gcFunction = new DemandProFunction(this, 'Gc', {
+      environmentName: envName,
+      functionName: 'gc',
+      codeDirectory: join(settings.lambdaBundleDir, 'gc'),
+      memoryMb: environment.gc.memoryMb,
+      timeout: environment.gc.timeout,
+      reservedConcurrency: 1,
+      pinnedLiveVersion: settings.liveVersions['gc'],
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      environment: {
+        LOG_TABLE_NAME: props.logTableName,
+        DATA_BUCKET: props.dataBucketName,
+      },
+      policyStatements: logAccessStatements('garbageCollector', props.logAccess),
+    });
+    new Rule(this, 'GcSchedule', {
+      ruleName: `${namePrefix(envName)}gc-daily`,
+      description: 'Daily blob garbage collection (design §7.2)',
+      schedule: Schedule.rate(Duration.days(1)),
+      targets: [new LambdaFunction(this.gcFunction.alias, { retryAttempts: 0 })],
+    });
 
     this.migrateFunction = new DemandProFunction(this, 'Migrate', {
       environmentName: envName,

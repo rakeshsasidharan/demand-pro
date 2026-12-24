@@ -62,6 +62,11 @@ export interface EnvironmentConfig {
     readonly timeout: Duration;
     readonly reservedConcurrency: number;
   };
+  /** Deletes blobs nothing references any more, once a day (design §7.2). Outside the VPC. */
+  readonly gc: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+  };
   /** The auth Lambda (§15.5): small and short, outside the VPC. */
   readonly auth: {
     readonly memoryMb: number;
@@ -86,6 +91,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     snapshot: { memoryMb: 3008, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 3008, timeout: Duration.seconds(29), reservedConcurrency: 10 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    gc: { memoryMb: 512, timeout: Duration.minutes(15) },
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 5 },
     import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 50, burstLimit: 100 },
@@ -98,6 +104,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     snapshot: { memoryMb: 2048, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 2048, timeout: Duration.seconds(29), reservedConcurrency: 3 },
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    gc: { memoryMb: 512, timeout: Duration.minutes(15) },
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 2 },
     import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },
