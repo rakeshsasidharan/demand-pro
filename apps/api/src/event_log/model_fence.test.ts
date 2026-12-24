@@ -112,6 +112,23 @@ describe('changeModel', () => {
     expect(await log.modelHead()).toEqual({ version: 2, modelKey: 'models/v2.json', change });
   });
 
+  it('builds the change record from the result of prepare when given a function', async () => {
+    const { log } = await fixture();
+    const outcome = await changeModel(log, {
+      scenarioIds: ['s1', 's2'],
+      change: (copied: number) => ({
+        user: 'ada@example.test',
+        entity: 'scenario',
+        entityId: '9',
+        action: 'copy',
+        summary: { copiedValues: copied },
+      }),
+      prepare: () => Promise.resolve(42),
+    });
+    expect(outcome).toMatchObject({ status: 'changed', result: 42 });
+    expect((await log.modelHead()).change?.summary).toEqual({ copiedValues: 42 });
+  });
+
   it('thaws under the old model when prepare throws', async () => {
     const { log, blobs } = await fixture();
     await expect(
