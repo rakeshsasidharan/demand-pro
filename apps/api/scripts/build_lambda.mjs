@@ -25,6 +25,8 @@ const functions = [
     entry: 'src/snapshot_lambda.ts',
     extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
   },
+  { name: 'compaction', entry: 'src/compaction_lambda.ts', extraFiles: [] },
+  { name: 'projection', entry: 'src/projection_lambda.ts', extraFiles: [] },
   {
     name: 'migrate',
     entry: 'src/migrate.ts',

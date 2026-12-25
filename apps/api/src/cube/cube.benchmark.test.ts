@@ -7,6 +7,8 @@ import { randomCube } from './test_support';
  * 106 weeks must compute in 20 ms or less per measure. Run with `pnpm test:bench`.
  */
 const enabled = process.env['DEMANDPRO_BENCH'] === '1';
+/** Untimed runs on fresh cubes before the timed ones, so the timings are of optimised code. */
+const WARM_UP_RUNS = 5;
 
 describe.skipIf(!enabled)('cube benchmark: 50k intersections x 106 weeks', () => {
   const fixture = randomCube({
@@ -29,7 +31,16 @@ describe.skipIf(!enabled)('cube benchmark: 50k intersections x 106 weeks', () =>
 
   it('computes an uncached top-level scope within the budget', () => {
     const root = fixture.dimensions.map(() => 0);
-    for (const measure of ['sum', 'avg']) {
+    const measures = ['sum', 'avg'];
+    // "Uncached" is the cube's cache, not V8's: the server is long-lived, so its code is
+    // optimised. Without this warm-up the first measure's median holds compile time (16-19 ms
+    // against about 8.5 ms warm on a laptop, past the budget on a slower CI runner).
+    for (let run = 0; run < WARM_UP_RUNS; run += 1) {
+      for (const measure of measures) {
+        fixture.cube().cell(measure, root, 0);
+      }
+    }
+    for (const measure of measures) {
       const timings: number[] = [];
       for (let run = 0; run < 7; run += 1) {
         // A new cube per run: nothing is cached.
