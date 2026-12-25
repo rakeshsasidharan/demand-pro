@@ -99,7 +99,7 @@ test.describe('backend down', () => {
     page,
   }) => {
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Waking up DemandPro…' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Loading DemandPro…' })).toBeVisible();
     await expect(page.locator('[data-slot="sidebar"]')).toHaveCount(0);
   });
 });

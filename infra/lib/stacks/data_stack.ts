@@ -98,8 +98,10 @@ export class DataStack extends Stack {
             iamAuthentication: true,
             storageEncrypted: true,
             backup: { retention: environment.aurora.backupRetention },
-            deletionProtection: environment.protected,
-            removalPolicy: retainData ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+            // Nothing reads the cluster any more (#152): it goes with the decommission release
+            // (design §19.3), so protection is off and removing it deletes it and its backups.
+            deletionProtection: false,
+            removalPolicy: RemovalPolicy.DESTROY,
             cloudwatchLogsExports: ['postgresql'],
             cloudwatchLogsRetention: environment.logRetention,
           });

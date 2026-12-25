@@ -16,12 +16,12 @@ describe('prod protection (tech spec §15.8)', () => {
     }
   });
 
-  it('turns on Aurora deletion protection and retention only in prod', () => {
+  it('leaves Aurora unprotected and deletable in every environment, ready for the decommission release (#152)', () => {
     for (const env of ENVIRONMENT_NAMES) {
       const data = templateFor(stacks, env, 'data');
-      data.hasResourceProperties('AWS::RDS::DBCluster', { DeletionProtection: env === 'prod' });
+      data.hasResourceProperties('AWS::RDS::DBCluster', { DeletionProtection: false });
       const cluster = Object.values(data.findResources('AWS::RDS::DBCluster'))[0];
-      expect(cluster?.DeletionPolicy).toBe({ prod: 'Retain', dev: 'Delete' }[env]);
+      expect(cluster?.DeletionPolicy).toBe('Delete');
     }
   });
 

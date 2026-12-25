@@ -69,7 +69,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     expect(JSON.stringify(configuration)).not.toContain('snapshot');
   });
 
-  it('runs the import Lambda in the VPC for up to 15 minutes, one at a time, as app_user', () => {
+  it('runs the import Lambda outside the VPC for up to 15 minutes, one at a time, on the log', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: `demandpro-${env}-import`,
       Timeout: 900,
@@ -78,12 +78,12 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       Handler: 'index.handler',
       Environment: {
         Variables: Match.objectLike({
-          DB_USER: 'app_user',
-          DB_NAME: 'demandpro',
+          LOG_TABLE_NAME: Match.anyValue(),
+          DATA_BUCKET: Match.anyValue(),
           IMPORTS_BUCKET: Match.anyValue(),
         }),
       },
-      VpcConfig: Match.objectLike({ SubnetIds: Match.anyValue() }),
+      VpcConfig: Match.absent(),
     });
   });
 
@@ -94,10 +94,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       Timeout: 29,
       ReservedConcurrentExecutions: size.concurrency,
       Handler: 'index.handler',
-      VpcConfig: Match.objectLike({
-        SecurityGroupIds: Match.anyValue(),
-        SubnetIds: Match.anyValue(),
-      }),
+      VpcConfig: Match.absent(),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
     expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(9);
@@ -113,20 +110,27 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     });
   });
 
-  it('connects the api Lambda as app_user and passes the origin-verify secret', () => {
+  it('points the api Lambda at the log table and the data bucket, with no database settings, and passes the origin-verify secret', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: `demandpro-${env}-api`,
       Environment: {
         Variables: Match.objectLike({
-          DB_USER: 'app_user',
-          DB_PORT: Match.anyValue(),
+          LOG_TABLE_NAME: Match.anyValue(),
+          DATA_BUCKET: Match.anyValue(),
           ORIGIN_VERIFY_SECRET: Match.anyValue(),
         }),
       },
     });
+    for (const name of ['api', 'import', 'snapshot']) {
+      const fn = Object.values(app.findResources('AWS::Lambda::Function')).find(
+        (resource) => resource.Properties.FunctionName === `demandpro-${env}-${name}`,
+      );
+      const variables = Object.keys(fn?.Properties.Environment.Variables ?? {});
+      expect(variables.filter((variable) => variable.startsWith('DB_'))).toEqual([]);
+    }
   });
 
-  it('sizes the snapshot Lambda from tech spec §15.5, in the VPC, two at a time', () => {
+  it('sizes the snapshot Lambda from tech spec §15.5, outside the VPC, two at a time', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: `demandpro-${env}-snapshot`,
       MemorySize: SNAPSHOT_MEMORY[env],
@@ -135,12 +139,11 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       Handler: 'index.handler',
       Environment: {
         Variables: Match.objectLike({
-          DB_USER: 'app_user',
-          DB_NAME: 'demandpro',
-          SNAPSHOTS_BUCKET: Match.anyValue(),
+          LOG_TABLE_NAME: Match.anyValue(),
+          DATA_BUCKET: Match.anyValue(),
         }),
       },
-      VpcConfig: Match.objectLike({ SubnetIds: Match.anyValue() }),
+      VpcConfig: Match.absent(),
     });
     app.hasResourceProperties('AWS::Lambda::Function', {
       FunctionName: `demandpro-${env}-api`,

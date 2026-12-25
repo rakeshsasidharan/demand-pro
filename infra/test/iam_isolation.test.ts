@@ -61,29 +61,23 @@ describe.each(ENVIRONMENT_NAMES)('%s IAM policies', (env) => {
 
 describe('least privilege for the api Lambda (tech spec §15.8)', () => {
   it.each(ENVIRONMENT_NAMES)(
-    '%s api role can only reach the documented S3 prefixes and app_user',
+    '%s api role can only reach the documented S3 prefixes and no database user',
     (env) => {
       const app = templateFor(stacks, env, 'app');
       const statements = lambdaStatements(app);
       const bySid = (sid: string) => statements.filter((s) => s['Sid'] === sid);
 
-      // rds-db:connect as app_user and migrator, each in its own statement.
+      // Only the migrate Lambda still connects to the database, as migrator, until the
+      // decommission release. The api, import and snapshot roles do not (#152).
       const connects = bySid('DatabaseConnect');
-      expect(connects).toHaveLength(3);
-      // The import role connects as app_user too, and may only read uploaded files.
-      expect(bySid('ImportDatabaseConnect')).toHaveLength(1);
-      expect(JSON.stringify(bySid('ImportDatabaseConnect')[0]?.['Resource'])).toContain(
-        '/app_user"',
-      );
+      expect(connects).toHaveLength(1);
+      expect(connects[0]?.['Action']).toBe('rds-db:connect');
+      expect(JSON.stringify(connects[0]?.['Resource'])).toContain('/migrator"');
+      expect(bySid('ImportDatabaseConnect')).toHaveLength(0);
+      // The import role may only read the uploaded files.
       expect(bySid('ReadImportFiles')).toHaveLength(1);
       expect(bySid('ReadImportFiles')[0]?.['Action']).toBe('s3:GetObject');
       expect(JSON.stringify(bySid('ReadImportFiles')[0]?.['Resource'])).toContain('/imports/*');
-      const connectResources = connects.map((s) => JSON.stringify(s['Resource']));
-      expect(connectResources.some((r) => r.includes('/app_user"'))).toBe(true);
-      expect(connectResources.some((r) => r.includes('/migrator"'))).toBe(true);
-      for (const statement of connects) {
-        expect(statement['Action']).toBe('rds-db:connect');
-      }
 
       expect(bySid('ImportObjects')).toHaveLength(1);
       expect(bySid('ImportObjects')[0]?.['Action']).toEqual([
@@ -93,26 +87,18 @@ describe('least privilege for the api Lambda (tech spec §15.8)', () => {
       ]);
       expect(JSON.stringify(bySid('ImportObjects')[0]?.['Resource'])).toContain('/imports/*');
 
-      expect(bySid('ReadSnapshots')[0]?.['Action']).toBe('s3:GetObject');
-      expect(JSON.stringify(bySid('ReadSnapshots')[0]?.['Resource'])).toContain('/snapshots/*');
-
-      // Both the api and the snapshot Lambda may list the snapshots prefix only, so a missing
-      // key answers 404 instead of 403.
-      const lists = bySid('ListSnapshots');
-      expect(lists).toHaveLength(2);
-      for (const list of lists) {
-        expect(list['Action']).toBe('s3:ListBucket');
-        expect(list['Condition']).toEqual({ StringLike: { 's3:prefix': ['snapshots/*'] } });
+      // Cube snapshots are gone: no role reads, lists or writes snapshots/*.
+      expect(bySid('ReadSnapshots')).toHaveLength(0);
+      expect(bySid('ListSnapshots')).toHaveLength(0);
+      expect(bySid('ReadWriteSnapshots')).toHaveLength(0);
+      expect(bySid('RequestSnapshots')).toHaveLength(0);
+      // The api and the importer only create compaction request markers (design §5.4).
+      const requests = bySid('RequestCompaction');
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        expect(request['Action']).toBe('s3:PutObject');
+        expect(JSON.stringify(request['Resource'])).toContain('/compaction-requests/*');
       }
-      // Only the snapshot Lambda can write snapshots/*.
-      const writers = bySid('ReadWriteSnapshots');
-      expect(writers).toHaveLength(1);
-      expect(writers[0]?.['Action']).toEqual(['s3:GetObject', 's3:PutObject']);
-      expect(JSON.stringify(writers[0]?.['Resource'])).toContain('/snapshots/*');
-      expect(bySid('RequestSnapshots')[0]?.['Action']).toBe('s3:PutObject');
-      expect(JSON.stringify(bySid('RequestSnapshots')[0]?.['Resource'])).toContain(
-        '/snapshot-requests/*',
-      );
     },
   );
 

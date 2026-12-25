@@ -4,10 +4,13 @@
 #
 #   1. cdk deploy DemandPro-<env>-*   (live aliases stay where they are; the session public key
 #      is pinned to its current SSM version)
-#   2. run the migrate Lambda         (a failure stops here, before any alias moves)
-#   3. publish versions, shift the live aliases
-#   4. upload web assets, invalidate /index.html
-#   5. smoke test GET /api/health through CloudFront
+#   2. publish versions, shift the live aliases
+#   3. upload web assets, invalidate /index.html
+#   4. smoke test GET /api/health through CloudFront
+#
+# There is no migrate step: the stored objects carry a format number and a new format ships in
+# two releases (design §18.5). `invoke_migrate.sh` stays until the decommission release removes
+# the migrate Lambda.
 #
 # Usage: deploy_environment.sh <dev|prod> <git sha>
 # Environment: AWS_ACCOUNT_ID, HOSTED_ZONE_ID (CDK settings), DEMANDPRO_ALERT_EMAIL (so the
@@ -55,10 +58,6 @@ echo "::group::cdk deploy DemandPro-${env_name}-*"
     --require-approval never --concurrency 2 --progress events \
     -c "liveVersions=${live_versions}" ${key_context[@]+"${key_context[@]}"}
 )
-echo "::endgroup::"
-
-echo "::group::Migrate database"
-"$scripts/invoke_migrate.sh" "$env_name"
 echo "::endgroup::"
 
 echo "::group::Shift live aliases"

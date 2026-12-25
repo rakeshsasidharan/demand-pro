@@ -124,10 +124,10 @@ Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
    `/demandpro/<env>/session-public-key`. The api Lambda's dynamic reference is pinned to that
    version, because CloudFormation resolves an unversioned reference only when the function
    changes for another reason; a newly stored key would otherwise never reach it (#99).
-3. `invoke_migrate.sh` runs the `migrate` Lambda on the new code, retrying up to 3 times for an
-   Aurora cluster that is still resuming. **A failed migration stops the pipeline here**, before any
-   alias moves. Migrations must be backward compatible (expand/contract), because old code can run
-   against the new schema.
+3. There is no migration step. Every stored object carries a `format` number, a reader accepts the
+   current and the previous format, and a new format ships in two releases: the first reads both and
+   still writes the old one, the second writes the new one (design §18.5). `invoke_migrate.sh` and
+   the `migrate` Lambda stay until the decommission release removes them.
 4. `release_lambdas.sh` publishes a version of every function and shifts `live` to it. The alias
    update is atomic; old instances drain on their own.
 5. `upload_web.sh` stores the build under `releases/<sha>/` in the web bucket, makes it live and

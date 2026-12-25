@@ -469,8 +469,9 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     const log = calls();
     const index = (needle: string): number => log.findIndex((call) => call.includes(needle));
     expect(index('get-alias')).toBeGreaterThanOrEqual(0);
-    expect(index('lambda invoke')).toBeGreaterThan(index('get-alias'));
-    expect(index('publish-version')).toBeGreaterThan(index('lambda invoke'));
+    // No migrate step: the pipeline never invokes a Lambda (design §18.5).
+    expect(index('lambda invoke')).toBe(-1);
+    expect(index('publish-version')).toBeGreaterThan(index('get-alias'));
     expect(index('update-alias')).toBeGreaterThan(index('publish-version'));
     expect(index(`s3://${BUCKET}/releases/${SHA_A}/index.html`)).toBeGreaterThan(
       index('update-alias'),
@@ -486,7 +487,7 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(cdk).toContain('cdk deploy DemandPro-dev-*');
     expect(cdk).toContain('--require-approval never');
     expect(cdk).toContain(
-            'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1","compaction":"1","projection":"1","gc":"1","dr-bundle":"1"}',
+      'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1","compaction":"1","projection":"1","gc":"1","dr-bundle":"1"}',
     );
   });
 
@@ -524,20 +525,15 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(existsSync(join(stateDir, 'cdk.log'))).toBe(false);
   });
 
-  it('stops before the alias shift when the migration fails', () => {
+  it('does not run the migrate Lambda, so a failing one cannot stop a deploy (design §18.5)', () => {
     const result = run('deploy_environment.sh', ['dev', SHA_A], {
       ...baseEnv(),
       FAKE_MIGRATE: 'error',
     });
-    expect(result.status).not.toBe(0);
-    expect(result.output).toContain('migration failed');
-    const log = calls();
-    expect(log.some((call) => call.includes('publish-version'))).toBe(false);
-    expect(log.some((call) => call.includes('update-alias'))).toBe(false);
-    expect(log.some((call) => call.startsWith('s3 cp'))).toBe(false);
-    expect(log.some((call) => call.includes('create-invalidation'))).toBe(false);
-    // Traffic is still on the old code.
-    expect(readState().functions['demandpro-dev-api']?.alias).toBe('1');
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).not.toContain('migration');
+    expect(calls().some((call) => call.includes('lambda invoke'))).toBe(false);
+    expect(readState().functions['demandpro-dev-api']?.alias).toBe('2');
   });
 
   it('refuses to run without the alert email, so budgets and alarms are never skipped', () => {

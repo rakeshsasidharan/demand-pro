@@ -19,9 +19,9 @@ export interface HealthGateProps {
 }
 
 /**
- * Shows the app once the backend answers `GET /api/health` with `ok`. While Aurora resumes or
- * the Lambda starts it shows "Waking up DemandPro…" and checks again with backoff for up to
- * 60 s, then an error with Retry (tech spec §15.3).
+ * Shows the app once the backend answers `GET /api/health` with `ok`. While the Lambda starts or
+ * a cube loads it shows "Loading DemandPro…" and checks again with backoff for up to 20 s, then
+ * an error with Retry (tech spec §15.3).
  */
 export function HealthGate({ children, timing }: HealthGateProps) {
   const endpoints = useEndpoints();
@@ -62,9 +62,9 @@ export function HealthGate({ children, timing }: HealthGateProps) {
       return (
         <CenteredPage fullScreen>
           <StatusCard
-            mark={<Spinner aria-label="Waking up" className="size-8 text-primary" />}
-            title="Waking up DemandPro…"
-            description="The database was asleep to save cost. This usually takes about 20 seconds; the page continues by itself."
+            mark={<Spinner aria-label="Loading" className="size-8 text-primary" />}
+            title="Loading DemandPro…"
+            description="The page continues by itself."
             aria-live="polite"
           />
           <LegalLinks />
@@ -75,7 +75,7 @@ export function HealthGate({ children, timing }: HealthGateProps) {
         <ErrorPage
           title={
             state.error instanceof WakeUpTimeoutError
-              ? 'DemandPro is taking too long to wake up'
+              ? 'DemandPro is taking too long to load'
               : 'DemandPro could not be reached'
           }
           error={state.error}

@@ -311,9 +311,7 @@ describe('value imports', () => {
               },
             ],
             audit: [],
-            effects: [
-              { measureId: measure?.id as string, intersectionId: 'any', delta: 1 },
-            ],
+            effects: [{ measureId: measure?.id as string, intersectionId: 'any', delta: 1 }],
           }),
           result: undefined,
         }),
