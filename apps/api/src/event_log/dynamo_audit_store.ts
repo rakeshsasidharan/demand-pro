@@ -21,7 +21,7 @@ type Item = Record<string, AttributeValue>;
 const BATCH = 25;
 const MAX_UNPROCESSED_ROUNDS = 8;
 
-function auditAttributes(item: AuditItem): Item {
+export function auditAttributes(item: AuditItem): Item {
   return {
     pk: { S: item.pk },
     sk: { S: item.sk },
@@ -50,7 +50,7 @@ function itemAudit(item: Item): AuditItem {
   };
 }
 
-function modelLogAttributes(item: ModelLogItem): Item {
+export function modelLogAttributes(item: ModelLogItem): Item {
   return {
     pk: { S: item.pk },
     sk: { S: item.sk },

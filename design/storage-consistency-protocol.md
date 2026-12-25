@@ -1517,6 +1517,9 @@ it is unaffected.
 The dump script also doubles as a readable backup: its CSV re-imports through the normal import
 path. It is a new issue; the export itself needs nothing new beyond the DR job.
 
+The guide with the export steps, the example queries (tested against a sample export) and the
+dump script's usage is `design/support-queries.md`.
+
 ### 19.6 Findings
 
 1. **Accepted: start fresh** (§19.1). No exporter, no rollback window, no final snapshots.
