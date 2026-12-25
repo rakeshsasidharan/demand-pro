@@ -68,7 +68,7 @@ export interface AppStackProps extends StackProps {
   readonly snapshotsBucket: IBucket;
   /** The log table, stream and data bucket. Nothing reads them until the switch (#152). */
   readonly logAccess: LogResources;
-  /** Names the projection consumer reads from its environment. */
+  /** Names the compactor and the projection consumer read from their environment. */
   readonly logTableName: string;
   readonly dataBucketName: string;
   readonly certificate: ICertificate;
@@ -113,6 +113,7 @@ export class AppStack extends Stack {
   public readonly migrateFunction: DemandProFunction;
   public readonly importFunction: DemandProFunction;
   public readonly snapshotFunction: DemandProFunction;
+  public readonly compactionFunction: DemandProFunction;
   public readonly projectionFunction: DemandProFunction;
   public readonly originVerifySecret: Secret;
 
@@ -231,7 +232,10 @@ export class AppStack extends Stack {
         new PolicyStatement({
           sid: 'RequestSnapshots',
           actions: ['s3:PutObject'],
-          resources: [props.snapshotsBucket.arnForObjects('snapshot-requests/*')],
+          resources: [
+            props.snapshotsBucket.arnForObjects('snapshot-requests/*'),
+            props.snapshotsBucket.arnForObjects('compaction-requests/*'),
+          ],
         }),
         ...logAccessStatements('api', props.logAccess),
       ],
@@ -321,6 +325,32 @@ export class AppStack extends Stack {
       { prefix: 'snapshot-requests/' },
     );
 
+    // Folds a scenario's log into a new base when a marker lands under compaction-requests/
+    // (design §5.4). It reads the log and writes bases only, and sits outside the VPC: it needs
+    // no database. The `snapshot` log role is exactly its access: read the log, advance the base
+    // pointer, put `bases/`. Two at a time at most; a repeat is harmless.
+    this.compactionFunction = new DemandProFunction(this, 'Compaction', {
+      environmentName: envName,
+      functionName: 'compaction',
+      codeDirectory: join(settings.lambdaBundleDir, 'compaction'),
+      memoryMb: environment.compaction.memoryMb,
+      timeout: environment.compaction.timeout,
+      reservedConcurrency: environment.compaction.reservedConcurrency,
+      pinnedLiveVersion: settings.liveVersions['compaction'],
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      environment: {
+        LOG_TABLE_NAME: props.logTableName,
+        DATA_BUCKET: props.dataBucketName,
+      },
+      policyStatements: logAccessStatements('snapshot', props.logAccess),
+    });
+    snapshotsBucket.addEventNotification(
+      EventType.OBJECT_CREATED,
+      new LambdaDestination(this.compactionFunction.alias),
+      { prefix: 'compaction-requests/' },
+    );
+
     // Reads the table stream and writes the audit trail and the model log (design §5.6). It is
     // the only role allowed to write those partitions, and it sits outside the VPC: it needs no
     // database. Replayed batches are harmless, because every item is keyed by version and index.
@@ -406,6 +436,13 @@ export class AppStack extends Stack {
           sid: 'ReadImportFiles',
           actions: ['s3:GetObject'],
           resources: [props.importsBucket.arnForObjects(`${IMPORTS_PREFIX}*`)],
+        }),
+        // A finished import asks for a compaction (design §5.4): a marker whose key names the
+        // scenario. It only creates markers; nothing here reads them.
+        new PolicyStatement({
+          sid: 'RequestCompaction',
+          actions: ['s3:PutObject'],
+          resources: [props.snapshotsBucket.arnForObjects('compaction-requests/*')],
         }),
         ...logAccessStatements('import', props.logAccess),
       ],

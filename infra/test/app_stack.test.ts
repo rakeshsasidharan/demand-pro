@@ -24,7 +24,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines the api, auth, import, migrate, projection and snapshot Lambdas, with no stub handlers', () => {
+  it('defines the api, auth, compaction, import, migrate, projection and snapshot Lambdas, with no stub handlers', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
@@ -32,6 +32,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     expect(names).toEqual([
       `demandpro-${env}-api`,
       `demandpro-${env}-auth`,
+      `demandpro-${env}-compaction`,
       `demandpro-${env}-import`,
       `demandpro-${env}-migrate`,
       `demandpro-${env}-projection`,
@@ -97,7 +98,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(6);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(7);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
@@ -148,7 +149,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   it('starts the snapshot Lambda from objects created under snapshot-requests/ only', () => {
     app.hasResourceProperties('Custom::S3BucketNotifications', {
       NotificationConfiguration: {
-        LambdaFunctionConfigurations: [
+        LambdaFunctionConfigurations: Match.arrayWith([
           Match.objectLike({
             Events: ['s3:ObjectCreated:*'],
             Filter: {
@@ -159,7 +160,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
               Ref: Match.stringLikeRegexp('SnapshotLiveAlias'),
             }),
           }),
-        ],
+        ]),
       },
     });
     app.hasResourceProperties('AWS::Lambda::Permission', {
@@ -168,6 +169,59 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
     });
     // The bucket itself stays in DataStack: no second stack ever depends on this one.
     expect(Object.keys(app.findResources('AWS::S3::Bucket'))).toHaveLength(0);
+  });
+
+  it('starts the compactor from objects created under compaction-requests/ only, outside the VPC', () => {
+    app.hasResourceProperties('Custom::S3BucketNotifications', {
+      NotificationConfiguration: {
+        LambdaFunctionConfigurations: Match.arrayWith([
+          Match.objectLike({
+            Events: ['s3:ObjectCreated:*'],
+            Filter: {
+              Key: { FilterRules: [{ Name: 'prefix', Value: 'compaction-requests/' }] },
+            },
+            LambdaFunctionArn: Match.objectLike({
+              Ref: Match.stringLikeRegexp('CompactionLiveAlias'),
+            }),
+          }),
+        ]),
+      },
+    });
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `demandpro-${env}-compaction`,
+      Environment: {
+        Variables: { LOG_TABLE_NAME: Match.anyValue(), DATA_BUCKET: Match.anyValue() },
+      },
+      VpcConfig: Match.absent(),
+    });
+  });
+
+  it('lets the API and the importer create compaction markers, and nothing else read them', () => {
+    const policies = Object.values(app.findResources('AWS::IAM::Policy')) as Array<{
+      Properties: {
+        Roles: unknown[];
+        PolicyDocument: { Statement: Array<Record<string, unknown>> };
+      };
+    }>;
+    const markerWriters = policies
+      .filter((policy) =>
+        policy.Properties.PolicyDocument.Statement.some(
+          (statement) =>
+            JSON.stringify(statement['Resource']).includes('compaction-requests') &&
+            JSON.stringify(statement['Action']).includes('s3:PutObject'),
+        ),
+      )
+      .map((policy) => JSON.stringify(policy.Properties.Roles));
+    expect(markerWriters).toHaveLength(2);
+    expect(markerWriters.some((roles) => roles.includes('Api'))).toBe(true);
+    expect(markerWriters.some((roles) => roles.includes('Import'))).toBe(true);
+    for (const policy of policies) {
+      for (const statement of policy.Properties.PolicyDocument.Statement) {
+        if (JSON.stringify(statement['Resource']).includes('compaction-requests')) {
+          expect(JSON.stringify(statement['Action'])).not.toContain('s3:GetObject');
+        }
+      }
+    }
   });
 
   it('runs the auth Lambda outside the VPC with the spec sizing and its own configuration', () => {

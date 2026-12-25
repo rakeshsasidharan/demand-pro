@@ -1,6 +1,10 @@
 import type { CellEditRequest, CellQuery, HoldRequest } from '@demandpro/domain';
 import { ScenarioCubesMachine } from '../cube';
-import { MemoryBlobStore, MemoryLogStore } from '../event_log/memory_stores';
+import {
+  MemoryBlobStore,
+  MemoryLogStore,
+  type MemoryLogStoreOptions,
+} from '../event_log/memory_stores';
 import { genesis } from '../event_log/test_support';
 import { encodeDocument, modelDocumentKey, type ModelDocument } from '../model_document/document';
 import { buildDemoDocument, dimensionByCode } from '../model_document/test_support';
@@ -39,8 +43,9 @@ export const activeReasons: ReasonLookup = {
 
 export async function replicaHarness(
   document: ModelDocument = buildDemoDocument(),
+  logOptions: Omit<MemoryLogStoreOptions, 'initialModelVersion'> = {},
 ): Promise<ReplicaHarness> {
-  const log = new MemoryLogStore({ initialModelVersion: 0 });
+  const log = new MemoryLogStore({ initialModelVersion: 0, ...logOptions });
   const blobs = new MemoryBlobStore();
   const modelKey = modelDocumentKey('v1');
   await blobs.putIfAbsent(modelKey, await encodeDocument(document));
