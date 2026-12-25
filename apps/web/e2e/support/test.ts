@@ -5,6 +5,8 @@ import { respond, type Scenario } from './fake_backend';
 export interface RecordedRequest {
   readonly method: string;
   readonly pathname: string;
+  /** The JSON body of a request that sent one. */
+  readonly body?: unknown;
 }
 
 export interface FakeBackend {
@@ -37,14 +39,15 @@ export const test = base.extend<Fixtures>({
         (url) => isBackendPath(url.pathname),
         async (route) => {
           const url = new URL(route.request().url());
-          const request = { method: route.request().method(), pathname: url.pathname };
-          requests.push(request);
           const posted = route.request().postData();
-          const answer = respond(
-            request,
-            scenario,
-            posted === null ? undefined : (JSON.parse(posted) as unknown),
-          );
+          const body = posted === null ? undefined : (JSON.parse(posted) as unknown);
+          const request = {
+            method: route.request().method(),
+            pathname: url.pathname,
+            ...(body === undefined ? {} : { body }),
+          };
+          requests.push(request);
+          const answer = respond(request, scenario, body);
           if (answer.kind === 'abort') {
             await route.abort('connectionrefused');
             return;

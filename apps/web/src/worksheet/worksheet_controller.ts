@@ -64,6 +64,14 @@ type Listener = () => void;
  * commands to the store, and tells its owner which cells the viewport needs. It imports neither
  * React nor any grid library, so any grid adapter can drive it.
  */
+/** The plain move each Shift+arrow command makes with the far end of the selection. */
+const EXTEND_MOVES = {
+  extendUp: 'up',
+  extendDown: 'down',
+  extendLeft: 'left',
+  extendRight: 'right',
+} as const satisfies Record<string, GridCommand>;
+
 export class WorksheetController {
   private readonly projectRows = createRowProjector();
   private readonly projectColumns = createColumnProjector();
@@ -426,6 +434,18 @@ export class WorksheetController {
             this.toggleMember(ancestor.path);
             this.refocus(row, rowIndex, column, columnIndex);
           }
+        }
+        return true;
+      }
+      case 'extendUp':
+      case 'extendDown':
+      case 'extendLeft':
+      case 'extendRight': {
+        // The far end of the selection moves; the anchor stays where the selection began.
+        const end = interaction.getState().selection?.focus ?? focus;
+        const moved = this.navigator.move(model, end, EXTEND_MOVES[command], Math.max(1, pageSize));
+        if (moved !== undefined && moved.columnKey !== TREE_COLUMN_KEY) {
+          interaction.getState().extendSelection(moved);
         }
         return true;
       }
