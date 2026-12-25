@@ -100,7 +100,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(7);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(9);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
