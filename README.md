@@ -58,6 +58,20 @@ Dimensions, scenarios, cubes and measures must exist first (model administration
 weeks (D13), stamp a new scenario version, and write an `edit_operation` with `source = 'import'`. Empty cells mean no
 data and leave stored values alone.
 
+### Imports on the scenario log and the model document
+
+`apps/api/src/import_pipeline` is the implementation for the S3 and DynamoDB stores (design §5.5, §15.3, §16). It sits
+next to the SQL based one, which stays until the switch (#152, #153), and takes the same files and gives the same reports,
+plus one outcome per scenario:
+
+- **Jobs** are `JOB#<id>` items in the log table. A runner claims a job with a lease (`pending`, or `running` with an
+  expired lease) and renews it while it works, so a redelivered S3 event is skipped and a crashed run resumes.
+- **Values**: pass 1 reads the file once with the tuned scanner (`csv_scanner.ts`), checks it against the model document
+  and records each scenario's byte ranges (more than 64 ranges: the scenario is split to `/tmp`). Pass 2 re-reads one
+  scenario's ranges and merges them per measure into one `base` entry with the commit id `import:<jobId>:<scenario>`. An
+  import is atomic per scenario, not across scenarios.
+- **Members and intersections** are validated against the document and applied as one model change.
+
 ## Scripts
 
 | Script              | What it does                                                       |

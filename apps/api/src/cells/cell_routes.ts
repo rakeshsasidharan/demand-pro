@@ -1,5 +1,11 @@
 import {
   CellEditRequestSchema,
+  type CellEditRequest,
+  type CellEditResult,
+  type CellQuery,
+  type CellQueryResult,
+  type HoldRequest,
+  type HoldResult,
   CellQuerySchema,
   HoldRequestSchema,
   createErrorEnvelope,
@@ -7,17 +13,25 @@ import {
 } from '@demandpro/domain';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { CellEditService } from './cell_edit_service';
-import type { CellQueryService } from './cell_query_service';
 import { CellRequestError } from './errors';
-import type { HoldService } from './hold_service';
+
+/** What the routes need of the query, edit and hold services, whichever store backs them. */
+export interface CellQueryPort {
+  query(query: CellQuery): Promise<CellQueryResult>;
+}
+export interface CellEditPort {
+  edit(request: CellEditRequest, user?: string): Promise<CellEditResult>;
+}
+export interface HoldPort {
+  setHeld(request: HoldRequest, user?: string): Promise<HoldResult>;
+}
 
 export interface CellRoutesOptions {
-  service: CellQueryService;
+  service: CellQueryPort;
   /** Serves `PATCH /cells`; without it only the query route exists. */
-  editService?: CellEditService;
+  editService?: CellEditPort;
   /** Serves `POST /holds`; without it the route does not exist. */
-  holdService?: HoldService;
+  holdService?: HoldPort;
   /** The signed-in user's email for the audit trail; the authentication of #39 provides it. */
   resolveUser?: (request: FastifyRequest) => string | undefined;
   /** Runs before the routes; the authentication of #39 plugs in here. */

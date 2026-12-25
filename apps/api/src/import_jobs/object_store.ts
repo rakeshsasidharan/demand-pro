@@ -22,6 +22,11 @@ export interface ImportObjectStore {
   /** The size of the stored object, or undefined when nothing was uploaded there. */
   size(key: string): Promise<number | undefined>;
   open(key: string): Promise<Readable>;
+  /**
+   * The bytes `[start, end)` of the object as raw buffers (a ranged `GET` in S3). The import
+   * pipeline reads files by byte range, so a scenario's lines can be read again without the rest.
+   */
+  openRange(key: string, start: number, end: number): Promise<Readable>;
 }
 
 export function importObjectKey(jobId: string, fileName: string): string {
@@ -56,6 +61,13 @@ export class LocalDiskObjectStore implements ImportObjectStore {
 
   public open(key: string): Promise<Readable> {
     return Promise.resolve(createReadStream(this.pathFor(key), { encoding: 'utf8' }));
+  }
+
+  public openRange(key: string, start: number, end: number): Promise<Readable> {
+    if (end <= start) {
+      return Promise.resolve(Readable.from([]));
+    }
+    return Promise.resolve(createReadStream(this.pathFor(key), { start, end: end - 1 }));
   }
 
   /**

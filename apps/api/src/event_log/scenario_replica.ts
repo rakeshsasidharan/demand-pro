@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { deltaBlobKey, type BlobStore, type LogStore } from './log_store';
+import { baseBlobKey, deltaBlobKey, type BlobStore, type LogStore } from './log_store';
 import { openBody, sealBody, type FormatPolicy } from './stored_format';
 import {
   CorruptLogError,
@@ -55,9 +55,17 @@ export const DEFAULT_MAX_ATTEMPTS = 25;
 export const DEFAULT_FREEZE_WAIT_MS = 5_000;
 export const CATCH_UP_PAGE_ENTRIES = 100;
 
-/** What a planner decided: the payload to commit (none when nothing changes) and the reply. */
+/**
+ * What a planner decided and the reply. A plan carries at most one of:
+ * - `payload`: a delta that changes some cells (the usual commit);
+ * - `base`: the encoded state that replaces the whole scenario (a large import, design §5.5).
+ *
+ * A plan with neither changes nothing.
+ */
 export interface Plan<R> {
   readonly payload?: Uint8Array;
+  /** The state as `machine.encode` writes it. It is committed as a `base` entry with its own blob. */
+  readonly base?: Uint8Array;
   readonly result: R;
 }
 
@@ -230,11 +238,18 @@ export class ScenarioReplica<S> {
       attempt += 1;
       const plan = request.plan(this.requireState(), this.version);
       results.set(attempt, plan.result);
-      if (plan.payload === undefined) {
+      if (plan.payload !== undefined && plan.base !== undefined) {
+        throw new RangeError('a plan commits a delta or a base, not both');
+      }
+      const body = plan.base ?? plan.payload;
+      if (body === undefined) {
         return { status: 'unchanged', version: this.version, result: plan.result };
       }
       const next = this.version + 1;
-      const entry = await this.deltaEntry(request, commitId, attempt, next, plan.payload, now());
+      const entry =
+        plan.base === undefined
+          ? await this.deltaEntry(request, commitId, attempt, next, body, now())
+          : await this.baseEntry(request, commitId, attempt, next, body, now());
       let outcome: 'won' | 'lost' | 'unknown';
       try {
         outcome = (await this.log.append(entry)) ? 'won' : 'lost';
@@ -245,7 +260,7 @@ export class ScenarioReplica<S> {
         lastWriteError = error;
       }
       if (outcome === 'won') {
-        this.applyOrInvalidate(entry, plan.payload);
+        this.applyOrInvalidate(entry, body);
         return { status: 'committed', version: next, result: plan.result };
       }
       // A "lost" race can be this request's own write (an SDK retry of a put that landed).
@@ -307,6 +322,39 @@ export class ScenarioReplica<S> {
     const blobKey = deltaBlobKey(this.scenarioId, version, (this.options.newId ?? randomUUID)());
     await this.blobs.putIfAbsent(blobKey, stored);
     return { ...base, blobKey };
+  }
+
+  /**
+   * The `base` entry that replaces the state with `body`. The blob is written first, under a key
+   * no other write has used, so a reader never meets an entry whose blob is missing; a lost
+   * race leaves an unreferenced blob for garbage collection (design §7.2).
+   */
+  private async baseEntry<R>(
+    request: CommitRequest<S, R>,
+    commitId: string,
+    attempt: number,
+    version: number,
+    body: Uint8Array,
+    at: number,
+  ): Promise<LogEntry> {
+    const blobKey = baseBlobKey(
+      this.scenarioId,
+      this.epoch,
+      version,
+      (this.options.newId ?? randomUUID)(),
+    );
+    await this.blobs.putIfAbsent(blobKey, sealBody(body));
+    return {
+      scenarioId: this.scenarioId,
+      version,
+      commitId,
+      attempt,
+      epoch: this.epoch,
+      kind: 'base',
+      at,
+      blobKey,
+      ...(request.user === undefined ? {} : { user: request.user }),
+    };
   }
 
   /** Ends a freeze whose model change was abandoned: the scenario stays under the old model. */
