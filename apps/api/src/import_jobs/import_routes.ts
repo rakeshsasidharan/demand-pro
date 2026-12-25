@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { LAMBDA_MAX_BYTES, type ImportType } from '../import';
 import type { ImportJob, ImportJobParams, ImportJobs } from './import_job_repository';
-import type { ImportRunner } from './import_runner';
 import {
   importObjectKey,
   LocalDiskObjectStore,
@@ -10,6 +9,11 @@ import {
   UploadTooLargeError,
   type ImportObjectStore,
 } from './object_store';
+
+/** What local mode needs of a runner: start the job the uploaded file belongs to. */
+export interface ImportJobStarter {
+  run(jobId: string): Promise<unknown>;
+}
 
 export const IMPORT_TYPES: readonly ImportType[] = ['members', 'intersections', 'values'];
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}\.csv$/i;
@@ -19,7 +23,7 @@ const CUBE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 export type Authorize = (request: FastifyRequest, reply: FastifyReply) => Promise<void> | void;
 
 export interface ImportRoutesOptions {
-  readonly jobs: ImportJobs;
+  readonly jobs: Pick<ImportJobs, 'create' | 'get'>;
   readonly store: ImportObjectStore;
   /** Admin check (D12, #19). The routes never run without it. */
   readonly authorize: Authorize;
@@ -29,7 +33,7 @@ export interface ImportRoutesOptions {
    * Local mode: files are PUT to the API itself, written to disk and imported by this runner,
    * using the same service as the import Lambda. Omit in AWS, where S3 starts the Lambda.
    */
-  readonly local?: { readonly store: LocalDiskObjectStore; readonly runner: ImportRunner };
+  readonly local?: { readonly store: LocalDiskObjectStore; readonly runner: ImportJobStarter };
 }
 
 export interface CreateImportBody {
