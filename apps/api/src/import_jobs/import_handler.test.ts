@@ -1,7 +1,7 @@
 import type { S3Event } from 'aws-lambda';
 import { describe, expect, it, vi } from 'vitest';
 import { handleImportEvent, jobIdFromKey } from './import_handler';
-import type { ImportRunner } from './import_runner';
+import type { JobRunner } from './import_handler';
 
 const ID = '3f2b8c1e-9d4a-4b6e-8a1f-0c7d5e2a9b13';
 
@@ -35,7 +35,7 @@ describe('handleImportEvent', () => {
       .fn()
       .mockResolvedValueOnce({ kind: 'finished' })
       .mockResolvedValueOnce({ kind: 'skipped', reason: 'already_started' });
-    const runner = { run } as unknown as ImportRunner;
+    const runner = { run } as unknown as JobRunner;
     const result = await handleImportEvent(
       event(
         `imports/${ID}/a.csv`,

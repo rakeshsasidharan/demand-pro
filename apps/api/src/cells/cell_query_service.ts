@@ -1,95 +1,14 @@
 import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type { CellMeta, CellQuery, CellQueryResult } from '@demandpro/domain';
-import type pg from 'pg';
 import type { LoadedCube } from '../cube';
 import { describeEditability } from '../spread';
 import { allowedLevelsOf, closedPrefix, tupleFor } from './cell_scope';
-import type { CubeProvider } from './cube_provider';
 import { CellRequestError } from './errors';
-import {
-  ModelContextCache,
-  type QueryContext,
-  type QueryMeasure,
-  type QueryWorksheet,
-} from './query_context';
+import type { QueryContext, QueryMeasure, QueryWorksheet } from './query_context';
 
 export interface Versions {
   readonly model: number;
   readonly scenario: number;
-}
-
-/**
- * Answers `POST /cells/query` (tech spec §8.3): aggregated values for rows × measures × periods,
- * with the server's own verdict on editability. Each measure is read from its own cube; row
- * dimensions a measure is not defined over are flagged `nonDimensioned` (D15) and the value shown
- * is the one at the member tuple of the dimensions it has.
- */
-export class CellQueryService {
-  private readonly contexts: ModelContextCache;
-
-  /**
-   * `cubes` is shared with the edit service, so an edit committed on this instance is visible to
-   * the next query at once. `registry` holds the custom aggregators the measures may name.
-   */
-  constructor(
-    private readonly pool: pg.Pool,
-    private readonly cubes: CubeProvider,
-    private readonly registry?: AggregatorRegistry,
-    contexts?: ModelContextCache,
-  ) {
-    this.contexts = contexts ?? new ModelContextCache(pool);
-  }
-
-  private async currentVersions(scenarioId: string): Promise<Versions | undefined> {
-    const result = await this.pool.query<{ model: string; scenario: string | null }>(
-      `SELECT (SELECT version::text FROM model_version WHERE id = 1) AS model,
-              (SELECT version::text FROM scenario_version WHERE scenario_id = $1) AS scenario`,
-      [scenarioId],
-    );
-    const row = result.rows[0];
-    if (row === undefined || row.scenario === null) {
-      return undefined;
-    }
-    return { model: Number(row.model), scenario: Number(row.scenario) };
-  }
-
-  async query(query: CellQuery): Promise<CellQueryResult> {
-    if (!/^[1-9]\d{0,17}$/.test(query.scenarioId)) {
-      throw new CellRequestError(404, 'not_found', `Scenario "${query.scenarioId}" does not exist`);
-    }
-    const versions = await this.currentVersions(query.scenarioId);
-    if (versions === undefined) {
-      throw new CellRequestError(404, 'not_found', `Scenario "${query.scenarioId}" does not exist`);
-    }
-    const context = await this.contexts.get(versions.model);
-    const worksheet = context.worksheets.get(query.worksheetId);
-    if (worksheet === undefined) {
-      throw new CellRequestError(
-        404,
-        'not_found',
-        `Worksheet "${query.worksheetId}" does not exist`,
-      );
-    }
-    validateCellQuery(query, context, worksheet);
-
-    const measures = query.measureIds.map((id) => context.measures.get(id) as QueryMeasure);
-    const loadedByCube = new Map<string, LoadedCube>();
-    for (const cubeId of new Set(measures.map((measure) => measure.cubeId))) {
-      loadedByCube.set(
-        cubeId,
-        (await this.cubes.acquire({ cubeId, scenarioId: query.scenarioId })).loaded,
-      );
-    }
-    return answerCellQuery(
-      query,
-      context,
-      worksheet,
-      measures,
-      loadedByCube,
-      versions,
-      this.registry,
-    );
-  }
 }
 
 /** Computes the answer of a validated query from the cubes of the measures it names. */

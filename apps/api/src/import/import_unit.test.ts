@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { csvField, csvRow, parseCsvLine } from './csv';
-import { checkImportSize, LAMBDA_MAX_BYTES } from './import_service';
+import { checkImportSize, LAMBDA_MAX_BYTES } from './limits';
 import { IssueLog } from './report';
 import { readCsv, textSource, type CsvSource } from './source';
-import { arrayElement, textArrayLiteral } from './staging';
 import { exactHeader, parseInteger, tableRows } from './table';
 
 async function collect<T>(rows: AsyncIterable<T>): Promise<T[]> {
@@ -113,13 +112,6 @@ describe('IssueLog', () => {
     expect(log.total).toBe(5);
     expect(log.issues).toHaveLength(1);
     expect(log.hasIssues).toBe(true);
-  });
-});
-
-describe('staging literals', () => {
-  it('quotes array elements so codes with commas, braces and quotes survive', () => {
-    expect(arrayElement('a"b\\c')).toBe('"a\\"b\\\\c"');
-    expect(textArrayLiteral(['A', 'B,C', '{x}'])).toBe('{"A","B,C","{x}"}');
   });
 });
 

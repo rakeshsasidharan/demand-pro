@@ -1,13 +1,48 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   fileSource,
   parseCsvLine,
-  type ImportOptions,
+  type CsvSource,
   type ImportReport,
-  type ImportService,
 } from '@demandpro/api/import';
+import {
+  diskValuesSource,
+  type ImportRequest,
+  type ValuesFileSource,
+} from '@demandpro/api/import_pipeline';
+
+/** What every import of the command takes besides its files (the job id is made per import). */
+export type ImportOptions = Omit<ImportRequest, 'jobId'>;
+
+/** The imports the command line runs: the import pipeline over the model document and the logs. */
+export interface Importer {
+  importMembers(
+    files: { readonly levels?: CsvSource; readonly members: CsvSource },
+    request: ImportRequest,
+  ): Promise<ImportReport>;
+  importIntersections(
+    cubeCode: string,
+    source: CsvSource,
+    request: ImportRequest,
+  ): Promise<ImportReport>;
+  importValues(
+    cubeCode: string,
+    source: ValuesFileSource,
+    request: ImportRequest,
+  ): Promise<ImportReport>;
+}
+
+/** A job id for one import of the command line. */
+function request(options: ImportOptions): ImportRequest {
+  return { ...options, jobId: `cli-${randomUUID()}` };
+}
+
+async function valuesSource(path: string): Promise<ValuesFileSource> {
+  return diskValuesSource(basename(path), path, (await stat(path)).size);
+}
 
 export const USAGE = `Usage:
   importer members --members <members.csv> [--levels <levels.csv>]
@@ -23,9 +58,10 @@ members        Imports dimension levels and members. Members are merged by dimen
 intersections  Imports the leaf-member combinations of a cube. Existing ones are left alone.
 values         Imports a weekly values matrix. Closed weeks may be written (D13) and are audited.
 fixture        Imports a tools/datagen fixture: members, then each cube's intersections and values.
-               The dimensions, scenarios, cubes and measures must already exist.
+               The model (dimensions, scenarios, cubes, measures) must already exist: pnpm db:seed
+               creates it from a fixture.
 
-The database is DATABASE_URL (default: the docker-compose database).
+The environment is the one LOG_TABLE_NAME, DATA_BUCKET and your AWS credentials name.
 Any problem in a file aborts that import and nothing from it is saved. Exit code 1 on problems.`;
 
 export class UsageError extends Error {}
@@ -141,10 +177,10 @@ async function cubeCodes(directory: string): Promise<string[]> {
     .map((line) => parseCsvLine(line)[0] ?? '');
 }
 
-/** Runs a parsed command against an import service. Stops at the first import that fails. */
+/** Runs a parsed command against the importer. Stops at the first import that fails. */
 export async function execute(
   { command, options }: Parsed,
-  service: ImportService,
+  service: Importer,
 ): Promise<RunResult> {
   const output: string[] = [];
   const step = async (label: string, run: () => Promise<ImportReport>): Promise<boolean> => {
@@ -157,17 +193,23 @@ export async function execute(
       const members = await fileSource(command.members);
       const levels = command.levels === undefined ? undefined : await fileSource(command.levels);
       const ok = await step('members', () =>
-        service.importMembers({ members, ...(levels === undefined ? {} : { levels }) }, options),
+        service.importMembers(
+          { members, ...(levels === undefined ? {} : { levels }) },
+          request(options),
+        ),
       );
       return { ok, output };
     }
     case 'intersections':
     case 'values': {
-      const source = await fileSource(command.file);
-      const ok = await step(`${command.kind} (${command.cube})`, () =>
+      const ok = await step(`${command.kind} (${command.cube})`, async () =>
         command.kind === 'intersections'
-          ? service.importIntersections(command.cube, source, options)
-          : service.importValues(command.cube, source, options),
+          ? service.importIntersections(
+              command.cube,
+              await fileSource(command.file),
+              request(options),
+            )
+          : service.importValues(command.cube, await valuesSource(command.file), request(options)),
       );
       return { ok, output };
     }
@@ -179,7 +221,7 @@ export async function execute(
             levels: await fileSource(join(dir, 'levels.csv')),
             members: await fileSource(join(dir, 'members.csv')),
           },
-          options,
+          request(options),
         ),
       );
       if (!ok) {
@@ -192,7 +234,7 @@ export async function execute(
             service.importIntersections(
               cube,
               await fileSource(join(dir, `intersections_${lower}.csv`)),
-              options,
+              request(options),
             ),
           ))
         ) {
@@ -200,7 +242,11 @@ export async function execute(
         }
         if (
           !(await step(`values (${cube})`, async () =>
-            service.importValues(cube, await fileSource(join(dir, `values_${lower}.csv`)), options),
+            service.importValues(
+              cube,
+              await valuesSource(join(dir, `values_${lower}.csv`)),
+              request(options),
+            ),
           ))
         ) {
           return { ok: false, output };

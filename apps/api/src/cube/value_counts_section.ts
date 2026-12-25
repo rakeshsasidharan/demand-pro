@@ -1,6 +1,6 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { ValueCounts } from '../event_log/value_counts';
-import type { LoadedCube } from './load_from_db';
+import type { LoadedCube } from './loaded_cube';
 
 /**
  * The count section of a scenario base (design §14.3): how many non-null cells each measure

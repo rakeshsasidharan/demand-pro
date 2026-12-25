@@ -1,9 +1,7 @@
 import { ErrorEnvelopeSchema } from '@demandpro/domain';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CellEditService } from './cell_edit_service';
-import type { CellQueryService } from './cell_query_service';
-import { cellRoutes } from './cell_routes';
+import { cellRoutes, type CellEditPort, type CellQueryPort } from './cell_routes';
 import { CellRequestError } from './errors';
 
 const body = {
@@ -17,14 +15,14 @@ describe('PATCH /cells routing', () => {
   let app: FastifyInstance;
 
   async function build(
-    editService: Pick<CellEditService, 'edit'> | undefined,
+    editService: CellEditPort | undefined,
     resolveUser?: () => string | undefined,
   ): Promise<void> {
     app = Fastify();
     await app.register(cellRoutes, {
       prefix: '/api',
-      service: {} as CellQueryService,
-      ...(editService === undefined ? {} : { editService: editService as CellEditService }),
+      service: {} as CellQueryPort,
+      ...(editService === undefined ? {} : { editService: editService }),
       ...(resolveUser === undefined ? {} : { resolveUser }),
     });
     await app.ready();

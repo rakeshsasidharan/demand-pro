@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ImportReport, ImportType } from '../import';
-import { storeSource } from '../import_jobs/import_runner';
+import { storeSource } from '../import_jobs/store_source';
 import type { ImportObjectStore } from '../import_jobs/object_store';
 import type { ImportPipeline } from './import_pipeline';
 import type { ImportJobRecord, ImportJobStore, ScenarioProgress } from './job_store';

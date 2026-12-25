@@ -1,6 +1,7 @@
 #!/usr/bin/env -S node --import tsx
-import { createLocalPool } from '@demandpro/api/db';
-import { ImportService } from '@demandpro/api/import';
+import { storesFromEnvironment } from '@demandpro/api/aws_stores';
+import { createDocumentServices } from '@demandpro/api/document_app';
+import { ImportPipeline } from '@demandpro/api/import_pipeline';
 import { execute, parseCommand, UsageError, USAGE } from './run';
 
 /** `pnpm --filter @demandpro/importer import <command> ...`: see USAGE for the commands. */
@@ -18,14 +19,24 @@ try {
   process.exit(error instanceof UsageError || error instanceof TypeError ? 2 : 1);
 }
 
-const pool = createLocalPool();
+const stores = storesFromEnvironment();
+if (stores === undefined) {
+  process.stderr.write('Set LOG_TABLE_NAME and DATA_BUCKET (and AWS credentials).\n');
+  process.exit(2);
+}
+const services = createDocumentServices(stores);
 try {
-  const result = await execute(parsed, new ImportService(pool));
+  const result = await execute(
+    parsed,
+    new ImportPipeline({
+      models: services.models,
+      scenarios: services.scenarios,
+      machine: services.machine,
+    }),
+  );
   process.stdout.write(`${result.output.join('\n')}\n`);
   process.exitCode = result.ok ? 0 : 1;
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
-} finally {
-  await pool.end();
 }

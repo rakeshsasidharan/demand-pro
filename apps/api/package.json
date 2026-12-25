@@ -7,24 +7,21 @@
   "exports": {
     ".": "./src/app.ts",
     "./cube": "./src/cube/index.ts",
-    "./snapshot": "./src/snapshot/index.ts",
     "./spread": "./src/spread/index.ts",
     "./import": "./src/import/index.ts",
-    "./db": "./src/db/local_database.ts"
+    "./import_pipeline": "./src/import_pipeline/index.ts",
+    "./aws_stores": "./src/aws_stores.ts",
+    "./document_app": "./src/document_app.ts"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build:lambda": "node scripts/build_lambda.mjs",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/db/migrate_cli.ts",
     "db:seed": "tsx src/seed/seed_cli.ts",
-    "db:seed:postgres": "tsx src/db/seed/seed_cli.ts",
     "check:references": "tsx src/check_references_cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1194.0",
     "@aws-sdk/client-s3": "^3.1187.0",
-    "@aws-sdk/rds-signer": "^3.1182.0",
     "@aws-sdk/s3-request-presigner": "^3.1187.0",
     "@demandpro/aggregation": "workspace:*",
     "@demandpro/auth": "workspace:*",
@@ -33,21 +30,14 @@
     "@demandpro/hierarchy": "workspace:*",
     "@fastify/aws-lambda": "^6.4.2",
     "@fastify/compress": "^9.3.1",
-    "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
-    "pg": "^8.23.1",
-    "pg-copy-streams": "^7.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@demandpro/bench": "workspace:*",
-    "@testcontainers/postgresql": "^12.2.2",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^22.20.7",
-    "@types/pg": "^8.23.1",
-    "@types/pg-copy-streams": "^1.2.5",
     "aws-sdk-client-mock": "^4.1.0",
-    "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "testcontainers": "^12.2.2",
     "tsx": "^4.23.15"

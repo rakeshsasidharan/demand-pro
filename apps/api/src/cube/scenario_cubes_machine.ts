@@ -12,7 +12,7 @@ import { decodeSnapshotSync, encodeSnapshotSync } from '../snapshot/snapshot_for
 import { ValueCounts } from '../event_log/value_counts';
 import { decodeDelta, type CellDelta } from './cell_delta';
 import { decodeCountSection, encodeCountSection } from './value_counts_section';
-import type { LoadedCube } from './load_from_db';
+import type { LoadedCube } from './loaded_cube';
 import type { ScenarioCubeOptions } from './scenario_cube';
 import {
   buildLoadedCube,

@@ -3,11 +3,10 @@ import { generateKeyPairSync } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../app';
-import { createTestDatabase, type TestDatabase } from '../db/test_database';
+import { memoryStores } from '../document_test_support';
+import type { DocumentStores } from '../document_app';
 import { registerAuthorization } from './authorization';
 import { registerSessionAuth } from './session_auth';
-
-const database: TestDatabase | undefined = await createTestDatabase();
 
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -28,8 +27,8 @@ function concreteUrl(pattern: string): string {
     .replace(/@@COLON@@/g, ':');
 }
 
-describe.skipIf(database === undefined)('admin authorization on the real API', () => {
-  const pool = database?.pool as NonNullable<typeof database>['pool'];
+describe('admin authorization on the real API', () => {
+  let stores: DocumentStores & Awaited<ReturnType<typeof memoryStores>>;
   let app: FastifyInstance;
   const adminRoutes: AdminRoute[] = [];
 
@@ -44,7 +43,8 @@ describe.skipIf(database === undefined)('admin authorization on the real API', (
   });
 
   beforeAll(async () => {
-    app = buildApp({}, { pool });
+    stores = await memoryStores();
+    app = buildApp({}, { stores });
     app.addHook('onRoute', (route) => {
       for (const method of [route.method].flat()) {
         if (route.url.startsWith('/api/admin') && method !== 'HEAD') {
@@ -59,7 +59,6 @@ describe.skipIf(database === undefined)('admin authorization on the real API', (
 
   afterAll(async () => {
     await app.close();
-    await database?.drop();
   });
 
   const send = (route: AdminRoute, role?: 'planner' | 'admin') =>
@@ -83,6 +82,7 @@ describe.skipIf(database === undefined)('admin authorization on the real API', (
       expect(response.json()).toMatchObject({ error: { code: 'forbidden' } });
     }
     // A valid create request from a planner is refused too, and nothing is written.
+    const headBefore = (await stores.log.modelHead()).version;
     const attempt = await app.inject({
       method: 'POST',
       url: '/api/admin/dimensions',
@@ -90,8 +90,7 @@ describe.skipIf(database === undefined)('admin authorization on the real API', (
       payload: { code: 'PLANNER_TRY', name: 'Planner try', levels: ['Group', 'Item'] },
     });
     expect(attempt.statusCode).toBe(403);
-    const dimensions = await pool.query('SELECT 1 FROM dimension WHERE code = $1', ['PLANNER_TRY']);
-    expect(dimensions.rowCount).toBe(0);
+    expect((await stores.log.modelHead()).version).toBe(headBefore);
   });
 
   it('answers 401 to a request without a session on every admin route', async () => {
@@ -120,10 +119,7 @@ describe.skipIf(database === undefined)('admin authorization on the real API', (
       payload: { code: 'AUTHZ_CHANNEL', name: 'Channel', levels: ['Group', 'Channel'] },
     });
     expect(response.statusCode).toBe(201);
-    const change = await pool.query<{ user: string }>(
-      `SELECT "user" FROM model_change WHERE entity = 'dimension' ORDER BY id DESC LIMIT 1`,
-    );
-    expect(change.rows[0]?.user).toBe('admin@example.test');
+    expect((await stores.log.modelHead()).change?.user).toBe('admin@example.test');
   });
 
   it('lets a planner use the non-admin routes', async () => {

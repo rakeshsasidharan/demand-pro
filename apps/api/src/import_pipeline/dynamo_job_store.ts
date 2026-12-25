@@ -7,7 +7,7 @@ import {
   type DynamoDBClient,
 } from '@aws-sdk/client-dynamodb';
 import type { ImportReport, ImportType } from '../import';
-import type { ImportJobParams, ImportJobStatus } from '../import_jobs/import_job_repository';
+import type { ImportJobParams, ImportJobStatus } from '../import_jobs/import_job';
 import { CorruptLogError } from '../event_log/log_types';
 import type {
   ImportJobRecord,

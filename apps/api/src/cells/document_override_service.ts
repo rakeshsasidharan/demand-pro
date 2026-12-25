@@ -10,9 +10,17 @@ import type { DimensionIndex } from '@demandpro/hierarchy';
 import type { AuditItem, AuditStore } from '../event_log/audit_projection';
 import { queryContextOf } from './document_context';
 import { CellRequestError } from './errors';
-import { overlaps } from './override_service';
 import type { ReasonService } from './reason_store';
 import type { ScenarioAccess } from './scenario_registry';
+
+/** Whether two members of one dimension share leaves: one is the other or an ancestor of it. */
+export function overlaps(index: DimensionIndex, memberA: number, memberB: number): boolean {
+  const loA = index.leafLo[memberA] as number;
+  const hiA = index.leafHi[memberA] as number;
+  const loB = index.leafLo[memberB] as number;
+  const hiB = index.leafHi[memberB] as number;
+  return loA < hiB && loB < hiA;
+}
 
 /** What the override routes need of their service, whichever store backs it. */
 export interface OverridePort {

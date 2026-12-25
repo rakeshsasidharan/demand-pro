@@ -31,14 +31,9 @@ import type {
 } from 'fastify';
 import { z } from 'zod';
 import { ModelError } from './errors';
-import type { ModelService } from './model_service';
-import type { Mutated } from './transaction';
+import type { AdminModelService, Mutated } from './service_types';
 
-/**
- * What the admin routes call: the PostgreSQL `ModelService`, or a service with the same methods
- * over the model document (design §13.4), such as `ModelChangeService` for the routes it covers.
- */
-export type AdminModelService = Pick<ModelService, keyof ModelService>;
+export type { AdminModelService };
 
 export interface AdminRoutesOptions {
   service: AdminModelService;

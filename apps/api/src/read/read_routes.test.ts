@@ -7,7 +7,7 @@ import Fastify from 'fastify';
 import { describe, expect, it, vi } from 'vitest';
 import type { HealthProbe } from './health';
 import { etagFor, matchesEtag, readRoutes } from './read_routes';
-import type { ReadService } from './read_service';
+import type { ReadModelService } from './read_service';
 
 describe('etagFor / matchesEtag', () => {
   it('keys the ETag by model version and resource', () => {
@@ -27,11 +27,11 @@ describe('etagFor / matchesEtag', () => {
   });
 });
 
-function build(service: Partial<ReadService>, health: HealthProbe, environment?: string) {
+function build(service: Partial<ReadModelService>, health: HealthProbe, environment?: string) {
   const app = Fastify();
   void app.register(readRoutes, {
     prefix: '/api',
-    service: service as ReadService,
+    service: service as ReadModelService,
     health,
     ...(environment === undefined ? {} : { environment }),
   });
@@ -100,7 +100,7 @@ describe('read routes without a database', () => {
     const app = Fastify();
     void app.register(readRoutes, {
       prefix: '/api',
-      service: { currentModelVersion: async () => 1 } as unknown as ReadService,
+      service: { currentModelVersion: async () => 1 } as unknown as ReadModelService,
       health: { check: async () => 'ok' },
       preHandler: async (_request, reply) => {
         await reply.code(401).send({ error: { code: 'unauthenticated', message: 'no' } });
@@ -127,7 +127,7 @@ describe('GET /api/aggregators', () => {
     const app = Fastify();
     void app.register(readRoutes, {
       prefix: '/api',
-      service: {} as ReadService,
+      service: {} as ReadModelService,
       health: { check: async () => 'ok' },
       aggregators,
     });

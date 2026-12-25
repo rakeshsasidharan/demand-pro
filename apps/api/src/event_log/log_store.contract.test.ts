@@ -2,10 +2,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { LocalDiskSnapshotStore } from '../snapshot/snapshot_store';
+import { LocalDiskBlobStore } from './local_disk_blob_store';
 import { compactScenario } from './compaction';
 import { DynamoLogStore, entryItem, itemEntry } from './dynamo_log_store';
-import { blobStoreOver, MAX_SWITCH_ENTRIES, type BlobStore, type LogStore } from './log_store';
+import { MAX_SWITCH_ENTRIES, type BlobStore, type LogStore } from './log_store';
 import { CorruptLogError, type LogEntry } from './log_types';
 import { MemoryBlobStore, MemoryLogStore } from './memory_stores';
 import { changeModel } from './model_fence';
@@ -344,7 +344,7 @@ describe.each([
     create: async () => {
       const root = await mkdtemp(join(tmpdir(), 'demandpro-blobs-'));
       return {
-        blobs: blobStoreOver(new LocalDiskSnapshotStore(root)),
+        blobs: new LocalDiskBlobStore(root),
         done: () => rm(root, { recursive: true, force: true }),
       };
     },

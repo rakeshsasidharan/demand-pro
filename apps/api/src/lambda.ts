@@ -33,7 +33,7 @@ function secretsMatch(provided: string | undefined, expected: string): boolean {
  */
 export function importsFromEnvironment(
   env: NodeJS.ProcessEnv = process.env,
-): AppDependencies['documentImports'] {
+): AppDependencies['imports'] {
   const bucket = env['IMPORTS_BUCKET'];
   if (bucket === undefined || bucket === '') {
     return undefined;
@@ -55,13 +55,13 @@ export function buildLambdaApp(
   writeMetric?: (line: string) => void,
   sessionAuth?: SessionAuthOptions,
   stores?: DocumentStores,
-  imports: AppDependencies['documentImports'] = importsFromEnvironment(),
+  imports: AppDependencies['imports'] = importsFromEnvironment(),
 ): FastifyInstance {
   const app = buildApp(
     { logger: { level: process.env['LOG_LEVEL'] ?? 'info' } },
     {
       ...(stores === undefined ? {} : { stores }),
-      ...(imports === undefined ? {} : { documentImports: imports }),
+      ...(imports === undefined ? {} : { imports }),
     },
   );
   // Request durations feed the warm p95 alarm. Responses that wait for a cube to

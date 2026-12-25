@@ -27,12 +27,12 @@ import { baseBlobKey, type BlobStore, type LogStore } from '../event_log/log_sto
 import { ModelChangingError } from '../event_log/log_types';
 import { changeModel, type ModelChangeOptions } from '../event_log/model_fence';
 import { frozenCounts, ValueCounts, type CountSource } from '../event_log/value_counts';
-import type { AdminModelService } from '../model/admin_routes';
+import type { AdminModelService } from '../model/service_types';
 import { ModelBusyError } from '../model/errors';
-import type { CubeView, GenerateIntersectionsResult } from '../model/cubes';
-import type { CopyScenarioResult, ScenarioView } from '../model/scenarios';
-import type { TimeConfigurationResult } from '../model/time_configuration';
-import type { Mutated } from '../model/transaction';
+import type { CubeView, GenerateIntersectionsResult } from '../model/service_types';
+import type { CopyScenarioResult, ScenarioView } from '../model/service_types';
+import type { TimeConfigurationResult } from '../model/service_types';
+import type { Mutated } from '../model/service_types';
 import * as cubes from './cube_changes';
 import * as dimensions from './dimension_changes';
 import { encodeDocument, modelDocumentKey } from './document';

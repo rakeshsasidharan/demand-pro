@@ -17,9 +17,8 @@
     "e2e": "pnpm --filter @demandpro/web e2e",
     "build": "tsc -b && pnpm -r --if-present build",
     "dev": "pnpm -r --parallel --if-present dev",
-    "db:up": "docker compose up -d --wait postgres dynamodb",
+    "db:up": "docker compose up -d --wait dynamodb",
     "db:down": "docker compose down",
-    "db:migrate": "pnpm --filter @demandpro/api db:migrate",
     "db:seed": "pnpm --filter @demandpro/api db:seed"
   },
   "devDependencies": {
