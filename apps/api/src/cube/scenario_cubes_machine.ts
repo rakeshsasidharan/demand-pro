@@ -9,7 +9,9 @@ import {
 import type { ModelDocument } from '../model_document/document';
 import { indexModel, type LoadedModel } from '../model_document/loaded_model';
 import { decodeSnapshotSync, encodeSnapshotSync } from '../snapshot/snapshot_format';
+import { ValueCounts } from '../event_log/value_counts';
 import { decodeDelta, type CellDelta } from './cell_delta';
+import { decodeCountSection, encodeCountSection } from './value_counts_section';
 import type { LoadedCube } from './load_from_db';
 import type { ScenarioCubeOptions } from './scenario_cube';
 import {
@@ -45,15 +47,18 @@ export class BaseFormatError extends Error {
 /**
  * Whole scenario state at a version (design §2, `bases/`):
  *
- *   8 bytes   magic "DPBASE01"
+ *   8 bytes   magic "DPBASE02"
  *   4 bytes   manifest length N (uint32, little endian), then N bytes of JSON:
  *             `{ cubes: [{ cubeId, holds: { <measureId>: [row, week, row, week, ...] } }] }`
  *   4 bytes   model document length M (uint32), then the M stored bytes of the document the
  *             state is laid out on, so a base needs nothing else to be read (§5.1)
  *   per cube, in manifest order:
  *     4 bytes   snapshot length (uint32), then one snapshot of `snapshot_format.ts`
+ *   4 bytes   count section length (uint32), then the section of `value_counts_section.ts`:
+ *             how many non-null cells each measure holds on each intersection, counted from the
+ *             values when the base is written, never summed (design §14.3)
  */
-const MAGIC = Buffer.from('DPBASE01', 'ascii');
+const MAGIC = Buffer.from('DPBASE02', 'ascii');
 
 interface Manifest {
   readonly cubes: ReadonlyArray<{
@@ -90,41 +95,13 @@ export class ScenarioCubesMachine implements StateMachine<ScenarioCubesState> {
   }
 
   public decode(body: Uint8Array, model?: Uint8Array): ScenarioCubesState {
-    const buffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-    if (buffer.length < MAGIC.length + 8 || !buffer.subarray(0, MAGIC.length).equals(MAGIC)) {
-      throw new BaseFormatError('not a scenario base (bad magic)');
-    }
-    let offset = MAGIC.length;
-    const take = (what: string): Buffer => {
-      if (offset + 4 > buffer.length) {
-        throw new BaseFormatError(`the base is truncated (${what})`);
-      }
-      const length = buffer.readUInt32LE(offset);
-      offset += 4;
-      if (offset + length > buffer.length) {
-        throw new BaseFormatError(`the base is truncated (${what})`);
-      }
-      const part = buffer.subarray(offset, offset + length);
-      offset += length;
-      return part;
-    };
-    let manifest: Manifest;
-    try {
-      manifest = JSON.parse(take('manifest').toString('utf8')) as Manifest;
-    } catch (error) {
-      if (error instanceof BaseFormatError) {
-        throw error;
-      }
-      throw new BaseFormatError('the base manifest is not valid JSON');
-    }
-    if (!Array.isArray(manifest.cubes)) {
-      throw new BaseFormatError('the base manifest is not valid');
-    }
-    const embedded = new Uint8Array(take('model document'));
+    const parts = splitBase(body);
+    const { manifest } = parts;
+    const embedded = new Uint8Array(parts.model);
     const stored = this.loadModel(embedded);
     const decoded = new Map<string, LoadedCube>();
     for (const section of manifest.cubes) {
-      const snapshot = decodeSnapshotSync(take(`cube ${section.cubeId}`));
+      const snapshot = decodeSnapshotSync(parts.cubes.get(section.cubeId) as Buffer);
       const cubeIndex = stored.cubeById.get(section.cubeId);
       if (cubeIndex === undefined || snapshot.header.cubeId !== section.cubeId) {
         throw new BaseFormatError(`the base holds cube ${section.cubeId}, which its model lacks`);
@@ -147,9 +124,6 @@ export class ScenarioCubesMachine implements StateMachine<ScenarioCubesState> {
         );
       }
       decoded.set(section.cubeId, loaded);
-    }
-    if (offset !== buffer.length) {
-      throw new BaseFormatError('the base has trailing bytes');
     }
     const state: ScenarioCubesState = {
       model: stored,
@@ -193,6 +167,7 @@ export class ScenarioCubesMachine implements StateMachine<ScenarioCubesState> {
         }),
       );
     }
+    part(encodeCountSection(sections.map(([, loaded]) => loaded)));
     return Buffer.concat(parts);
   }
 
@@ -246,6 +221,66 @@ export class ScenarioCubesMachine implements StateMachine<ScenarioCubesState> {
     }
     return model;
   }
+}
+
+/** The parts of a base, found without decoding any cube. */
+interface BaseParts {
+  readonly manifest: Manifest;
+  readonly model: Buffer;
+  /** The snapshot of each cube, by cube id. */
+  readonly cubes: ReadonlyMap<string, Buffer>;
+  readonly counts: Buffer;
+}
+
+function splitBase(body: Uint8Array): BaseParts {
+  const buffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  if (buffer.length < MAGIC.length + 8 || !buffer.subarray(0, MAGIC.length).equals(MAGIC)) {
+    throw new BaseFormatError('not a scenario base (bad magic)');
+  }
+  let offset = MAGIC.length;
+  const take = (what: string): Buffer => {
+    if (offset + 4 > buffer.length) {
+      throw new BaseFormatError(`the base is truncated (${what})`);
+    }
+    const length = buffer.readUInt32LE(offset);
+    offset += 4;
+    if (offset + length > buffer.length) {
+      throw new BaseFormatError(`the base is truncated (${what})`);
+    }
+    const part = buffer.subarray(offset, offset + length);
+    offset += length;
+    return part;
+  };
+  let manifest: Manifest;
+  try {
+    manifest = JSON.parse(take('manifest').toString('utf8')) as Manifest;
+  } catch (error) {
+    if (error instanceof BaseFormatError) {
+      throw error;
+    }
+    throw new BaseFormatError('the base manifest is not valid JSON');
+  }
+  if (!Array.isArray(manifest.cubes)) {
+    throw new BaseFormatError('the base manifest is not valid');
+  }
+  const model = take('model document');
+  const cubes = new Map<string, Buffer>();
+  for (const section of manifest.cubes) {
+    cubes.set(section.cubeId, take(`cube ${section.cubeId}`));
+  }
+  const counts = take('counts');
+  if (offset !== buffer.length) {
+    throw new BaseFormatError('the base has trailing bytes');
+  }
+  return { manifest, model, cubes, counts };
+}
+
+/**
+ * The value counts a base carries (design §14.3), read without decoding its cubes: the guards of
+ * a model change sum these over the scenarios frozen by the change.
+ */
+export function baseValueCounts(body: Uint8Array): ValueCounts {
+  return decodeCountSection(splitBase(body).counts);
 }
 
 function holdsOf(raw: Readonly<Record<string, readonly number[]>>): CubeHolds {

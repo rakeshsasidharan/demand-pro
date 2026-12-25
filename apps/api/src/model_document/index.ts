@@ -13,3 +13,4 @@ export * from './scenario_copy';
 export * from './time_changes';
 export * from './worksheet_changes';
 export * from './document_read_service';
+export * from './cubes_copier';
