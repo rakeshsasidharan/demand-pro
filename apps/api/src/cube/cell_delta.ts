@@ -1,4 +1,5 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
+import type { CountEffect } from '../event_log/value_counts';
 import type { CellEdit, HoldChange } from './scenario_cube';
 
 /**
@@ -34,6 +35,12 @@ export interface CellDelta {
   readonly source: DeltaSource;
   readonly cubes: readonly CubeDelta[];
   readonly audit: readonly DeltaAuditRow[];
+  /**
+   * What the delta does to the value counts (design §14.3): +1 for a cell that gains a value, -1
+   * for one that loses it, per measure and intersection. The writer records them because only it
+   * knows each cell's old value; the guards of a model change add them to the base's counts.
+   */
+  readonly effects: readonly CountEffect[];
 }
 
 /** The payload is not a delta this release can read. */
@@ -54,6 +61,7 @@ interface CubeSection {
 interface Header {
   readonly source: DeltaSource;
   readonly audit: readonly DeltaAuditRow[];
+  readonly effects: readonly CountEffect[];
   readonly cubes: readonly CubeSection[];
 }
 
@@ -111,7 +119,12 @@ export function encodeDelta(delta: CellDelta): Uint8Array {
       chunks.push(padded);
     }
   }
-  const header: Header = { source: delta.source, audit: delta.audit, cubes: sections };
+  const header: Header = {
+    source: delta.source,
+    audit: delta.audit,
+    effects: delta.effects,
+    cubes: sections,
+  };
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
   const lengthPrefix = Buffer.alloc(4);
   lengthPrefix.writeUInt32LE(headerBytes.length);
@@ -125,6 +138,13 @@ function isHeader(value: unknown): value is Header {
     typeof header === 'object' &&
     (header.source === 'ui' || header.source === 'paste' || header.source === 'import') &&
     Array.isArray(header.audit) &&
+    Array.isArray(header.effects) &&
+    header.effects.every(
+      (effect) =>
+        typeof effect.measureId === 'string' &&
+        typeof effect.intersectionId === 'string' &&
+        Number.isInteger(effect.delta),
+    ) &&
     Array.isArray(header.cubes) &&
     header.cubes.every(
       (cube) =>
@@ -217,5 +237,5 @@ export function decodeDelta(payload: Uint8Array): CellDelta {
   if (offset !== raw.length) {
     throw new DeltaFormatError('the delta has trailing bytes');
   }
-  return { source: header.source, cubes, audit: header.audit };
+  return { source: header.source, cubes, audit: header.audit, effects: header.effects };
 }

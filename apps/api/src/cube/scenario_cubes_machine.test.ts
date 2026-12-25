@@ -41,6 +41,7 @@ describe('delta payloads', () => {
           note: 'x',
         },
       ],
+      effects: [{ measureId: '2', intersectionId: 'i7', delta: 1 }],
     };
     expect(decodeDelta(encodeDelta(delta))).toEqual(delta);
   });
@@ -70,6 +71,7 @@ describe('the scenario cubes machine', () => {
           },
         ],
         audit: [],
+        effects: [],
       }),
     );
     expect(cube?.cube.baseValue(forecast, 0, 0)).toBe(7);
@@ -94,6 +96,7 @@ describe('the scenario cubes machine', () => {
           },
         ],
         audit: [],
+        effects: [],
       }),
     );
     const decoded = new ScenarioCubesMachine().decode(machine.encode(state));
@@ -127,6 +130,7 @@ describe('the scenario cubes machine', () => {
           },
         ],
         audit: [],
+        effects: [],
       }),
     );
     const next = clone(document);
