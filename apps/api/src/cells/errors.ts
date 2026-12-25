@@ -6,6 +6,8 @@ export class CellRequestError extends Error {
       | 'validation_error'
       | 'not_found'
       | 'model_changed'
+      | 'model_changing'
+      | 'scenario_busy'
       | 'conflict'
       | 'not_editable'
       | 'scope_too_large',

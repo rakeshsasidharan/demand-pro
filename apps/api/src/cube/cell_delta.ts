@@ -1,0 +1,221 @@
+import { gunzipSync, gzipSync } from 'node:zlib';
+import type { CellEdit, HoldChange } from './scenario_cube';
+
+/**
+ * The payload of one `delta` log entry (design §3, §10): the changed base cells and holds of
+ * every cube a request touched, as packed arrays, plus the audit rows of the request, which
+ * travel inside the entry so the audit trail commits with the values (§5.6).
+ */
+
+/** One audit row: a user edit or a hold, however many leaves it touched. */
+export interface DeltaAuditRow {
+  readonly measureId: string;
+  readonly scope: Readonly<Record<string, unknown>>;
+  readonly oldAggregate: number | null;
+  readonly newAggregate: number | null;
+  readonly method: string;
+  readonly factor: number | null;
+  readonly leafCount: number;
+  /** Held leaves in scope that were left alone (D23). */
+  readonly heldCount: number;
+  readonly reasonCode: string | null;
+  readonly note: string | null;
+}
+
+export interface CubeDelta {
+  readonly cubeId: string;
+  readonly cells: readonly CellEdit[];
+  readonly holds: readonly HoldChange[];
+}
+
+export type DeltaSource = 'ui' | 'paste' | 'import';
+
+export interface CellDelta {
+  readonly source: DeltaSource;
+  readonly cubes: readonly CubeDelta[];
+  readonly audit: readonly DeltaAuditRow[];
+}
+
+/** The payload is not a delta this release can read. */
+export class DeltaFormatError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = 'DeltaFormatError';
+  }
+}
+
+interface CubeSection {
+  readonly cubeId: string;
+  readonly measureIds: readonly string[];
+  readonly cells: number;
+  readonly holds: number;
+}
+
+interface Header {
+  readonly source: DeltaSource;
+  readonly audit: readonly DeltaAuditRow[];
+  readonly cubes: readonly CubeSection[];
+}
+
+const GZIP_LEVEL = 1;
+
+function align8(length: number): number {
+  return Math.ceil(length / 8) * 8;
+}
+
+/** Serialises a delta: gzip of a JSON header followed by the packed arrays of each cube. */
+export function encodeDelta(delta: CellDelta): Uint8Array {
+  const sections: CubeSection[] = [];
+  const chunks: Uint8Array[] = [];
+  for (const cube of delta.cubes) {
+    const measureIds = [
+      ...new Set([...cube.cells.map((c) => c.measureId), ...cube.holds.map((h) => h.measureId)]),
+    ];
+    const measureIndex = new Map(measureIds.map((id, index) => [id, index]));
+    const cellCount = cube.cells.length;
+    const holdCount = cube.holds.length;
+    const cellMeasure = new Int32Array(cellCount);
+    const cellRow = new Int32Array(cellCount);
+    const cellWeek = new Int32Array(cellCount);
+    const cellValue = new Float64Array(cellCount);
+    cube.cells.forEach((cell, i) => {
+      cellMeasure[i] = measureIndex.get(cell.measureId) as number;
+      cellRow[i] = cell.row;
+      cellWeek[i] = cell.week;
+      cellValue[i] = cell.value ?? Number.NaN;
+    });
+    const holdMeasure = new Int32Array(holdCount);
+    const holdRow = new Int32Array(holdCount);
+    const holdWeek = new Int32Array(holdCount);
+    const holdFlag = new Uint8Array(holdCount);
+    cube.holds.forEach((hold, i) => {
+      holdMeasure[i] = measureIndex.get(hold.measureId) as number;
+      holdRow[i] = hold.row;
+      holdWeek[i] = hold.week;
+      holdFlag[i] = hold.held ? 1 : 0;
+    });
+    sections.push({ cubeId: cube.cubeId, measureIds, cells: cellCount, holds: holdCount });
+    for (const array of [
+      cellMeasure,
+      cellRow,
+      cellWeek,
+      cellValue,
+      holdMeasure,
+      holdRow,
+      holdWeek,
+      holdFlag,
+    ]) {
+      const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
+      const padded = new Uint8Array(align8(bytes.length));
+      padded.set(bytes);
+      chunks.push(padded);
+    }
+  }
+  const header: Header = { source: delta.source, audit: delta.audit, cubes: sections };
+  const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
+  const lengthPrefix = Buffer.alloc(4);
+  lengthPrefix.writeUInt32LE(headerBytes.length);
+  return gzipSync(Buffer.concat([lengthPrefix, headerBytes, ...chunks]), { level: GZIP_LEVEL });
+}
+
+function isHeader(value: unknown): value is Header {
+  const header = value as Partial<Header> | null;
+  return (
+    header !== null &&
+    typeof header === 'object' &&
+    (header.source === 'ui' || header.source === 'paste' || header.source === 'import') &&
+    Array.isArray(header.audit) &&
+    Array.isArray(header.cubes) &&
+    header.cubes.every(
+      (cube) =>
+        typeof cube.cubeId === 'string' &&
+        Array.isArray(cube.measureIds) &&
+        Number.isInteger(cube.cells) &&
+        cube.cells >= 0 &&
+        Number.isInteger(cube.holds) &&
+        cube.holds >= 0,
+    )
+  );
+}
+
+/** Parses a delta. Throws `DeltaFormatError` for anything that is not one. */
+export function decodeDelta(payload: Uint8Array): CellDelta {
+  let raw: Buffer;
+  try {
+    raw = gunzipSync(payload);
+  } catch {
+    throw new DeltaFormatError('the delta is not valid gzip data');
+  }
+  if (raw.length < 4) {
+    throw new DeltaFormatError('the delta is truncated (header)');
+  }
+  const headerLength = raw.readUInt32LE(0);
+  if (4 + headerLength > raw.length) {
+    throw new DeltaFormatError('the delta is truncated (header)');
+  }
+  let header: unknown;
+  try {
+    header = JSON.parse(raw.subarray(4, 4 + headerLength).toString('utf8'));
+  } catch {
+    throw new DeltaFormatError('the delta header is not valid JSON');
+  }
+  if (!isHeader(header)) {
+    throw new DeltaFormatError('the delta header is not valid');
+  }
+  let offset = 4 + headerLength;
+  const take = <T extends Int32Array | Float64Array | Uint8Array>(
+    make: (buffer: ArrayBuffer) => T,
+    count: number,
+    bytesPer: number,
+  ): T => {
+    const bytes = count * bytesPer;
+    if (offset + align8(bytes) > raw.length) {
+      throw new DeltaFormatError('the delta is truncated (arrays)');
+    }
+    // A copy: the decompressed buffer is not aligned for typed array views.
+    const copy = new Uint8Array(raw.subarray(offset, offset + bytes)).buffer;
+    offset += align8(bytes);
+    return make(copy);
+  };
+  const cubes: CubeDelta[] = header.cubes.map((section) => {
+    const cellMeasure = take((b) => new Int32Array(b), section.cells, 4);
+    const cellRow = take((b) => new Int32Array(b), section.cells, 4);
+    const cellWeek = take((b) => new Int32Array(b), section.cells, 4);
+    const cellValue = take((b) => new Float64Array(b), section.cells, 8);
+    const holdMeasure = take((b) => new Int32Array(b), section.holds, 4);
+    const holdRow = take((b) => new Int32Array(b), section.holds, 4);
+    const holdWeek = take((b) => new Int32Array(b), section.holds, 4);
+    const holdFlag = take((b) => new Uint8Array(b), section.holds, 1);
+    const measureAt = (index: number): string => {
+      const id = section.measureIds[index];
+      if (id === undefined) {
+        throw new DeltaFormatError(`the delta names measure #${index} which it does not list`);
+      }
+      return id;
+    };
+    const cells: CellEdit[] = [];
+    for (let i = 0; i < section.cells; i += 1) {
+      const value = cellValue[i] as number;
+      cells.push({
+        measureId: measureAt(cellMeasure[i] as number),
+        row: cellRow[i] as number,
+        week: cellWeek[i] as number,
+        value: Number.isNaN(value) ? null : value,
+      });
+    }
+    const holds: HoldChange[] = [];
+    for (let i = 0; i < section.holds; i += 1) {
+      holds.push({
+        measureId: measureAt(holdMeasure[i] as number),
+        row: holdRow[i] as number,
+        week: holdWeek[i] as number,
+        held: holdFlag[i] === 1,
+      });
+    }
+    return { cubeId: section.cubeId, cells, holds };
+  });
+  if (offset !== raw.length) {
+    throw new DeltaFormatError('the delta has trailing bytes');
+  }
+  return { source: header.source, cubes, audit: header.audit };
+}

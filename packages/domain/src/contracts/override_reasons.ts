@@ -76,6 +76,11 @@ export const CellHistoryEntrySchema = z.strictObject({
 });
 export type CellHistoryEntry = z.infer<typeof CellHistoryEntrySchema>;
 
+/**
+ * The history is projected from the log by a stream consumer, so it trails a commit by about a
+ * second (design §5.6): an edit that was just acknowledged may not be listed yet. The log itself
+ * is the complete audit trail.
+ */
 export const CellHistoryResultSchema = z.strictObject({
   entries: z.array(CellHistoryEntrySchema),
 });
