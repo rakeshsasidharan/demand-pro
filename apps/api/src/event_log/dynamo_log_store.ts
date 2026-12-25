@@ -118,7 +118,7 @@ function changeAttributes(change: ModelChangeRecord): Item {
 }
 
 /** The inverse of `changeAttributes`; a head without them was written by no recorded change. */
-function itemChange(item: Item): ModelChangeRecord | undefined {
+export function itemChange(item: Item): ModelChangeRecord | undefined {
   const user = text(item, 'changeUser');
   if (user === undefined) {
     return undefined;

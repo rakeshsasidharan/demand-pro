@@ -9,6 +9,7 @@ import type {
 import type { DimensionIndex } from '@demandpro/hierarchy';
 import type pg from 'pg';
 import type { CubeProvider } from './cube_provider';
+import type { OverridePort } from './document_override_service';
 import { CellRequestError } from './errors';
 import { ModelContextCache } from './query_context';
 
@@ -50,7 +51,7 @@ function toReason(row: ReasonRow): OverrideReason {
 }
 
 /** Whether two members of one dimension share leaves: one is the other or an ancestor of it. */
-function overlaps(index: DimensionIndex, memberA: number, memberB: number): boolean {
+export function overlaps(index: DimensionIndex, memberA: number, memberB: number): boolean {
   const loA = index.leafLo[memberA] as number;
   const hiA = index.leafHi[memberA] as number;
   const loB = index.leafLo[memberB] as number;
@@ -62,7 +63,7 @@ function overlaps(index: DimensionIndex, memberA: number, memberB: number): bool
  * Override reasons (D22) and the edit history of a cell (tech spec §8.5): the reason codes the
  * pickers and the admin page use, and the `edit_operation` rows whose scope overlaps a cell.
  */
-export class OverrideService {
+export class OverrideService implements OverridePort {
   private readonly contexts: ModelContextCache;
 
   constructor(

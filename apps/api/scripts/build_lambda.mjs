@@ -27,6 +27,8 @@ const functions = [
   },
   { name: 'dr-bundle', entry: 'src/dr_bundle_lambda.ts', extraFiles: [] },
   { name: 'gc', entry: 'src/gc_lambda.ts', extraFiles: [] },
+  { name: 'compaction', entry: 'src/compaction_lambda.ts', extraFiles: [] },
+  { name: 'projection', entry: 'src/projection_lambda.ts', extraFiles: [] },
   {
     name: 'migrate',
     entry: 'src/migrate.ts',

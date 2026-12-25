@@ -95,7 +95,9 @@ plus one outcome per scenario:
 ## Performance benchmarks
 
 Every budget of tech spec section 12 is measured by `tools/bench`. `pnpm test:bench` (needs PostgreSQL, see
-Database) runs the server and library benchmarks, `pnpm e2e:bench` the browser ones; both append to
+Database) runs the server and library benchmarks one file at a time, so no benchmark shares the CPU or the
+database with another (in parallel they missed budgets they meet alone), and `pnpm e2e:bench` the browser ones; both
+append to
 `bench-results/results.jsonl`. `pnpm --filter @demandpro/bench report` writes `design/benchmark-report.md` from them and
 `pnpm --filter @demandpro/bench check` fails on a budget miss or a result more than 25% worse than
 `tools/bench/baseline.json` (empty until the first nightly run; commit its numbers with

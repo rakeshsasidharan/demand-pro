@@ -74,6 +74,8 @@ function freshState(): FakeState {
       'demandpro-dev-snapshot': fn(),
       'demandpro-dev-gc': fn(),
       'demandpro-dev-dr-bundle': fn(),
+      'demandpro-dev-compaction': fn(),
+      'demandpro-dev-projection': fn(),
     },
     outputs: {
       'DemandPro-dev-App/DistributionId': 'EDISTRIBUTION',
@@ -182,6 +184,8 @@ describe('live_versions.sh', () => {
       migrate: '1',
       gc: '1',
       'dr-bundle': '1',
+      compaction: '1',
+      projection: '1',
       snapshot: '1',
     });
   });
@@ -240,6 +244,8 @@ describe('release_lambdas.sh', () => {
         migrate: '2',
         gc: '2',
         'dr-bundle': '2',
+        compaction: '2',
+        projection: '2',
         snapshot: '2',
       },
     });
@@ -293,6 +299,8 @@ describe('upload_web.sh', () => {
         migrate: '2',
         gc: '2',
         'dr-bundle': '2',
+        compaction: '2',
+        projection: '2',
         snapshot: '2',
       },
     });
@@ -478,7 +486,7 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(cdk).toContain('cdk deploy DemandPro-dev-*');
     expect(cdk).toContain('--require-approval never');
     expect(cdk).toContain(
-      'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1","gc":"1","dr-bundle":"1"}',
+            'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1","compaction":"1","projection":"1","gc":"1","dr-bundle":"1"}',
     );
   });
 

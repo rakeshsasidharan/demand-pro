@@ -72,6 +72,18 @@ export interface EnvironmentConfig {
     readonly memoryMb: number;
     readonly timeout: Duration;
   };
+  /** Folds a scenario's log into a new base when a marker asks for it (design §5.4). Outside the VPC. */
+  readonly compaction: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+    readonly reservedConcurrency: number;
+  };
+  /** Projects the table stream into the audit trail (design §5.6). Outside the VPC. */
+  readonly projection: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+    readonly reservedConcurrency: number;
+  };
   /** The auth Lambda (§15.5): small and short, outside the VPC. */
   readonly auth: {
     readonly memoryMb: number;
@@ -98,6 +110,8 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     gc: { memoryMb: 512, timeout: Duration.minutes(15) },
     drBundle: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    compaction: { memoryMb: 3008, timeout: Duration.minutes(5), reservedConcurrency: 2 },
+    projection: { memoryMb: 512, timeout: Duration.minutes(1), reservedConcurrency: 2 },
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 5 },
     import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 50, burstLimit: 100 },
@@ -112,6 +126,8 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     gc: { memoryMb: 512, timeout: Duration.minutes(15) },
     drBundle: { memoryMb: 1024, timeout: Duration.minutes(15) },
+    compaction: { memoryMb: 2048, timeout: Duration.minutes(5), reservedConcurrency: 1 },
+    projection: { memoryMb: 512, timeout: Duration.minutes(1), reservedConcurrency: 1 },
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 2 },
     import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },

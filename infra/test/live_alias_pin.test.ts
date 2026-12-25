@@ -40,6 +40,8 @@ describe('pinned live aliases (#38)', () => {
         migrate: '3',
         gc: '6',
         'dr-bundle': '8',
+        compaction: '6',
+        projection: '7',
         snapshot: '2',
       },
     });
@@ -52,6 +54,8 @@ describe('pinned live aliases (#38)', () => {
     expect(versions['migrate']).toEqual('3');
     expect(versions['gc']).toEqual('6');
     expect(versions['dr-bundle']).toEqual('8');
+    expect(versions['compaction']).toEqual('6');
+    expect(versions['projection']).toEqual('7');
     expect(versions['snapshot']).toEqual('2');
   });
 
@@ -78,6 +82,8 @@ describe('pinned live aliases (#38)', () => {
           migrate: '3',
           gc: '6',
           'dr-bundle': '8',
+          compaction: '6',
+          projection: '7',
           snapshot: '2',
         },
       }).stacks.environments.dev.app,

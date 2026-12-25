@@ -14,6 +14,10 @@ import {
 } from '../event_log/scenario_replica';
 import { LruCache } from '../cube/lru';
 import type { ScenarioCubesMachine, ScenarioCubesState } from '../cube';
+import {
+  COMPACTION_REQUEST_CELLS,
+  type CompactionRequester,
+} from '../event_log/compaction_requests';
 import { CellRequestError } from './errors';
 
 export type ScenarioView = ReplicaView<ScenarioCubesState>;
@@ -37,6 +41,10 @@ export interface ScenarioRegistryOptions {
   /** Scenarios kept per instance (an LRU). Default `CUBE_MAX_SCENARIOS` or 2. */
   readonly maxScenarios?: number;
   readonly replica?: ReplicaOptions;
+  /** Asks for a compaction when a replica runs far past its base. Without it, never. */
+  readonly compaction?: CompactionRequester;
+  /** Cells a replica may apply past its base before it asks. Default 100,000. */
+  readonly compactionCells?: number;
 }
 
 export function maxScenariosFromEnv(env: NodeJS.ProcessEnv = process.env): number {
@@ -75,7 +83,10 @@ export class ScenarioRegistry implements ScenarioAccess {
 
   public async read<T>(scenarioId: string, use: (view: ScenarioView) => T): Promise<T> {
     try {
-      return await this.replica(scenarioId).read(use);
+      return await this.replica(scenarioId).read((view) => {
+        this.maybeCompact(scenarioId, view.state);
+        return use(view);
+      });
     } catch (error) {
       throw translate(scenarioId, error);
     }
@@ -98,10 +109,33 @@ export class ScenarioRegistry implements ScenarioAccess {
     scenarioId: string,
     request: CommitRequest<ScenarioCubesState, R>,
   ): Promise<CommitOutcome<R>> {
+    let seen: ScenarioCubesState | undefined;
     try {
-      return await this.replica(scenarioId).commit(request);
+      const outcome = await this.replica(scenarioId).commit({
+        ...request,
+        plan: (state, version) => {
+          seen = state;
+          return request.plan(state, version);
+        },
+      });
+      if (seen !== undefined) {
+        this.maybeCompact(scenarioId, seen);
+      }
+      return outcome;
     } catch (error) {
       throw translate(scenarioId, error);
+    }
+  }
+
+  /** Design §5.4: a catch-up past 100k cells drops a request marker, and starts counting again. */
+  private maybeCompact(scenarioId: string, state: ScenarioCubesState): void {
+    const { compaction } = this.options;
+    if (
+      compaction !== undefined &&
+      state.catchUpCells >= (this.options.compactionCells ?? COMPACTION_REQUEST_CELLS)
+    ) {
+      state.catchUpCells = 0;
+      void compaction.request(scenarioId, 'catch_up');
     }
   }
 

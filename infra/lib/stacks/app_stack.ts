@@ -26,6 +26,7 @@ import {
   SecurityPolicyProtocol,
   ViewerProtocolPolicy,
 } from 'aws-cdk-lib/aws-cloudfront';
+import { StartingPosition } from 'aws-cdk-lib/aws-lambda';
 import { Rule, Schedule } from 'aws-cdk-lib/aws-events';
 import { SfnStateMachine } from 'aws-cdk-lib/aws-events-targets';
 import {
@@ -92,7 +93,7 @@ export interface AppStackProps extends StackProps {
   readonly logAccess: LogResources;
   /** The DR bucket in us-east-1 for the daily bundle (design §7.4). */
   readonly drBucketName: string;
-  /** Names the garbage collector reads from its environment. */
+  /** Names the Lambdas on the log read from their environment. */
   readonly logTableName: string;
   readonly dataBucketName: string;
   readonly certificate: ICertificate;
@@ -137,6 +138,8 @@ export class AppStack extends Stack {
   public readonly migrateFunction: DemandProFunction;
   public readonly importFunction: DemandProFunction;
   public readonly snapshotFunction: DemandProFunction;
+  public readonly compactionFunction: DemandProFunction;
+  public readonly projectionFunction: DemandProFunction;
   public readonly gcFunction: DemandProFunction;
   public readonly drBundleFunction: DemandProFunction | undefined;
   public readonly drBundleMachine: StateMachine | undefined;
@@ -257,7 +260,10 @@ export class AppStack extends Stack {
         new PolicyStatement({
           sid: 'RequestSnapshots',
           actions: ['s3:PutObject'],
-          resources: [props.snapshotsBucket.arnForObjects('snapshot-requests/*')],
+          resources: [
+            props.snapshotsBucket.arnForObjects('snapshot-requests/*'),
+            props.snapshotsBucket.arnForObjects('compaction-requests/*'),
+          ],
         }),
         ...logAccessStatements('api', props.logAccess),
       ],
@@ -346,6 +352,65 @@ export class AppStack extends Stack {
       new LambdaDestination(this.snapshotFunction.alias),
       { prefix: 'snapshot-requests/' },
     );
+
+    // Folds a scenario's log into a new base when a marker lands under compaction-requests/
+    // (design §5.4). It reads the log and writes bases only, and sits outside the VPC: it needs
+    // no database. The `snapshot` log role is exactly its access: read the log, advance the base
+    // pointer, put `bases/`. Two at a time at most; a repeat is harmless.
+    this.compactionFunction = new DemandProFunction(this, 'Compaction', {
+      environmentName: envName,
+      functionName: 'compaction',
+      codeDirectory: join(settings.lambdaBundleDir, 'compaction'),
+      memoryMb: environment.compaction.memoryMb,
+      timeout: environment.compaction.timeout,
+      reservedConcurrency: environment.compaction.reservedConcurrency,
+      pinnedLiveVersion: settings.liveVersions['compaction'],
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      environment: {
+        LOG_TABLE_NAME: props.logTableName,
+        DATA_BUCKET: props.dataBucketName,
+      },
+      policyStatements: logAccessStatements('snapshot', props.logAccess),
+    });
+    snapshotsBucket.addEventNotification(
+      EventType.OBJECT_CREATED,
+      new LambdaDestination(this.compactionFunction.alias),
+      { prefix: 'compaction-requests/' },
+    );
+
+    // Reads the table stream and writes the audit trail and the model log (design §5.6). It is
+    // the only role allowed to write those partitions, and it sits outside the VPC: it needs no
+    // database. Replayed batches are harmless, because every item is keyed by version and index.
+    this.projectionFunction = new DemandProFunction(this, 'Projection', {
+      environmentName: envName,
+      functionName: 'projection',
+      codeDirectory: join(settings.lambdaBundleDir, 'projection'),
+      memoryMb: environment.projection.memoryMb,
+      timeout: environment.projection.timeout,
+      reservedConcurrency: environment.projection.reservedConcurrency,
+      pinnedLiveVersion: settings.liveVersions['projection'],
+      logRetention: environment.logRetention,
+      retainLogs: retain,
+      environment: {
+        LOG_TABLE_NAME: props.logTableName,
+        DATA_BUCKET: props.dataBucketName,
+      },
+      policyStatements: logAccessStatements('projectionConsumer', props.logAccess),
+    });
+    // A table restored from a backup has a stream label only AWS knows: its mapping is created
+    // by hand after the restore (runbook), so a wildcard ARN gets none.
+    if (!props.logAccess.streamArn.endsWith('/stream/*')) {
+      this.projectionFunction.alias.addEventSourceMapping('LogStream', {
+        eventSourceArn: props.logAccess.streamArn,
+        startingPosition: StartingPosition.TRIM_HORIZON,
+        batchSize: 100,
+        maxBatchingWindow: Duration.seconds(1),
+        reportBatchItemFailures: true,
+        retryAttempts: 10,
+        bisectBatchOnError: true,
+      });
+    }
 
     // Once a day: retires blobs nothing references, and deletes those retired for 16 days
     // (design §7.2). The only function with s3:DeleteObject, on the three blob prefixes of the
@@ -550,6 +615,13 @@ export class AppStack extends Stack {
           sid: 'ReadImportFiles',
           actions: ['s3:GetObject'],
           resources: [props.importsBucket.arnForObjects(`${IMPORTS_PREFIX}*`)],
+        }),
+        // A finished import asks for a compaction (design §5.4): a marker whose key names the
+        // scenario. It only creates markers; nothing here reads them.
+        new PolicyStatement({
+          sid: 'RequestCompaction',
+          actions: ['s3:PutObject'],
+          resources: [props.snapshotsBucket.arnForObjects('compaction-requests/*')],
         }),
         ...logAccessStatements('import', props.logAccess),
       ],

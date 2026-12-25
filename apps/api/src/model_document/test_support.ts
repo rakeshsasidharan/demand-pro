@@ -23,7 +23,7 @@ import {
   type ModelDocument,
 } from './document';
 import { ModelCache } from './loaded_model';
-import { ModelChangeService } from './model_change_service';
+import { ModelChangeService, type ModelChangeServiceOptions } from './model_change_service';
 import { replicaCopier } from './scenario_copy';
 
 export interface DemoOptions {
@@ -419,6 +419,7 @@ export interface ChangeHarness {
 export async function changeHarness(
   counts: readonly (readonly [string, string, number])[] = [],
   document: ModelDocument = buildDemoDocument(),
+  serviceOptions: Partial<ModelChangeServiceOptions> = {},
 ): Promise<ChangeHarness> {
   const log = new MemoryLogStore({ initialModelVersion: 0 });
   const blobs = new MemoryBlobStore();
@@ -450,6 +451,7 @@ export async function changeHarness(
       copiedValues: state.cells.size,
       copiedHolds: 0,
     })),
+    ...serviceOptions,
   });
   return { service, log, blobs, document, scenarioId: document.scenarios[0]!.id };
 }
