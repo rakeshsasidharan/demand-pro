@@ -5,15 +5,12 @@ import { environmentTemplates, iamStatements, synthesise, templateFor } from './
 
 const { stacks } = synthesise();
 
-/** Statements of the api, import, snapshot and migrate execution roles (not CDK's custom resource helpers). */
+/** Statements of the api, import and snapshot execution roles (not CDK's custom resource helpers). */
 function lambdaStatements(template: Template): Array<Record<string, unknown>> {
   return Object.entries(template.findResources('AWS::IAM::Policy'))
     .filter(
       ([id]) =>
-        id.startsWith('ApiRole') ||
-        id.startsWith('ImportRole') ||
-        id.startsWith('SnapshotRole') ||
-        id.startsWith('MigrateRole'),
+        id.startsWith('ApiRole') || id.startsWith('ImportRole') || id.startsWith('SnapshotRole'),
     )
     .flatMap(([, policy]) => {
       const raw = (
@@ -60,47 +57,40 @@ describe.each(ENVIRONMENT_NAMES)('%s IAM policies', (env) => {
 });
 
 describe('least privilege for the api Lambda (tech spec §15.8)', () => {
-  it.each(ENVIRONMENT_NAMES)(
-    '%s api role can only reach the documented S3 prefixes and no database user',
-    (env) => {
-      const app = templateFor(stacks, env, 'app');
-      const statements = lambdaStatements(app);
-      const bySid = (sid: string) => statements.filter((s) => s['Sid'] === sid);
+  it.each(ENVIRONMENT_NAMES)('%s api role can only reach the documented S3 prefixes', (env) => {
+    const app = templateFor(stacks, env, 'app');
+    const statements = lambdaStatements(app);
+    const bySid = (sid: string) => statements.filter((s) => s['Sid'] === sid);
 
-      // Only the migrate Lambda still connects to the database, as migrator, until the
-      // decommission release. The api, import and snapshot roles do not (#152).
-      const connects = bySid('DatabaseConnect');
-      expect(connects).toHaveLength(1);
-      expect(connects[0]?.['Action']).toBe('rds-db:connect');
-      expect(JSON.stringify(connects[0]?.['Resource'])).toContain('/migrator"');
-      expect(bySid('ImportDatabaseConnect')).toHaveLength(0);
-      // The import role may only read the uploaded files.
-      expect(bySid('ReadImportFiles')).toHaveLength(1);
-      expect(bySid('ReadImportFiles')[0]?.['Action']).toBe('s3:GetObject');
-      expect(JSON.stringify(bySid('ReadImportFiles')[0]?.['Resource'])).toContain('/imports/*');
+    // Nothing connects to a database any more: there is none.
+    expect(bySid('DatabaseConnect')).toHaveLength(0);
+    expect(bySid('ImportDatabaseConnect')).toHaveLength(0);
+    // The import role may only read the uploaded files.
+    expect(bySid('ReadImportFiles')).toHaveLength(1);
+    expect(bySid('ReadImportFiles')[0]?.['Action']).toBe('s3:GetObject');
+    expect(JSON.stringify(bySid('ReadImportFiles')[0]?.['Resource'])).toContain('/imports/*');
 
-      expect(bySid('ImportObjects')).toHaveLength(1);
-      expect(bySid('ImportObjects')[0]?.['Action']).toEqual([
-        's3:GetObject',
-        's3:PutObject',
-        's3:AbortMultipartUpload',
-      ]);
-      expect(JSON.stringify(bySid('ImportObjects')[0]?.['Resource'])).toContain('/imports/*');
+    expect(bySid('ImportObjects')).toHaveLength(1);
+    expect(bySid('ImportObjects')[0]?.['Action']).toEqual([
+      's3:GetObject',
+      's3:PutObject',
+      's3:AbortMultipartUpload',
+    ]);
+    expect(JSON.stringify(bySid('ImportObjects')[0]?.['Resource'])).toContain('/imports/*');
 
-      // Cube snapshots are gone: no role reads, lists or writes snapshots/*.
-      expect(bySid('ReadSnapshots')).toHaveLength(0);
-      expect(bySid('ListSnapshots')).toHaveLength(0);
-      expect(bySid('ReadWriteSnapshots')).toHaveLength(0);
-      expect(bySid('RequestSnapshots')).toHaveLength(0);
-      // The api and the importer only create compaction request markers (design §5.4).
-      const requests = bySid('RequestCompaction');
-      expect(requests).toHaveLength(2);
-      for (const request of requests) {
-        expect(request['Action']).toBe('s3:PutObject');
-        expect(JSON.stringify(request['Resource'])).toContain('/compaction-requests/*');
-      }
-    },
-  );
+    // Cube snapshots are gone: no role reads, lists or writes snapshots/*.
+    expect(bySid('ReadSnapshots')).toHaveLength(0);
+    expect(bySid('ListSnapshots')).toHaveLength(0);
+    expect(bySid('ReadWriteSnapshots')).toHaveLength(0);
+    expect(bySid('RequestSnapshots')).toHaveLength(0);
+    // The api and the importer only create compaction request markers (design §5.4).
+    const requests = bySid('RequestCompaction');
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request['Action']).toBe('s3:PutObject');
+      expect(JSON.stringify(request['Resource'])).toContain('/compaction-requests/*');
+    }
+  });
 
   it.each(ENVIRONMENT_NAMES)(
     '%s grants no Lambda access to Secrets Manager or the SSM access lists',
@@ -138,19 +128,6 @@ describe('least privilege for the api Lambda (tech spec §15.8)', () => {
       expect(serialised).not.toMatch(/"Resource":"\*"/);
     },
   );
-
-  it.each(ENVIRONMENT_NAMES)('%s migrate role cannot touch S3', (env) => {
-    const app = templateFor(stacks, env, 'app');
-    const roles = app.findResources('AWS::IAM::Role', {
-      Properties: { RoleName: `demandpro-${env}-migrate-role` },
-    });
-    expect(Object.keys(roles)).toHaveLength(1);
-    const policies = Object.values(app.findResources('AWS::IAM::Policy')).filter((policy) =>
-      JSON.stringify(policy.Properties.Roles).includes('Migrate'),
-    );
-    expect(policies.length).toBeGreaterThan(0);
-    expect(JSON.stringify(policies)).not.toContain('s3:');
-  });
 });
 
 describe.each(ENVIRONMENT_NAMES)('%s log table and data bucket isolation (design §18.3)', (env) => {

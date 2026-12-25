@@ -4,50 +4,34 @@ import { parse } from 'yaml';
 
 interface ComposeService {
   image: string;
-  environment: Record<string, string>;
   ports: string[];
-  healthcheck?: { test: string[] };
+  command?: string[];
 }
 
 const compose = parse(
   await readFile(new URL('../docker-compose.yml', import.meta.url), 'utf8'),
 ) as { services: Record<string, ComposeService> };
 
-const postgres = compose.services['postgres'];
+const dynamodb = compose.services['dynamodb'];
 
-describe('local Postgres (docker-compose.yml)', () => {
-  it('defines a postgres service', () => {
-    expect(postgres).toBeDefined();
+describe('local DynamoDB (docker-compose.yml)', () => {
+  it('defines only the DynamoDB service: PostgreSQL is gone (#153)', () => {
+    expect(Object.keys(compose.services)).toEqual(['dynamodb']);
   });
 
-  it('uses PostgreSQL 16, matching Aurora PostgreSQL 16 in AWS', () => {
-    expect(postgres?.image).toMatch(/^postgres:16([.-]|$)/);
+  it('pins DynamoDB Local, the image the integration tests use too', () => {
+    expect(dynamodb?.image).toMatch(/^amazon\/dynamodb-local:\d+\.\d+\.\d+$/);
   });
 
   it('binds only to localhost', () => {
-    expect(postgres?.ports.length).toBeGreaterThan(0);
-    for (const port of postgres?.ports ?? []) {
+    expect(dynamodb?.ports.length).toBeGreaterThan(0);
+    for (const port of dynamodb?.ports ?? []) {
       expect(port).toMatch(/^127\.0\.0\.1:/);
     }
   });
 
-  it('has a pg_isready health check so db:up can wait for it', () => {
-    expect(postgres?.healthcheck?.test.join(' ')).toContain('pg_isready');
-  });
-
-  it('creates the demandpro database and user', () => {
-    expect(postgres?.environment).toMatchObject({
-      POSTGRES_DB: 'demandpro',
-      POSTGRES_USER: 'demandpro',
-    });
-  });
-
-  it('README connection string matches the default host port and credentials', async () => {
-    const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
-    const defaultPort = /\$\{DEMANDPRO_DB_PORT:-(\d+)\}/.exec(postgres?.ports[0] ?? '')?.[1];
-    const password = postgres?.environment['POSTGRES_PASSWORD'];
-
-    expect(defaultPort).toBeDefined();
-    expect(readme).toContain(`postgres://demandpro:${password}@127.0.0.1:${defaultPort}/demandpro`);
+  it('shares its tables between clients and keeps them on a volume', () => {
+    expect(dynamodb?.command).toContain('-sharedDb');
+    expect(dynamodb?.command).toContain('-dbPath');
   });
 });

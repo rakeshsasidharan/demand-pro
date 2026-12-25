@@ -50,37 +50,26 @@ describe('no idle compute charges', () => {
     },
   );
 
-  it.each(ENVIRONMENT_NAMES)(
-    '%s Aurora is serverless v2 scaling to 0 ACU with auto-pause',
-    (env) => {
-      const data = templateFor(stacks, env, 'data');
-      data.hasResourceProperties('AWS::RDS::DBCluster', {
-        Engine: 'aurora-postgresql',
-        EngineVersion: '16.13',
-        ServerlessV2ScalingConfiguration: { MinCapacity: 0, SecondsUntilAutoPause: 600 },
-        EnableIAMDatabaseAuthentication: true,
-        ManageMasterUserPassword: true,
-        StorageEncrypted: true,
-      });
-      const instances = Object.values(data.findResources('AWS::RDS::DBInstance'));
-      expect(instances).toHaveLength(1);
-      expect(instances[0]?.Properties).toMatchObject({ DBInstanceClass: 'db.serverless' });
-    },
-  );
+  it.each(ENVIRONMENT_NAMES)('%s has no database cluster or instance', (env) => {
+    for (const template of environmentTemplates(stacks, env)) {
+      expect(template.findResources('AWS::RDS::DBCluster')).toEqual({});
+      expect(template.findResources('AWS::RDS::DBInstance')).toEqual({});
+    }
+  });
 
   it.each(ENVIRONMENT_NAMES)(
     '%s Lambdas have no provisioned concurrency and run on ARM64',
     (env) => {
       const app = templateFor(stacks, env, 'app');
       const aliases = app.findResources('AWS::Lambda::Alias');
-      expect(Object.keys(aliases)).toHaveLength(9);
+      expect(Object.keys(aliases)).toHaveLength(8);
       for (const alias of Object.values(aliases)) {
         expect(alias.Properties).not.toHaveProperty('ProvisionedConcurrencyConfig');
       }
       const functions = Object.values(app.findResources('AWS::Lambda::Function')).filter((fn) =>
         String(fn.Properties.FunctionName).startsWith(`demandpro-${env}-`),
       );
-      expect(functions).toHaveLength(9);
+      expect(functions).toHaveLength(8);
       for (const fn of functions) {
         expect(fn.Properties).toMatchObject({ Architectures: ['arm64'], Runtime: 'nodejs22.x' });
       }

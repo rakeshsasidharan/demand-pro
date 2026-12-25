@@ -32,6 +32,14 @@ interface FakeState {
   functions: Record<string, FunctionState>;
   outputs: Record<string, string>;
   parameters?: Record<string, { version: number }>;
+  leftovers?: {
+    vaults: Record<string, string[]>;
+    secrets: string[];
+    logGroups: string[];
+    clusters: string[];
+    snapshots: string[];
+    stacks: string[];
+  };
   invoke: { count: number };
 }
 
@@ -70,7 +78,6 @@ function freshState(): FakeState {
       'demandpro-dev-api': fn(),
       'demandpro-dev-auth': fn(),
       'demandpro-dev-import': fn(),
-      'demandpro-dev-migrate': fn(),
       'demandpro-dev-snapshot': fn(),
       'demandpro-dev-gc': fn(),
       'demandpro-dev-dr-bundle': fn(),
@@ -151,7 +158,6 @@ beforeEach(() => {
 describe('input validation', () => {
   it.each([
     ['live_versions.sh', []],
-    ['invoke_migrate.sh', ['qa']],
     ['release_lambdas.sh', ['dev', 'not-a-sha']],
     ['upload_web.sh', ['prod', 'short', '/nowhere', '/nowhere']],
     ['rollback.sh', ['production']],
@@ -181,7 +187,6 @@ describe('live_versions.sh', () => {
       api: '7',
       auth: '1',
       import: '1',
-      migrate: '1',
       gc: '1',
       'dr-bundle': '1',
       compaction: '1',
@@ -206,30 +211,6 @@ describe('live_versions.sh', () => {
   });
 });
 
-describe('invoke_migrate.sh', () => {
-  it('succeeds when the migrate Lambda reports success', () => {
-    const result = run('invoke_migrate.sh', ['dev']);
-    expect(result.status, result.output).toBe(0);
-    expect(result.output).toContain('Migration succeeded');
-    expect(calls().filter((call) => call.startsWith('lambda invoke'))).toHaveLength(1);
-    expect(calls()[0]).toContain('--function-name demandpro-dev-migrate');
-  });
-
-  it('retries a failure, for example while Aurora resumes', () => {
-    const result = run('invoke_migrate.sh', ['dev'], { FAKE_MIGRATE: 'flaky:2' });
-    expect(result.status, result.output).toBe(0);
-    expect(calls().filter((call) => call.startsWith('lambda invoke'))).toHaveLength(3);
-  });
-
-  it('fails after the last attempt and says no alias moved', () => {
-    const result = run('invoke_migrate.sh', ['dev'], { FAKE_MIGRATE: 'error' });
-    expect(result.status).not.toBe(0);
-    expect(result.output).toContain('migration failed after 3 attempts');
-    expect(result.output).toContain('connect ETIMEDOUT');
-    expect(calls().some((call) => call.includes('update-alias'))).toBe(false);
-  });
-});
-
 describe('release_lambdas.sh', () => {
   it('publishes the new code and shifts every live alias', () => {
     deployCode('v2');
@@ -241,7 +222,6 @@ describe('release_lambdas.sh', () => {
         api: '2',
         auth: '2',
         import: '2',
-        migrate: '2',
         gc: '2',
         'dr-bundle': '2',
         compaction: '2',
@@ -296,7 +276,6 @@ describe('upload_web.sh', () => {
         api: '2',
         auth: '2',
         import: '2',
-        migrate: '2',
         gc: '2',
         'dr-bundle': '2',
         compaction: '2',
@@ -378,7 +357,6 @@ describe('rollback.sh', () => {
     const state = readState();
     expect(state.functions['demandpro-dev-api']?.alias).toBe('2');
     expect(state.functions['demandpro-dev-auth']?.alias).toBe('2');
-    expect(state.functions['demandpro-dev-migrate']?.alias).toBe('2');
     expect(objectText('index.html')).toBe('<html>one</html>');
     expect(objectHeaders('index.html').cacheControl).toBe('no-cache');
     expect(JSON.parse(objectText('releases/current.json'))).toEqual({
@@ -396,7 +374,7 @@ describe('rollback.sh', () => {
     expect(objectText('index.html')).toBe('<html>two</html>');
   });
 
-  it('never rolls the database back or invokes the migrate Lambda', () => {
+  it('never invokes a Lambda: there is no database to roll back', () => {
     run('rollback.sh', ['dev']);
     expect(calls().some((call) => call.startsWith('lambda invoke'))).toBe(false);
   });
@@ -487,7 +465,7 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(cdk).toContain('cdk deploy DemandPro-dev-*');
     expect(cdk).toContain('--require-approval never');
     expect(cdk).toContain(
-      'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1","compaction":"1","projection":"1","gc":"1","dr-bundle":"1"}',
+      'liveVersions={"api":"1","auth":"1","import":"1","snapshot":"1","compaction":"1","projection":"1","gc":"1","dr-bundle":"1"}',
     );
   });
 
@@ -525,11 +503,29 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(existsSync(join(stateDir, 'cdk.log'))).toBe(false);
   });
 
-  it('does not run the migrate Lambda, so a failing one cannot stop a deploy (design §18.5)', () => {
-    const result = run('deploy_environment.sh', ['dev', SHA_A], {
-      ...baseEnv(),
-      FAKE_MIGRATE: 'error',
-    });
+  it('deploys the App stack on its own first while the old Data stack still has the cluster (#153)', () => {
+    const state = freshState();
+    state.outputs['DemandPro-dev-Data/ClusterEndpoint'] =
+      'demandpro-dev-aurora.cluster-x.rds.amazonaws.com';
+    writeState(state);
+    const result = run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
+    expect(result.status, result.output).toBe(0);
+    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8').trim().split('\n');
+    expect(cdk).toHaveLength(2);
+    expect(cdk[0]).toContain('--exclusively DemandPro-dev-App');
+    expect(cdk[1]).toContain('cdk deploy DemandPro-dev-*');
+    expect(cdk[1]).not.toContain('--exclusively');
+  });
+
+  it('deploys everything in one go once the cluster is gone', () => {
+    run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
+    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8').trim().split('\n');
+    expect(cdk).toHaveLength(1);
+    expect(cdk[0]).not.toContain('--exclusively');
+  });
+
+  it('never invokes a Lambda: there is no migration step (design §18.5)', () => {
+    const result = run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
     expect(result.status, result.output).toBe(0);
     expect(result.output).not.toContain('migration');
     expect(calls().some((call) => call.includes('lambda invoke'))).toBe(false);
@@ -579,5 +575,77 @@ describe('function list', () => {
       .split(/\s+/)
       .sort();
     expect(listed).toEqual(names);
+  });
+});
+
+describe('decommission_cleanup.sh (design §19.3)', () => {
+  const WEST_VAULT = 'us-west-2:demandpro-prod-vault';
+  const EAST_VAULT = 'us-east-1:demandpro-prod-vault-dr';
+  const SECRET = 'arn:aws:secretsmanager:us-west-2:123456789012:secret:rds!cluster-abc-XyZ';
+
+  function leave(overrides: Partial<NonNullable<FakeState['leftovers']>> = {}): void {
+    const state = freshState();
+    state.leftovers = {
+      vaults: {
+        [WEST_VAULT]: ['arn:rp:1', 'arn:rp:2'],
+        [EAST_VAULT]: ['arn:rp:3'],
+      },
+      secrets: [SECRET],
+      logGroups: ['/aws/rds/cluster/demandpro-prod-aurora/postgresql'],
+      clusters: [],
+      snapshots: [],
+      stacks: [],
+      ...overrides,
+    };
+    writeState(state);
+  }
+
+  it('deletes the recovery points, both vaults, the master secret and the log group, then lists nothing', () => {
+    leave();
+    const result = run('decommission_cleanup.sh', ['prod']);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('deleted recovery point arn:rp:1');
+    expect(result.output).toContain('deleted recovery point arn:rp:3');
+    expect(result.output).toContain('deleted vault demandpro-prod-vault (us-west-2)');
+    expect(result.output).toContain('deleted vault demandpro-prod-vault-dr (us-east-1)');
+    expect(result.output).toContain(`deleted secret ${SECRET}`);
+    expect(result.output).toContain('deleted /aws/rds/cluster/demandpro-prod-aurora/postgresql');
+    expect(result.output).toContain('nothing');
+    const left = readState().leftovers;
+    expect(left).toMatchObject({ vaults: {}, secrets: [], logGroups: [] });
+    // Recovery points go before their vault: a vault with points cannot be deleted.
+    const log = calls();
+    const index = (needle: string): number => log.findIndex((call) => call.includes(needle));
+    expect(index('delete-recovery-point')).toBeLessThan(index('delete-backup-vault'));
+  });
+
+  it('is safe to run again and skips what is already gone', () => {
+    leave({ vaults: {}, secrets: [], logGroups: [] });
+    const result = run('decommission_cleanup.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('not there');
+    expect(calls().some((call) => call.includes('delete-'))).toBe(false);
+  });
+
+  it('lists what it cannot remove and fails: the cluster, its snapshots and the Network stack', () => {
+    leave({
+      vaults: {},
+      secrets: [],
+      logGroups: [],
+      clusters: ['demandpro-prod-aurora'],
+      snapshots: ['demandpro-prod-aurora-final'],
+      stacks: ['DemandPro-prod-Network'],
+    });
+    const result = run('decommission_cleanup.sh', ['prod']);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('cluster: demandpro-prod-aurora');
+    expect(result.output).toContain('cluster snapshots: demandpro-prod-aurora-final');
+    expect(result.output).toContain('DemandPro-prod-Network: still there');
+  });
+
+  it('refuses an environment that is not dev or prod', () => {
+    const result = run('decommission_cleanup.sh', ['qa']);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('environment must be dev or prod');
   });
 });

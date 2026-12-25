@@ -8,13 +8,13 @@ no compute charges while idle. Design: tech spec §15
 
 Per environment (`<env>` is `dev` or `prod`). There is no staging environment (#83):
 
-| Stack                           | Region    | Contents                                                                                                                            |
-| ------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `DemandPro-<env>-Cert`          | us-east-1 | ACM certificate for the hostname, DNS-validated in the existing `rpillai.dev` zone. Holds the WAF web ACL when `enableWaf=true`.    |
-| `DemandPro-<env>-Network`       | us-west-2 | VPC over two AZs, private isolated subnets only, S3 gateway endpoint, security groups. No NAT gateway, no interface endpoints.      |
-| `DemandPro-<env>-Data`          | us-west-2 | Aurora Serverless v2 PostgreSQL 16 (min 0 ACU, auto-pause, IAM auth, RDS-managed secret); `web`, `imports` and `snapshots` buckets. |
-| `DemandPro-<env>-App`           | us-west-2 | `api` and `migrate` Lambdas, HTTP API, CloudFront (OAC, origin-verify header), alias records, access parameters and secrets.        |
-| `DemandPro-<env>-Observability` | us-west-2 | Alert topic. #41 adds the dashboard, alarms and budgets.                                                                            |
+| Stack                           | Region    | Contents                                                                                                                                                                                       |
+| ------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DemandPro-<env>-Cert`          | us-east-1 | ACM certificate for the hostname, DNS-validated in the existing `rpillai.dev` zone. Holds the WAF web ACL when `enableWaf=true`.                                                               |
+| `DemandPro-<env>-Network`       | us-west-2 | Unused VPC, kept for one more deploy because other stacks still import its exports; the next release removes it (design §19.3).                                                                |
+| `DemandPro-<env>-Data`          | us-west-2 | The DynamoDB log table, the `data` bucket, and the `web`, `imports` and `snapshots` buckets.                                                                                                   |
+| `DemandPro-<env>-App`           | us-west-2 | `api`, `auth`, `import`, `snapshot`, `compaction`, `projection`, `gc` and `dr-bundle` Lambdas, HTTP API, CloudFront (OAC, origin-verify header), alias records, access parameters and secrets. |
+| `DemandPro-<env>-Observability` | us-west-2 | Alert topic. #41 adds the dashboard, alarms and budgets.                                                                                                                                       |
 
 Shared: `DemandPro-DeployAccess` (us-west-2) creates the `demandpro-github-deploy` and
 `demandpro-github-diff` roles that GitHub Actions assumes. It **imports** the account's existing
@@ -26,8 +26,8 @@ GitHub OIDC provider and never creates, changes or deletes it.
   secrets under `demandpro/<env>/`.
 - Every resource carries the tag `demandpro:environment=<env>` (`shared` for DeployAccess).
 - IAM grants name the environment's own ARNs only. Nothing holding data is shared.
-- Prod stacks have termination protection, prod Aurora has deletion protection, and prod
-  buckets, parameters and secrets are retained on stack deletion.
+- Prod stacks have termination protection and prod buckets, the log table, parameters and secrets
+  are retained on stack deletion.
 
 ## Configuration
 
@@ -126,8 +126,7 @@ Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
    changes for another reason; a newly stored key would otherwise never reach it (#99).
 3. There is no migration step. Every stored object carries a `format` number, a reader accepts the
    current and the previous format, and a new format ships in two releases: the first reads both and
-   still writes the old one, the second writes the new one (design §18.5). `invoke_migrate.sh` and
-   the `migrate` Lambda stay until the decommission release removes them.
+   still writes the old one, the second writes the new one (design §18.5).
 4. `release_lambdas.sh` publishes a version of every function and shifts `live` to it. The alias
    update is atomic; old instances drain on their own.
 5. `upload_web.sh` stores the build under `releases/<sha>/` in the web bucket, makes it live and
@@ -142,7 +141,7 @@ Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
 and version numbers.
 
 Every function with a `live` alias must be listed in `DEMANDPRO_FUNCTIONS` in
-`scripts/pipeline_common.sh` (currently `api`, `auth`, `import`, `migrate` and `snapshot`). A test
+`scripts/pipeline_common.sh` (currently `api`, `auth`, `import`, `snapshot`, `compaction`, `projection`, `gc` and `dr-bundle`). A test
 fails when the list and the CDK app disagree, so a new Lambda must be added to that list.
 
 ### Rolling back
@@ -178,44 +177,6 @@ the later release's SHA. Rollbacks, like deploys, run without an approval step.
   queued when a newer one arrives is cancelled, so prod always moves forward to the latest `main`.
   Re-running an old run's prod job would deploy the older build; use the Rollback workflow
   instead.
-
-### One-time database users (repo owner, after the first deploy of each environment)
-
-The Lambdas connect to Aurora with IAM authentication, and in-VPC functions cannot call Secrets
-Manager. The database users therefore have to exist once. Connect as `demandpro_admin` (its
-password is in the RDS-managed secret named in the cluster's `MasterUserSecret`) from a session
-inside the VPC or with the RDS Query Editor, and run:
-
-```sql
-CREATE ROLE migrator LOGIN;
-GRANT rds_iam TO migrator;
-GRANT CREATE, USAGE ON SCHEMA public TO migrator;
-GRANT CREATE ON DATABASE demandpro TO migrator;
-
-CREATE ROLE app_user LOGIN;
-GRANT rds_iam TO app_user;
-GRANT USAGE ON SCHEMA public TO app_user;
--- PostgreSQL 16+: the admin must be a member of migrator to set its default privileges.
-GRANT migrator TO demandpro_admin;
-ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
-ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO app_user;
-```
-
-`migrator` is used by the `migrate` Lambda; `app_user` by the `api` Lambda (§15.8).
-
-The Query Editor needs the cluster's Data API. CDK leaves it off, so turn it on for the session
-(`aws rds enable-http-endpoint --resource-arn <cluster ARN>`, AWS CLI 2.15 or later) and off again
-afterwards (`aws rds disable-http-endpoint`). On a new cluster the Data API can take up to about
-30 minutes to start accepting statements, and while it is enabling it may reject some statements
-with `HttpEndpointNotEnabledException`. Every statement above except `CREATE ROLE` can be
-rerun safely, so retry the ones that failed.
-
-Until these users exist, the first deploy of an environment stops at the migration with
-`password authentication failed for user "migrator"`. No alias has moved at that point, so create
-the users and re-run the failed deploy job. Because prod deploys right after dev, set up the prod
-users as soon as the prod stacks exist.
 
 ### Values the owner supplies
 
@@ -254,8 +215,8 @@ No hosted zones are created and no NS delegation is needed.
 
 After a deploy, check an environment from outside with
 `infra/scripts/smoke_check.sh <hostname> [api-endpoint] [web-bucket-url]`. It verifies HTTPS with a
-valid certificate, `GET /api/health` through CloudFront (retrying up to a minute while Aurora
-resumes), and, when the raw API Gateway endpoint and bucket URL are given, that both answer 403.
+valid certificate, `GET /api/health` through CloudFront (retrying up to a minute while a cube
+loads), and, when the raw API Gateway endpoint and bucket URL are given, that both answer 403.
 The #38 pipeline runs it as its smoke test.
 
 ## Lambdas
@@ -265,14 +226,16 @@ sets Node.js 22 on ARM64, the `demandpro-<env>-<name>` name, a dedicated executi
 group with the environment's retention, reserved concurrency and a `live` alias. Pass only
 statements for this environment's own resources in `policyStatements`.
 
-`AppStack` defines `api`, `auth`, `import`, `migrate` and `snapshot`. The issues that added them:
+`AppStack` defines `api`, `auth`, `import`, `snapshot`, `compaction`, `projection`, `gc` and `dr-bundle`, all
+outside a VPC. The issues that added them:
 
-- **#39** `auth` (done) and the CloudFront `/auth/*` behaviour (outside the VPC).
+- **#39** `auth` (done) and the CloudFront `/auth/*` behaviour.
 - **#40** `import` (done) and its S3 notification on `imports/`.
-- **#43** `snapshot` (done) and its S3 notification on `snapshot-requests/`.
+- **#43** `snapshot` (done) and its S3 notification on `snapshot-requests/`; since #152 it compacts the
+  scenario a marker names.
 
-The `import` Lambda (#40) runs in the VPC as `app_user`, one at a time, for up to 15 minutes. It
-may only read `imports/*`. S3 starts it for ObjectCreated under the `imports/` prefix.
+The `import` Lambda (#40) runs the import pipeline over the log table and the data bucket, one at a
+time, for up to 15 minutes. It may only read `imports/*`. S3 starts it for ObjectCreated under the `imports/` prefix.
 
 Buckets live in `DataStack`. To subscribe a Lambda in `AppStack` to bucket events without
 creating a cyclic dependency, import the bucket by name first
@@ -287,46 +250,56 @@ when traffic moves; if it needs the alias to stay put during `cdk deploy`, chang
 - **Metrics.** The Lambdas write custom metrics as Embedded Metric Format log lines
   (`apps/api/src/telemetry/emf_metrics.ts`, namespace `DemandPro`, dimension `Environment`): `ColdStart`,
   `SnapshotLoadDuration`, `CatchUpRows`, `SpreadDuration`, `RequestDuration` (dimension `Resuming`) and
-  `ImportFailures`. In-VPC functions never call CloudWatch. `infra/lib/metrics.ts` holds the same names and a test
-  checks they match. Responses served while the database resumes must set the `x-demandpro-resuming` header so
+  `ImportFailures`. `infra/lib/metrics.ts` holds the same names and a test
+  checks they match. Responses served while a cube loads must set the `x-demandpro-resuming` header so
   they are excluded from the warm latency alarm.
 - **Dashboard** `demandpro-<env>-overview` in every environment: requests, latency, cold starts (including
-  `InitDuration` from the Lambda report lines), snapshot load, catch-up rows, Aurora ACU (0 means paused) and spread
-  durations.
+  `InitDuration` from the Lambda report lines), snapshot load, catch-up rows, spread
+  durations and the log table's throttled requests.
 - **Prod alarms**, all sent to the `demandpro-prod-alerts` SNS topic: Lambda error rate above 1% over 5 minutes,
-  API Gateway 5xx, warm p95 above 1 s (resume requests excluded), any Lambda throttle, import failures and Aurora at
-  max ACU for 15 minutes. The budget alert covers the seventh condition in §15.10.
+  API Gateway 5xx, warm p95 above 1 s (resume requests excluded), any Lambda throttle, import failures, the log table's
+  throttled requests and system errors, and the projection lag. The budget alert covers the last condition in §15.10.
 - **Budgets.** `demandpro-<env>-monthly` (USD 30 prod, 10 dev) filtered by the cost allocation tag
   `demandpro:environment`, and `demandpro-account-monthly` (USD 50, `DemandPro-AccountBudget`). Each alerts at 100% of
   actual and forecasted spend. Budgets need a subscriber, so they are only created when `alertEmail` is set.
   **One-time step (owner):** in the Billing console, open Cost allocation tags and activate the user-defined tag
   `demandpro:environment`. Until then the per-environment budgets report zero. Activation can take up to 24 hours.
   Confirm the email subscription to the SNS topic in your inbox after the first deploy.
-- **Backups.** `DemandPro-prod-Backup` runs a daily AWS Backup of the prod Aurora cluster (05:00 UTC, 14 days)
-  and copies each backup to `demandpro-prod-vault-dr` in us-east-1 (`DemandPro-prod-BackupVault`, deploy it
-  first; the dependency is set in CDK). us-east-1 is already bootstrapped for the certificates and covered by the
-  deploy role, so DR needs no extra region setup. The app only ever deploys to us-west-2 and us-east-1; a test
-  fails if a stack is added in any other region. Disaster recovery steps are in `design/dr-runbook.md`.
+- **Backups.** The log table has 14 days of point-in-time recovery, and the DR bundle below is the off-region copy
+  (design §7). AWS Backup and the Aurora vaults are gone (#153). The app only ever deploys to us-west-2 and
+  us-east-1; a test fails if a stack is added in any other region. Disaster recovery steps are in `design/dr-runbook.md`.
 - **DR bundle (#151).** Every environment has `DemandPro-<env>-DrBucket` (us-east-1, `demandpro-<env>-dr-<account>`) and,
   in `DemandPro-<env>-App`, the state machine `demandpro-<env>-dr-bundle` (daily 10:23 UTC): skip an idle day, export the log
   table into the DR bucket, copy every blob the export references, write `bundles/<T>/manifest.json` last, keep the last 7.
-  The Aurora backup above stays until the database is decommissioned (#153). Restore and the reference check are in
-  `design/dr-runbook.md`.
-- **Disaster recovery context.** `-c restoredClusters='{"prod":{...}}'` points an environment at a hand-restored
-  cluster (see the runbook). It is empty in normal operation.
+  Restore and the reference check are in `design/dr-runbook.md`.
 - **Log table and data bucket (#141).** `DataStack` also creates `demandpro-<env>-log` (DynamoDB, on demand, TTL on
   `ttl`, a `NEW_IMAGE` stream, 14 days of point-in-time recovery, deletion protection in prod) and the versioned
   `demandpro-<env>-data-<account>` bucket for `deltas/`, `bases/` and `models/` (noncurrent versions expire after 7 days).
-  Nothing uses them until the switch (#152); the api, import and snapshot roles already hold their statements from
+  The api, import and snapshot roles hold their statements from
   `lib/log_access.ts` (leading-key conditions, no `Scan`, no `s3:DeleteObject`). `-c restoredTables='{"prod":"demandpro-prod-log-<suffix>"}'`
   swaps in a table restored from a point in time (design §7.3). It is empty in normal operation.
 
 ## Operational notes
 
 - Origin verification: CloudFront adds `X-Origin-Verify` with the value of
-  `demandpro/<env>/origin-verify`. The `api` Lambda rejects requests without it. In-VPC functions
-  cannot call Secrets Manager, so the value is resolved by CloudFormation at deploy time and
-  passed as an environment variable.
+  `demandpro/<env>/origin-verify`. The `api` Lambda rejects requests without it. the value is resolved by CloudFormation at deploy time and
+  passed as an environment variable (this saves a Secrets Manager call on every cold start).
 - The web bucket's policy is owned by `AppStack` (it refers to the distribution). Empty the
   dev web bucket before destroying its stacks.
-- Aurora's master user is `demandpro_admin`; applications never connect as it.
+
+## Decommissioning the old backend (#153)
+
+The release that removed Aurora is deployed in two steps, because CloudFormation refuses to delete a
+stack output while another stack still imports it:
+
+1. **Deploy 1** (this release): the pipeline first deploys the App stack alone (`cdk deploy
+--exclusively`) when the environment's Data stack still has its `ClusterEndpoint` output, so the
+   App stack stops importing the cluster. Then everything is deployed: Aurora (deleted with its
+   automated backups, because #152 set its deletion policy to `Delete`), the `migrate` Lambda, the
+   `AWSLambdaVPCAccessExecutionRole`, `BackupStack` and `BackupVaultStack` go away. The Network
+   stack stays with no consumer.
+2. **Clean-up**, per environment, by hand, with credentials that may delete these resources:
+   `infra/scripts/decommission_cleanup.sh <dev|prod>` deletes the AWS Backup recovery points and both
+   vaults (us-west-2 and us-east-1), the RDS-managed master secret if RDS left it, and the retained
+   Aurora log group, then lists anything of the old backend that is left and exits 1 if there is any.
+3. **Deploy 2** (the follow-up issue): remove `NetworkStack` from the app, deploy, and destroy the stack.

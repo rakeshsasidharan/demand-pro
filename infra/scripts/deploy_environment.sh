@@ -9,8 +9,7 @@
 #   4. smoke test GET /api/health through CloudFront
 #
 # There is no migrate step: the stored objects carry a format number and a new format ships in
-# two releases (design §18.5). `invoke_migrate.sh` stays until the decommission release removes
-# the migrate Lambda.
+# two releases (design §18.5).
 #
 # Usage: deploy_environment.sh <dev|prod> <git sha>
 # Environment: AWS_ACCOUNT_ID, HOSTED_ZONE_ID (CDK settings), DEMANDPRO_ALERT_EMAIL (so the
@@ -49,6 +48,23 @@ key_context=()
 if [ -n "$key_version" ]; then
   key_context=(-c "sessionKeyVersions={\"${env_name}\":\"${key_version}\"}")
   echo "Session public key: version ${key_version}"
+fi
+
+# The decommission release (design §19.3, phase D, deploy 1) removes the Aurora cluster from the
+# Data stack and the App stack's use of it in one go. CloudFormation refuses to delete an export
+# while another stack still imports it, and CDK would update Data (the producer) first, so the
+# App stack goes first, on its own. The old Data stack still has its `ClusterEndpoint` output
+# exactly while the cluster exists, so this step runs once per environment and never again.
+cluster_endpoint="$(stack_output "$env_name" Data ClusterEndpoint 2>/dev/null || true)"
+if [ -n "$cluster_endpoint" ] && [ "$cluster_endpoint" != "None" ]; then
+  echo "::group::cdk deploy DemandPro-${env_name}-App alone (it stops using the database first)"
+  (
+    cd "$repo_root"
+    pnpm --filter infra exec cdk deploy --exclusively "DemandPro-${env_name}-App" \
+      --require-approval never --progress events \
+      -c "liveVersions=${live_versions}" ${key_context[@]+"${key_context[@]}"}
+  )
+  echo "::endgroup::"
 fi
 
 echo "::group::cdk deploy DemandPro-${env_name}-*"

@@ -1,7 +1,5 @@
 import { type Duration, RemovalPolicy } from 'aws-cdk-lib';
-import type { ISecurityGroup, IVpc } from 'aws-cdk-lib/aws-ec2';
-import { SubnetType } from 'aws-cdk-lib/aws-ec2';
-import { ManagedPolicy, Role, ServicePrincipal, type PolicyStatement } from 'aws-cdk-lib/aws-iam';
+import { Role, ServicePrincipal, type PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import {
   Alias,
   Architecture,
@@ -26,18 +24,16 @@ export interface DemandProFunctionProps {
   /** At most `LAMBDA_MAX_MEMORY_MB` (3008), the account limit (#84). */
   readonly memoryMb: number;
   readonly timeout: Duration;
-  /** Caps both the worst-case Lambda spend and the number of Aurora connections (§15.5). */
+  /** Caps the worst-case Lambda spend (§15.5). */
   readonly reservedConcurrency: number;
   readonly logRetention: RetentionDays;
   readonly environment?: Record<string, string>;
-  /** Runs the function in the VPC's isolated subnets. Omit for functions outside the VPC. */
-  readonly vpc?: { readonly vpc: IVpc; readonly securityGroup: ISecurityGroup };
   /** Statements for this environment's own resources. Keep them least-privilege. */
   readonly policyStatements?: readonly PolicyStatement[];
   /**
    * Version the `live` alias keeps pointing at. The deploy pipeline (#38) passes the alias's
    * current version, so `cdk deploy` updates the code but never moves traffic; the pipeline
-   * shifts the alias after the database migration succeeded. Omit it to point the alias at the
+   * shifts the alias once every function is deployed. Omit it to point the alias at the
    * version CDK publishes for the current code (a first deploy).
    */
   readonly pinnedLiveVersion?: string | undefined;
@@ -77,14 +73,6 @@ export class DemandProFunction extends Construct {
     for (const statement of props.policyStatements ?? []) {
       this.role.addToPolicy(statement);
     }
-    if (props.vpc !== undefined) {
-      // ENI management for in-VPC functions. This managed policy is the AWS-documented
-      // minimum for VPC access and its ec2 actions cannot be narrowed to resources.
-      this.role.addManagedPolicy(
-        ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaVPCAccessExecutionRole'),
-      );
-    }
-
     const logGroup = new LogGroup(this, 'LogGroup', {
       logGroupName: `/aws/lambda/${physicalName}`,
       retention: props.logRetention,
@@ -111,18 +99,11 @@ export class DemandProFunction extends Construct {
         AWS_NODEJS_CONNECTION_REUSE_ENABLED: '1',
         ...props.environment,
       },
-      ...(props.vpc === undefined
-        ? {}
-        : {
-            vpc: props.vpc.vpc,
-            vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
-            securityGroups: [props.vpc.securityGroup],
-          }),
     });
 
     // Without a pin the alias points at the version published for the current code. With one
     // (every deploy after the first) it stays where the pipeline last put it, so a failed
-    // migration leaves traffic on the old code (§15.9). No provisioned concurrency is
+    // deploy leaves traffic on the old code (§15.9). No provisioned concurrency is
     // configured: it would bill while idle (§15.5).
     this.alias = new Alias(this, 'LiveAlias', {
       aliasName: LIVE_ALIAS_NAME,

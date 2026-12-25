@@ -133,10 +133,7 @@ describe('demandpro-github-deploy permissions', () => {
       stacks.accountBudget,
       ...ENVIRONMENT_NAMES.flatMap((env) => {
         const each = stacks.environments[env];
-        return [
-          ...STACK_KINDS.map((kind) => each[kind]),
-          ...[each.backup, each.backupVault].filter((stack) => stack !== undefined),
-        ];
+        return STACK_KINDS.map((kind) => each[kind]);
       }),
     ];
     const regions = new Set(appStacks.map((stack) => stack.region));

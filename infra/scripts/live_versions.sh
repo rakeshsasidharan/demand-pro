@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints the version each function's live alias points at, as JSON: {"api":"7","migrate":"3"}.
+# Prints the version each function's live alias points at, as JSON: {"api":"7","import":"3"}.
 # Functions without an alias yet (a first deploy, or a Lambda added by a later issue) are left
 # out. The pipeline passes the result to `cdk deploy -c liveVersions=...`, so the stack update
 # keeps the aliases where they are and a failed migration leaves traffic on the old code.

@@ -1,14 +1,4 @@
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
-import { SubnetType, type ISecurityGroup, type IVpc } from 'aws-cdk-lib/aws-ec2';
-import {
-  AuroraPostgresEngineVersion,
-  ClusterInstance,
-  Credentials,
-  DatabaseCluster,
-  DatabaseClusterEngine,
-  type IDatabaseCluster,
-  SubnetGroup,
-} from 'aws-cdk-lib/aws-rds';
 import {
   AttributeType,
   BillingMode,
@@ -19,17 +9,10 @@ import {
 } from 'aws-cdk-lib/aws-dynamodb';
 import { BlockPublicAccess, Bucket, BucketEncryption } from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
-import { namePrefix, type EnvironmentConfig, type RestoredCluster } from '../config';
+import { namePrefix, type EnvironmentConfig } from '../config';
 
 export interface DataStackProps extends StackProps {
   readonly environment: EnvironmentConfig;
-  readonly vpc: IVpc;
-  readonly databaseSecurityGroup: ISecurityGroup;
-  /**
-   * Disaster recovery: use this hand-restored cluster instead of creating one (tech spec
-   * §15.11). The cluster must already live in this environment's VPC and security group.
-   */
-  readonly restoredCluster?: RestoredCluster;
   /**
    * Disaster recovery: use this table, restored by hand from a point in time, instead of
    * `demandpro-<env>-log` (design §7.3).
@@ -37,16 +20,11 @@ export interface DataStackProps extends StackProps {
   readonly restoredTableName?: string;
 }
 
-/** Name of the Aurora master user. Application code never connects as this user. */
-export const MASTER_USERNAME = 'demandpro_admin';
-export const DATABASE_NAME = 'demandpro';
-
 /**
- * Aurora Serverless v2 PostgreSQL 16 (min 0 ACU, auto-pause, IAM authentication,
- * RDS-managed master secret) and the three S3 buckets (tech spec §15.8).
+ * The log table and the S3 buckets (tech spec §15.8, design §2). The Aurora cluster that used to
+ * live here is gone (design §19.3, phase D).
  */
 export class DataStack extends Stack {
-  public readonly cluster: IDatabaseCluster;
   public readonly webBucket: Bucket;
   public readonly importsBucket: Bucket;
   public readonly snapshotsBucket: Bucket;
@@ -62,49 +40,6 @@ export class DataStack extends Stack {
     const { environment } = props;
     const prefix = namePrefix(environment.name);
     const retainData = environment.protected;
-
-    this.cluster =
-      props.restoredCluster !== undefined
-        ? DatabaseCluster.fromDatabaseClusterAttributes(this, 'RestoredAurora', {
-            clusterIdentifier: props.restoredCluster.identifier,
-            clusterEndpointAddress: props.restoredCluster.endpoint,
-            clusterResourceIdentifier: props.restoredCluster.resourceId,
-            port: props.restoredCluster.port,
-            securityGroups: [props.databaseSecurityGroup],
-          })
-        : new DatabaseCluster(this, 'Aurora', {
-            clusterIdentifier: `${prefix}aurora`,
-            engine: DatabaseClusterEngine.auroraPostgres({
-              version: AuroraPostgresEngineVersion.VER_16_13,
-            }),
-            credentials: Credentials.fromUsername(MASTER_USERNAME),
-            // RDS creates and rotates the master secret itself, so no password is ever in a template.
-            manageMasterUserPassword: true,
-            defaultDatabaseName: DATABASE_NAME,
-            writer: ClusterInstance.serverlessV2('Writer', { publiclyAccessible: false }),
-            serverlessV2MinCapacity: 0,
-            serverlessV2MaxCapacity: environment.aurora.maxAcu,
-            serverlessV2AutoPauseDuration: environment.aurora.autoPause,
-            vpc: props.vpc,
-            vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
-            subnetGroup: new SubnetGroup(this, 'SubnetGroup', {
-              subnetGroupName: `${prefix}aurora`,
-              description: `DemandPro ${environment.name} Aurora subnets`,
-              vpc: props.vpc,
-              vpcSubnets: { subnetType: SubnetType.PRIVATE_ISOLATED },
-              removalPolicy: RemovalPolicy.DESTROY,
-            }),
-            securityGroups: [props.databaseSecurityGroup],
-            iamAuthentication: true,
-            storageEncrypted: true,
-            backup: { retention: environment.aurora.backupRetention },
-            // Nothing reads the cluster any more (#152): it goes with the decommission release
-            // (design §19.3), so protection is off and removing it deletes it and its backups.
-            deletionProtection: false,
-            removalPolicy: RemovalPolicy.DESTROY,
-            cloudwatchLogsExports: ['postgresql'],
-            cloudwatchLogsRetention: environment.logRetention,
-          });
 
     const bucketDefaults = {
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
@@ -194,7 +129,5 @@ export class DataStack extends Stack {
     }
     new CfnOutput(this, 'LogTableName', { value: this.logTable.tableName });
     new CfnOutput(this, 'DataBucketName', { value: this.dataBucket.bucketName });
-
-    new CfnOutput(this, 'ClusterEndpoint', { value: this.cluster.clusterEndpoint.hostname });
   }
 }

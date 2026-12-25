@@ -16,12 +16,9 @@ describe('prod protection (tech spec §15.8)', () => {
     }
   });
 
-  it('leaves Aurora unprotected and deletable in every environment, ready for the decommission release (#152)', () => {
+  it('has no Aurora cluster to protect or retain in any environment (#153)', () => {
     for (const env of ENVIRONMENT_NAMES) {
-      const data = templateFor(stacks, env, 'data');
-      data.hasResourceProperties('AWS::RDS::DBCluster', { DeletionProtection: false });
-      const cluster = Object.values(data.findResources('AWS::RDS::DBCluster'))[0];
-      expect(cluster?.DeletionPolicy).toBe('Delete');
+      expect(templateFor(stacks, env, 'data').findResources('AWS::RDS::DBCluster')).toEqual({});
     }
   });
 
@@ -52,17 +49,6 @@ describe('prod protection (tech spec §15.8)', () => {
       for (const secret of owned) {
         expect(secret.DeletionPolicy).toBe('Retain');
       }
-    }
-  });
-
-  it('applies the documented backup retention and sizes per environment (§15.5)', () => {
-    const expected = { prod: [14, 8], dev: [1, 2] } as const;
-    for (const env of ENVIRONMENT_NAMES) {
-      const [days, maxAcu] = expected[env];
-      templateFor(stacks, env, 'data').hasResourceProperties('AWS::RDS::DBCluster', {
-        BackupRetentionPeriod: days,
-        ServerlessV2ScalingConfiguration: { MaxCapacity: maxAcu },
-      });
     }
   });
 

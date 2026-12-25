@@ -101,13 +101,12 @@ export class DeployAccessStack extends Stack {
         ],
       }),
     );
-    // Pipeline steps that run after the CDK deploy (#38): migrate, alias shift, web upload
+    // Pipeline steps that run after the CDK deploy (#38): alias shift, web upload
     // and cache invalidation. All limited to DemandPro resources by name.
     this.deployRole.addToPolicy(
       new PolicyStatement({
         sid: 'ManageDemandProFunctions',
         actions: [
-          'lambda:InvokeFunction',
           'lambda:GetFunction',
           'lambda:PublishVersion',
           'lambda:GetAlias',

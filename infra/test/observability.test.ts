@@ -17,7 +17,6 @@ const ALARM_NAMES = [
   'warm-p95-latency',
   'api-throttles',
   'import-failures',
-  'aurora-max-acu',
   'log-throttled-requests',
   'log-system-errors',
   'projection-iterator-age',
@@ -39,7 +38,7 @@ describe('metric contract with the application', () => {
 describe('prod alarms (tech spec §15.10)', () => {
   const prod = templateFor(stacks, 'prod', 'observability');
 
-  it('creates exactly the nine alarms, all publishing to the alert topic', () => {
+  it('creates exactly the eight alarms, all publishing to the alert topic', () => {
     prod.resourceCountIs('AWS::CloudWatch::Alarm', ALARM_NAMES.length);
     for (const name of ALARM_NAMES) {
       prod.hasResourceProperties('AWS::CloudWatch::Alarm', {
@@ -110,22 +109,6 @@ describe('prod alarms (tech spec §15.10)', () => {
     });
   });
 
-  it('alarms when Aurora stays at its 8 ACU maximum for 15 minutes', () => {
-    prod.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'demandpro-prod-aurora-max-acu',
-      Namespace: 'AWS/RDS',
-      MetricName: 'ServerlessDatabaseCapacity',
-      // Minimum: every 5-minute window must sit at max, so brief spikes never alarm.
-      Statistic: 'Minimum',
-      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
-      Dimensions: [{ Name: 'DBClusterIdentifier', Value: 'demandpro-prod-aurora' }],
-      Threshold: 8,
-      Period: 300,
-      EvaluationPeriods: 3,
-      DatapointsToAlarm: 3,
-    });
-  });
-
   it('creates no alarms in dev', () => {
     templateFor(stacks, 'dev', 'observability').resourceCountIs('AWS::CloudWatch::Alarm', 0);
   });
@@ -162,14 +145,14 @@ describe('dashboard (tech spec §15.10)', () => {
       '@initDuration',
       'Snapshot load time',
       'Catch-up rows',
-      'Aurora ACU utilisation',
-      'ServerlessDatabaseCapacity',
+      'Log table: throttled requests',
+      'ThrottledRequests',
       'Spread duration',
       CUSTOM_METRICS.coldStart,
       CUSTOM_METRICS.snapshotLoad,
       CUSTOM_METRICS.catchUpRows,
       CUSTOM_METRICS.spreadDuration,
-      `demandpro-${env}-aurora`,
+      `demandpro-${env}-log`,
       `/aws/lambda/demandpro-${env}-api`,
     ]) {
       expect(body, expected).toContain(expected);
@@ -249,81 +232,18 @@ describe('budgets (tech spec §15.6)', () => {
   });
 });
 
-describe('backup and disaster recovery (tech spec §15.11)', () => {
-  const prodStacks = stacks.environments.prod;
-  const backup = prodStacks.backup ? Template.fromStack(prodStacks.backup) : undefined;
-  const vault = prodStacks.backupVault ? Template.fromStack(prodStacks.backupVault) : undefined;
-
-  it('exists for prod only', () => {
-    expect(prodStacks.backup).toBeDefined();
-    expect(prodStacks.backupVault).toBeDefined();
-    expect(stacks.environments.dev.backup).toBeUndefined();
-    expect(stacks.environments.dev.backupVault).toBeUndefined();
-  });
-
-  it('keeps the DR vault in us-east-1 and the plan in us-west-2', () => {
-    expect(prodStacks.backupVault?.region).toBe('us-east-1');
-    expect(prodStacks.backup?.region).toBe('us-west-2');
-    expect(prodStacks.backup?.stackName).toBe('DemandPro-prod-Backup');
-    expect(prodStacks.backupVault?.stackName).toBe('DemandPro-prod-BackupVault');
-  });
-
-  it('retains both vaults on stack deletion', () => {
-    for (const template of [backup, vault]) {
-      for (const resource of Object.values(
-        template?.findResources('AWS::Backup::BackupVault') ?? {},
-      )) {
-        expect(resource.DeletionPolicy).toBe('Retain');
-      }
+describe('AWS Backup is gone with the database (design §19.3)', () => {
+  it('has no backup plan, vault or Aurora alarm in any stack of either environment', () => {
+    for (const template of allTemplates(stacks)) {
+      expect(template.findResources('AWS::Backup::BackupVault')).toEqual({});
+      expect(template.findResources('AWS::Backup::BackupPlan')).toEqual({});
+      expect(template.findResources('AWS::RDS::DBCluster')).toEqual({});
     }
-    vault?.hasResourceProperties('AWS::Backup::BackupVault', {
-      BackupVaultName: 'demandpro-prod-vault-dr',
-    });
-    backup?.hasResourceProperties('AWS::Backup::BackupVault', {
-      BackupVaultName: 'demandpro-prod-vault',
-    });
-  });
-
-  it('backs up daily and copies each backup to the us-east-1 vault', () => {
-    backup?.hasResourceProperties('AWS::Backup::BackupPlan', {
-      BackupPlan: {
-        BackupPlanName: 'demandpro-prod-daily',
-        BackupPlanRule: [
-          Match.objectLike({
-            RuleName: 'daily-with-dr-copy',
-            ScheduleExpression: 'cron(0 5 * * ? *)',
-            Lifecycle: { DeleteAfterDays: 14 },
-            CopyActions: [
-              Match.objectLike({
-                DestinationBackupVaultArn: Match.anyValue(),
-                Lifecycle: { DeleteAfterDays: 14 },
-              }),
-            ],
-          }),
-        ],
-      },
-    });
-  });
-
-  it('copies to the vault in us-east-1 within the same account', () => {
-    const plan = Object.values(backup?.findResources('AWS::Backup::BackupPlan') ?? {})[0];
-    expect(JSON.stringify(plan?.Properties)).toContain(
-      ':backup:us-east-1:123456789012:backup-vault:demandpro-prod-vault-dr',
-    );
-  });
-
-  it('selects only the prod Aurora cluster', () => {
-    backup?.resourceCountIs('AWS::Backup::BackupSelection', 1);
-    const selection = JSON.stringify(
-      Object.values(backup?.findResources('AWS::Backup::BackupSelection') ?? {})[0]?.Properties,
-    );
-    expect(selection).toContain('demandpro-prod-aurora');
-    expect(selection).not.toContain('demandpro-dev');
-  });
-
-  it('is covered by termination protection like every other prod stack', () => {
-    expect(prodStacks.backup?.terminationProtection).toBe(true);
-    expect(prodStacks.backupVault?.terminationProtection).toBe(true);
+    for (const env of ENVIRONMENT_NAMES) {
+      const each = stacks.environments[env] as unknown as Record<string, unknown>;
+      expect(each['backup']).toBeUndefined();
+      expect(each['backupVault']).toBeUndefined();
+    }
   });
 
   it('adds no resource that bills while idle beyond storage, alarms and the dashboard', () => {

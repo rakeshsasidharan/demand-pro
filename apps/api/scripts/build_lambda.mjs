@@ -17,14 +17,6 @@ const functions = [
   { name: 'gc', entry: 'src/gc_lambda.ts', extraFiles: [] },
   { name: 'compaction', entry: 'src/compaction_lambda.ts', extraFiles: [] },
   { name: 'projection', entry: 'src/projection_lambda.ts', extraFiles: [] },
-  {
-    name: 'migrate',
-    entry: 'src/migrate.ts',
-    extraFiles: [
-      { from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' },
-      { from: 'drizzle', to: 'migrations' },
-    ],
-  },
 ];
 
 // Some dependencies are CommonJS and call require() at runtime.

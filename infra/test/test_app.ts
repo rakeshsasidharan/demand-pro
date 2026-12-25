@@ -28,7 +28,6 @@ export function createBundleDirectory(): string {
     'projection',
     'gc',
     'dr-bundle',
-    'migrate',
   ]) {
     mkdirSync(join(root, name));
     writeFileSync(join(root, name, 'index.mjs'), 'export const handler = async () => ({});\n');
@@ -50,7 +49,6 @@ export function testSettings(overrides: Partial<InfraSettings> = {}): InfraSetti
     alertEmail: undefined,
     liveVersions: {},
     sessionKeyVersions: {},
-    restoredClusters: {},
     restoredTables: {},
     ...overrides,
     // Derived the same way loadSettings does, so overriding the repository alone follows it.
@@ -99,12 +97,7 @@ export function allTemplates(stacks: DemandProStacks): Template[] {
   return [
     Template.fromStack(stacks.deployAccess),
     Template.fromStack(stacks.accountBudget),
-    ...ENVIRONMENT_NAMES.flatMap((env) => [
-      ...environmentTemplates(stacks, env),
-      ...[stacks.environments[env].backup, stacks.environments[env].backupVault]
-        .filter((stack) => stack !== undefined)
-        .map((stack) => Template.fromStack(stack)),
-    ]),
+    ...ENVIRONMENT_NAMES.flatMap((env) => environmentTemplates(stacks, env)),
   ];
 }
 

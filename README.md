@@ -37,17 +37,8 @@ starts it empty, and `DEMANDPRO_SEED_DIR` seeds from another datagen fixture fol
 `pnpm db:seed` seeds a deployed environment instead (dev): set `LOG_TABLE_NAME`, `DATA_BUCKET` and
 AWS credentials. It does nothing when the environment already has a model.
 
-The local PostgreSQL (`pnpm db:up`) is only needed for the tests that still use the database; it
-goes away with the decommission of PostgreSQL.
-
-Local database connection, for local use only:
-
-```
-postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro
-```
-
-The host port defaults to `5433` so it doesn't clash with other local Postgres instances. Override
-it with `DEMANDPRO_DB_PORT`, for example `DEMANDPRO_DB_PORT=5440 pnpm db:up`.
+`pnpm db:up` starts DynamoDB Local on `127.0.0.1:8001` (override with `DEMANDPRO_DYNAMODB_PORT`)
+for the log store contract tests; they start a container of their own when it is not running.
 
 ## Importing data
 
@@ -96,15 +87,13 @@ plus one outcome per scenario:
 | `pnpm e2e`          | Builds the web app and runs the Playwright browser tests            |
 | `pnpm build`        | Type-checks, then runs each package's `build` script                |
 | `pnpm dev`          | Runs each package's `dev` script in parallel                        |
-| `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                         |
-| `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume              |
-| `pnpm db:migrate`   | Applies the database migrations to `DATABASE_URL` (default: local)  |
+| `pnpm db:up`        | Starts DynamoDB Local with Docker Compose                           |
+| `pnpm db:down`      | Stops DynamoDB Local; data is kept in a named volume                |
 | `pnpm db:seed`      | Seeds the demo model into the environment named by `LOG_TABLE_NAME` |
 
 ## Performance benchmarks
 
-Every budget of tech spec section 12 is measured by `tools/bench`. `pnpm test:bench` (needs PostgreSQL, see
-Database) runs the server and library benchmarks one file at a time, so no benchmark shares the CPU or the
+Every budget of tech spec section 12 is measured by `tools/bench`. `pnpm test:bench` runs the server and library benchmarks one file at a time, so no benchmark shares the CPU or the
 database with another (in parallel they missed budgets they meet alone), and `pnpm e2e:bench` the browser ones; both
 append to
 `bench-results/results.jsonl`. `pnpm --filter @demandpro/bench report` writes `design/benchmark-report.md` from them and
@@ -148,25 +137,14 @@ machines, so regenerate on the CI image: run the **Update visual baselines** wor
 over `apps/web/e2e/__screenshots__`. Comparisons allow 2 % of the pixels to differ to absorb
 anti-aliasing; layout changes still fail.
 
-## Database
+## Storage
 
-PostgreSQL 16, accessed with Drizzle. The schema (tech spec §4.3) is in `apps/api/src/db/schema/`
-and the versioned SQL migrations are in `apps/api/drizzle/`: `0000_schema` is generated from the
-schema, `0001_integrity_triggers` is hand-written (hierarchy and level rules, leaf-only
-intersections, the maintained `is_leaf` flag, worksheet references, version rows). Rule violations
-raise `check_violation` (SQLSTATE 23514).
-
-- `pnpm db:up`, then `pnpm db:migrate` applies the migrations (to `DATABASE_URL`, by default the
-  compose database). The API no longer reads this database (#152); `pnpm db:seed:postgres` still
-  loads the old demo model into it for the tests that need it.
-- After a schema change run `pnpm --filter @demandpro/api db:generate` and check the migration in.
-- The same migrations run in AWS from the `migrate` Lambda, which the deploy pipeline invokes
-  before it shifts traffic. They must stay backward compatible (expand/contract). The demo seed is
-  separate from the migrations and is never part of a deployed database.
-- The database integration tests (`*.integration.test.ts`) use `DEMANDPRO_TEST_DATABASE_URL`
-  (`postgres://demandpro:demandpro_local@127.0.0.1:5433/demandpro` after `pnpm db:up`; CI sets
-  it), or start a throwaway `postgres:16-alpine` with Testcontainers when Docker is available,
-  and otherwise skip. Each test file creates a database of its own.
+The data lives in one DynamoDB table (the scenario logs, the model head, the audit trail, the import
+jobs) and S3 (the model documents, bases and deltas, the imports). There are no migrations: every
+stored object carries a format number, and a new format ships in two releases (design
+`storage-consistency-protocol.md` §18.5). The tests run on in-memory stores, and the contract tests
+of the stores also on DynamoDB Local (`DEMANDPRO_TEST_DYNAMODB_URL`, or a container when Docker is
+available; they skip otherwise).
 
 Synthetic test and benchmark data (deterministic, seeded; 1k, 10k and 50k intersections) comes from
 `tools/datagen`, see [tools/datagen/README.md](tools/datagen/README.md).

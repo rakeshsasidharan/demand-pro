@@ -2,12 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import {
-  fileSource,
-  parseCsvLine,
-  type CsvSource,
-  type ImportReport,
-} from '@demandpro/api/import';
+import { fileSource, parseCsvLine, type CsvSource, type ImportReport } from '@demandpro/api/import';
 import {
   diskValuesSource,
   type ImportRequest,
@@ -178,10 +173,7 @@ async function cubeCodes(directory: string): Promise<string[]> {
 }
 
 /** Runs a parsed command against the importer. Stops at the first import that fails. */
-export async function execute(
-  { command, options }: Parsed,
-  service: Importer,
-): Promise<RunResult> {
+export async function execute({ command, options }: Parsed, service: Importer): Promise<RunResult> {
   const output: string[] = [];
   const step = async (label: string, run: () => Promise<ImportReport>): Promise<boolean> => {
     const report = await run();

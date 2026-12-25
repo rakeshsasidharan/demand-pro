@@ -2,7 +2,7 @@
 # Publishes a version of every function from its current code and shifts the live alias to it.
 # Alias updates are atomic and instant; old instances drain on their own (§15.9). Run it only
 # after the migration succeeded. Prints the release manifest as JSON on stdout:
-#   {"sha":"<sha>","versions":{"api":"8","migrate":"4"}}
+#   {"sha":"<sha>","versions":{"api":"8","import":"4"}}
 # Publishing is idempotent: Lambda returns the existing version when nothing changed.
 #
 # Usage: release_lambdas.sh <dev|prod> <git sha>

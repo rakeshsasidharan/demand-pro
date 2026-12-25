@@ -24,7 +24,7 @@ const statePath = join(stateDir, 'state.json');
 const metaPath = join(stateDir, 's3_meta.json');
 const state = existsSync(statePath)
   ? JSON.parse(readFileSync(statePath, 'utf8'))
-  : { functions: {}, outputs: {}, invoke: { count: 0 } };
+  : { functions: {}, outputs: {} };
 const meta = existsSync(metaPath) ? JSON.parse(readFileSync(metaPath, 'utf8')) : {};
 const save = () => {
   writeFileSync(statePath, JSON.stringify(state));
@@ -198,24 +198,79 @@ function lambda() {
     process.stdout.write('{}\n');
     return;
   }
-  if (command === 'invoke') {
-    lambdaFunction(functionName());
-    state.invoke.count += 1;
-    const mode = process.env.FAKE_MIGRATE ?? 'ok';
-    const failing =
-      mode === 'error' ||
-      (mode.startsWith('flaky:') && state.invoke.count <= Number(mode.slice(6)));
-    const outFile = argv[argv.length - 1];
-    writeFileSync(
-      outFile,
-      failing ? '{"errorMessage":"connect ETIMEDOUT"}' : '{"status":"ok","appliedNow":1}',
-    );
-    process.stdout.write(
-      failing ? '{"StatusCode":200,"FunctionError":"Unhandled"}\n' : '{"StatusCode":200}\n',
-    );
-    return;
-  }
   die(`fake aws: unsupported lambda command ${command}`);
+}
+
+// --- Decommission clean-up (design §19.3) --------------------------------------------------------
+// state.leftovers: { vaults: { "<region>:<vault>": [recovery point arn] }, secrets: [arn],
+// logGroups: [name], clusters: [identifier], snapshots: [identifier], stacks: [name] }.
+function leftovers() {
+  state.leftovers ??= {
+    vaults: {},
+    secrets: [],
+    logGroups: [],
+    clusters: [],
+    snapshots: [],
+    stacks: [],
+  };
+  return state.leftovers;
+}
+function print(values) {
+  process.stdout.write(values.length === 0 ? 'None\n' : `${values.join('\t')}\n`);
+}
+function cleanup() {
+  const service = argv[0];
+  const command = argv[1];
+  const left = leftovers();
+  const vaultKey = () => `${flag('region')}:${flag('backup-vault-name')}`;
+  if (service === 'backup') {
+    if (left.vaults[vaultKey()] === undefined) {
+      die(
+        'An error occurred (ResourceNotFoundException) when calling the backup operation: no such vault',
+      );
+    }
+    if (command === 'describe-backup-vault') return process.stdout.write('{}\n');
+    if (command === 'list-recovery-points-by-backup-vault') return print(left.vaults[vaultKey()]);
+    if (command === 'delete-recovery-point') {
+      left.vaults[vaultKey()] = left.vaults[vaultKey()].filter(
+        (arn) => arn !== flag('recovery-point-arn'),
+      );
+      return;
+    }
+    if (command === 'delete-backup-vault') {
+      if (left.vaults[vaultKey()].length > 0) {
+        die('An error occurred (InvalidRequestException): the vault still has recovery points');
+      }
+      delete left.vaults[vaultKey()];
+      return;
+    }
+  }
+  if (service === 'secretsmanager') {
+    if (command === 'list-secrets') return print(left.secrets);
+    if (command === 'delete-secret') {
+      left.secrets = left.secrets.filter((arn) => arn !== flag('secret-id'));
+      return process.stdout.write('{}\n');
+    }
+  }
+  if (service === 'logs') {
+    if (command === 'describe-log-groups') {
+      return print(left.logGroups.filter((name) => name.startsWith(flag('log-group-name-prefix'))));
+    }
+    if (command === 'delete-log-group') {
+      left.logGroups = left.logGroups.filter((name) => name !== flag('log-group-name'));
+      return;
+    }
+  }
+  if (service === 'rds') {
+    if (command === 'describe-db-clusters') return print(left.clusters);
+    if (command === 'describe-db-cluster-snapshots') return print(left.snapshots);
+  }
+  if (service === 'cloudformation' && command === 'describe-stacks') {
+    const found = left.stacks.includes(flag('stack-name'));
+    if (!found) die('An error occurred (ValidationError): Stack does not exist');
+    return print([flag('stack-name')]);
+  }
+  die(`fake aws: unsupported command ${argv.slice(0, 2).join(' ')}`);
 }
 
 // --- Other services ------------------------------------------------------------------------------
@@ -223,6 +278,14 @@ function main() {
   const service = argv[0];
   if (service === 's3' && argv[1] === 'cp') return s3Cp();
   if (service === 'lambda') return lambda();
+  if (['backup', 'secretsmanager', 'logs', 'rds'].includes(service)) return cleanup();
+  if (
+    service === 'cloudformation' &&
+    argv[1] === 'describe-stacks' &&
+    (flag('query') ?? '').startsWith('Stacks[0].StackName')
+  ) {
+    return cleanup();
+  }
   if (service === 'cloudformation' && argv[1] === 'describe-stacks') {
     const query = flag('query') ?? '';
     const key = /OutputKey=='([^']+)'/.exec(query)?.[1];

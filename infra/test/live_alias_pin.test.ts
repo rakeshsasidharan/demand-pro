@@ -23,7 +23,7 @@ function aliasVersions(template: Template): Record<string, unknown> {
 describe('pinned live aliases (#38)', () => {
   it('points the alias at the version CDK publishes when nothing is pinned', () => {
     const template = Template.fromStack(synthesise().stacks.environments.dev.app);
-    expect(Object.keys(template.findResources('AWS::Lambda::Version'))).toHaveLength(9);
+    expect(Object.keys(template.findResources('AWS::Lambda::Version'))).toHaveLength(8);
     for (const version of Object.values(aliasVersions(template))) {
       expect(version).toMatchObject({
         'Fn::GetAtt': [expect.stringContaining('CurrentVersion'), 'Version'],
@@ -37,7 +37,6 @@ describe('pinned live aliases (#38)', () => {
         api: '7',
         auth: '5',
         import: '4',
-        migrate: '3',
         gc: '6',
         'dr-bundle': '8',
         compaction: '6',
@@ -51,7 +50,6 @@ describe('pinned live aliases (#38)', () => {
     expect(versions['api']).toEqual('7');
     expect(versions['auth']).toEqual('5');
     expect(versions['import']).toEqual('4');
-    expect(versions['migrate']).toEqual('3');
     expect(versions['gc']).toEqual('6');
     expect(versions['dr-bundle']).toEqual('8');
     expect(versions['compaction']).toEqual('6');
@@ -63,7 +61,7 @@ describe('pinned live aliases (#38)', () => {
     const template = Template.fromStack(
       synthesise({ liveVersions: { api: '12' } }).stacks.environments.dev.app,
     );
-    expect(Object.keys(template.findResources('AWS::Lambda::Version'))).toHaveLength(8);
+    expect(Object.keys(template.findResources('AWS::Lambda::Version'))).toHaveLength(7);
     expect(aliasVersions(template)['api']).toEqual('12');
   });
 
@@ -79,7 +77,6 @@ describe('pinned live aliases (#38)', () => {
           api: '7',
           auth: '5',
           import: '4',
-          migrate: '3',
           gc: '6',
           'dr-bundle': '8',
           compaction: '6',
@@ -106,7 +103,7 @@ describe('pinned live aliases (#38)', () => {
 
 describe('parseLiveVersions', () => {
   it('accepts an object, a JSON string and numbers', () => {
-    expect(parseLiveVersions({ api: '3', migrate: 4 })).toEqual({ api: '3', migrate: '4' });
+    expect(parseLiveVersions({ api: '3', import: 4 })).toEqual({ api: '3', import: '4' });
     expect(parseLiveVersions('{"api":"3"}')).toEqual({ api: '3' });
   });
 
