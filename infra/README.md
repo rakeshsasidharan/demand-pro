@@ -305,10 +305,15 @@ stack output while another stack still imports it:
 --exclusively`) when the environment's Data stack still has its `ClusterEndpoint` output, so the
    App stack stops importing the cluster. Then everything is deployed: Aurora (deleted with its
    automated backups, because #152 set its deletion policy to `Delete`), the `migrate` Lambda, the
-   `AWSLambdaVPCAccessExecutionRole`, `BackupStack` and `BackupVaultStack` go away. The Network
-   stack stays with no consumer.
+   `AWSLambdaVPCAccessExecutionRole`, the backup plan and `BackupVaultStack` go away. Nothing in the
+   app ties the old stacks any more, so the app states their order (#194): in prod the
+   `DemandPro-prod-Backup` stack stays with nothing in it and is updated before Data, which drops
+   its import of the cluster; Network is updated after Data, once Data no longer imports its
+   subnets and security group. The Network stack stays with no consumer.
 2. **Clean-up**, per environment, by hand, with credentials that may delete these resources:
    `infra/scripts/decommission_cleanup.sh <dev|prod>` deletes the AWS Backup recovery points and both
    vaults (us-west-2 and us-east-1), the RDS-managed master secret if RDS left it, and the retained
    Aurora log group, then lists anything of the old backend that is left and exits 1 if there is any.
-3. **Deploy 2** (the follow-up issue): remove `NetworkStack` from the app, deploy, and destroy the stack.
+3. **Deploy 2** (the follow-up issue): remove `NetworkStack` and the emptied prod Backup stack from
+   the app, deploy, and destroy both stacks, plus `DemandPro-prod-BackupVault` in us-east-1, which
+   left the app in deploy 1 and holds only its retained vault.

@@ -20,6 +20,7 @@ import { DataStack } from './stacks/data_stack';
 import { DeployAccessStack } from './stacks/deploy_access_stack';
 import { NetworkStack } from './stacks/network_stack';
 import { ObservabilityStack } from './stacks/observability_stack';
+import { RetiredBackupStack } from './stacks/retired_backup_stack';
 
 export interface EnvironmentStacks {
   readonly cert: CertStack;
@@ -29,6 +30,8 @@ export interface EnvironmentStacks {
   readonly observability: ObservabilityStack;
   /** The bucket of the daily DR bundle in the DR region (design §7.4). */
   readonly drBucket: DrBucketStack;
+  /** The emptied AWS Backup stack, in prod only, until decommission deploy 2 destroys it. */
+  readonly retiredBackup: RetiredBackupStack | undefined;
 }
 
 export interface DemandProStacks {
@@ -136,6 +139,26 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
     appStack.addDependency(drBucket);
     tagged.push(drBucket);
 
+    // Decommission deploy 1 (design §19.3, phase D): each stack that still imports from the
+    // old Data stack must drop the import before Data deletes the cluster, and Data must drop
+    // its imports before Network removes its exports. Nothing in the app ties these stacks
+    // any more, so the order is stated here; without it CDK updates them at the same time.
+    // The App stack goes first on its own (`deploy_environment.sh`).
+    network.addDependency(data, 'Network removes its exports after Data stops importing them');
+    let retiredBackup: RetiredBackupStack | undefined;
+    if (environment.protected) {
+      retiredBackup = new RetiredBackupStack(app, stackName(name, 'Backup'), {
+        ...common,
+        env: appEnv,
+        description: `DemandPro ${name}: retired AWS Backup of Aurora, destroyed by the next release`,
+      });
+      data.addDependency(
+        retiredBackup,
+        'Backup stops importing the cluster before Data deletes it',
+      );
+      tagged.push(retiredBackup);
+    }
+
     for (const stack of tagged) {
       tagStack(stack, name);
     }
@@ -146,6 +169,7 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
       app: appStack,
       observability,
       drBucket,
+      retiredBackup,
     };
   }
 

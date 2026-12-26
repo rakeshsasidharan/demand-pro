@@ -1459,9 +1459,16 @@ resource is removed:
    - remove the Aurora cluster, which deletes it with its automated backups, because the switch
      set its deletion policy to `Delete`;
    - remove the database users' permissions, `AWSLambdaVPCAccessExecutionRole`, the migrate
-     Lambda, `BackupStack` and `BackupVaultStack` from the app;
-   - keep NetworkStack in the app with no consumers.
-2. **Deploy 2:** remove NetworkStack from the app and delete the stack with `cdk destroy`.
+     Lambda and `BackupVaultStack` from the app;
+   - keep `BackupStack` in the app with no resources: a stack that leaves the app is never
+     updated, and its backup selection imports the cluster's ARN, so it must be emptied before
+     the Data stack deletes the cluster;
+   - keep NetworkStack in the app with no consumers;
+   - state the order, since nothing in the app ties these stacks any more: App first on its own,
+     then the emptied `BackupStack`, then Data, then Network (#194).
+2. **Deploy 2:** remove NetworkStack and the emptied `BackupStack` from the app and delete both
+   stacks with `cdk destroy`, and delete the `BackupVaultStack` stack, which holds only its
+   retained vault.
 3. **Clean-up of what the stacks retain:**
    - delete the AWS Backup recovery points, then the two vaults (us-west-2 and us-east-1); they
      have `RETAIN` and survive their stacks;
