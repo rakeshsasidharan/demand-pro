@@ -64,4 +64,18 @@ export class S3ImportObjectStore implements ImportObjectStore {
     response.Body.setEncoding('utf8');
     return response.Body;
   }
+
+  /** A ranged `GET` of `[start, end)`; the bytes stay raw, so offsets mean bytes. */
+  public async openRange(key: string, start: number, end: number): Promise<Readable> {
+    if (end <= start) {
+      return Readable.from([]);
+    }
+    const response = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key, Range: `bytes=${start}-${end - 1}` }),
+    );
+    if (!(response.Body instanceof Readable)) {
+      throw new Error(`Object "${key}" has no readable body`);
+    }
+    return response.Body;
+  }
 }

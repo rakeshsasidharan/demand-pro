@@ -83,7 +83,7 @@ function requireNoIntersections(model: LoadedModel, id: string, code: string): v
 }
 
 /** A copy of the columns, so a change never touches document N. */
-function copyColumns(columns: MemberColumns): MemberColumns {
+export function copyColumns(columns: MemberColumns): MemberColumns {
   return {
     ...columns,
     ids: [...columns.ids],
@@ -102,7 +102,7 @@ function copyColumns(columns: MemberColumns): MemberColumns {
  * Sets a member's attributes in the columns: names it does not have become `null`, new names get
  * a column, and a column no member uses any more is dropped.
  */
-function setAttributes(
+export function setAttributes(
   columns: MemberColumns,
   row: number,
   attributes: Readonly<Record<string, AttributeValue>> | null | undefined,

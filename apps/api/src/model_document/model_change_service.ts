@@ -287,6 +287,20 @@ export class ModelChangeService implements AdminModelService {
   }
 
   /**
+   * Applies a change that is not one of the named admin changes, such as a members or
+   * intersections import: `compute` is a pure function of the current model (design §13.4). It
+   * runs again on the model that won when another change takes the head first, so it must
+   * recompute, not remember. Everything else (freeze, guards, validation, the switch) is the
+   * same as for every other change.
+   */
+  public apply<T>(
+    actor: string,
+    compute: (model: LoadedModel) => DocumentChange<T>,
+  ): Promise<Mutated<T>> {
+    return this.run(actor, compute);
+  }
+
+  /**
    * Computes the change on the current model and switches to its result. When another change
    * wins the head first, the change is computed again on the model that won, so its checks
    * always see the model it replaces.

@@ -68,4 +68,11 @@ export class MemoryStore implements ImportObjectStore {
       ? Promise.reject(new Error('missing'))
       : Promise.resolve(Readable.from([text]));
   }
+
+  public openRange(key: string, start: number, end: number): Promise<Readable> {
+    const text = this.files.get(key);
+    return text === undefined
+      ? Promise.reject(new Error('missing'))
+      : Promise.resolve(Readable.from([Buffer.from(text).subarray(start, end)]));
+  }
 }

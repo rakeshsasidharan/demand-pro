@@ -31,6 +31,7 @@ export {
 } from './cell_delta';
 export {
   buildLoadedCube,
+  cubeStructureOf,
   dimensionIndexOf,
   emptyScenarioCubes,
   rebaseScenarioCubes,

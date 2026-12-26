@@ -45,7 +45,7 @@ const TIME: TimeConfiguration = {
 };
 
 /** Hands out ids from one counter per kind, in the order the demo model creates them. */
-class Counters {
+export class Counters {
   private readonly next = Object.fromEntries(ID_KINDS.map((kind) => [kind, 1])) as Record<
     IdKind,
     number
@@ -62,7 +62,7 @@ class Counters {
   }
 }
 
-function emptyColumns(time: boolean): MemberColumns {
+export function emptyColumns(time: boolean): MemberColumns {
   return {
     ids: [],
     codes: [],
@@ -75,7 +75,7 @@ function emptyColumns(time: boolean): MemberColumns {
   };
 }
 
-function addMember(
+export function addMember(
   columns: MemberColumns,
   member: {
     id: string;
@@ -158,8 +158,15 @@ function treeDimension(
   return { dimension: { id, code, name, kind: 'standard', levels, members }, leafIds };
 }
 
-function timeDimension(counters: Counters, years: number): DocumentDimension {
-  const config: TimeConfiguration = { ...TIME, horizonEndYear: TIME.horizonStartYear + years - 1 };
+export function timeDimension(
+  counters: Counters,
+  years: number,
+  configuration?: TimeConfiguration,
+): DocumentDimension {
+  const config: TimeConfiguration = configuration ?? {
+    ...TIME,
+    horizonEndYear: TIME.horizonStartYear + years - 1,
+  };
   const generated = generateTimeMembers(config);
   const levelNames = ['Year', 'Quarter', 'Month', 'Week'];
   const levels = levelNames.map((levelName, depth) => ({
