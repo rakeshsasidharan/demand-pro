@@ -1,4 +1,4 @@
-import type { LoadedCube } from '../cube/load_from_db';
+import type { LoadedCube } from '../cube/loaded_cube';
 import type { ScenarioAccess } from '../cells/scenario_registry';
 import type { LoadedModel } from '../model_document/loaded_model';
 

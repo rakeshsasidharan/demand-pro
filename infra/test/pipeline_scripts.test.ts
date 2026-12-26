@@ -453,10 +453,12 @@ describe('prune_versions.sh', () => {
     withVersions(8, 8);
     const result = run('prune_versions.sh', ['dev']);
     expect(result.status, result.output).toBe(0);
-    for (const name of Object.keys(readState().functions)) {
+    const names = Object.keys(readState().functions);
+    for (const name of names) {
       expect(remaining(name), name).toEqual([5, 6, 7, 8]);
     }
-    expect(result.output).toContain('Pruned 36 old Lambda versions in dev');
+    // Versions 1 to 4 of every function go.
+    expect(result.output).toContain(`Pruned ${4 * names.length} old Lambda versions in dev`);
     expect(result.output).toContain(
       'demandpro-dev-api: kept live 8 and 3 older; deleted 4 (4 3 2 1)',
     );
