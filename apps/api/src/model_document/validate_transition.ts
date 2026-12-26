@@ -200,9 +200,10 @@ function checkStructure(before: LoadedModel, after: LoadedModel, blocking: Block
     }
   }
 
-  // The horizon only grows.
+  // The horizon only grows, once there are periods: before that it is a placeholder.
   if (
-    next.time.horizonStartYear > prior.time.horizonStartYear ||
+    (prior.dimensions.some((d) => d.kind === 'time' && d.members.ids.length > 1) &&
+      next.time.horizonStartYear > prior.time.horizonStartYear) ||
     next.time.horizonEndYear < prior.time.horizonEndYear
   ) {
     blocking.push(
