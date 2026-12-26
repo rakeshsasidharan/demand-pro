@@ -42,6 +42,7 @@ import * as measures from './measure_changes';
 import type { AggregatorRegistry } from './measure_changes';
 import * as members from './member_changes';
 import type { ScenarioCopier } from './scenario_copy';
+import { emptyLoadedModel } from './empty_document';
 import * as scenarios from './scenario_changes';
 import * as time from './time_changes';
 import { validateDocument } from './validate_document';
@@ -80,14 +81,6 @@ export interface ModelChangeServiceOptions {
   readonly afterChange?: (scenarioIds: readonly string[]) => Promise<void>;
 }
 
-/** The model the head names has no document: nothing has written model version 1 yet. */
-export class ModelNotInitialisedError extends Error {
-  public constructor(version: number) {
-    super(`model version ${String(version)} has no model document`);
-    this.name = 'ModelNotInitialisedError';
-  }
-}
-
 /**
  * The admin changes over the model document (design §5.3, §13.4): the same methods, results and
  * errors as the PostgreSQL `ModelService`. Each method computes model N+1 in memory from model N and runs it through the
@@ -105,11 +98,14 @@ export class ModelChangeService implements AdminModelService {
     this.isRegistered = options.isCustomAggregatorRegistered ?? (() => false);
   }
 
-  /** The current model, from the cache. */
+  /**
+   * The current model, from the cache. An environment whose head names no document reads as the
+   * empty model; its first change writes the first document.
+   */
   public async current(): Promise<LoadedModel> {
     const head = await this.options.log.modelHead();
     if (head.modelKey === undefined) {
-      throw new ModelNotInitialisedError(head.version);
+      return emptyLoadedModel(head.version);
     }
     return this.options.cache.get(head.version, head.modelKey);
   }

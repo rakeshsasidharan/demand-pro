@@ -72,8 +72,11 @@ export function updateTimeConfiguration(
   const dimensionIndex = document.dimensions.findIndex((d) => d.kind === 'time');
   const dimension = document.dimensions[dimensionIndex] as DocumentDimension;
   const structureChanged = structureOf(previous) !== structureOf(input);
+  // Nothing is generated yet on an environment nobody configured: any horizon is a first one.
+  const hasPeriods = dimension.members.ids.length > 1;
   if (
     !structureChanged &&
+    hasPeriods &&
     (input.horizonStartYear > previous.horizonStartYear ||
       input.horizonEndYear < previous.horizonEndYear)
   ) {
