@@ -136,6 +136,18 @@ export function CubeDetailPage() {
         fileLabel="Intersections CSV file"
         refreshKeys={[intersectionsKey(cube.id)]}
       />
+      <ImportPanel
+        type="holds"
+        cubeCode={cube.code}
+        heading="Import held cells from CSV"
+        columns={
+          'scenario_code, measure_code, ' +
+          cube.dimensionIds.map((id) => dimensions.get(id)?.code ?? id).join(', ') +
+          ', then one column per week (1 marks a held cell, an empty cell leaves its hold as it is)'
+        }
+        fileLabel="Holds CSV file"
+        refreshKeys={[]}
+      />
       <Card className="border-destructive/50">
         <CardHeader>
           <CardTitle role="heading" aria-level={2}>

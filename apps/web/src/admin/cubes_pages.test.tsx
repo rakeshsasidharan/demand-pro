@@ -435,12 +435,60 @@ describe('cube detail', () => {
       await screen.findByLabelText('Intersections CSV file'),
       new File(['Product,Location\n'], 'i.csv', { type: 'text/csv' }),
     );
-    await user.click(screen.getByRole('button', { name: 'Upload and import' }));
+    await user.click(
+      screen.getAllByRole('button', { name: 'Upload and import' })[0] as HTMLElement,
+    );
     expect(await screen.findByRole('table', { name: 'Import issues' })).toHaveTextContent(
       'unknown member CENTRAL',
     );
     expect(bodyOf(calls, 'POST /api/admin/imports')).toMatchObject({
       type: 'intersections',
+      cubeCode: 'SALES',
+    });
+  });
+
+  it('imports held cells for this cube and shows the row numbers of what is refused', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({
+      route: '/admin/cubes/5',
+      routes: {
+        ...READS,
+        'POST /api/admin/imports': json({ importId: 'h1', uploadUrl: '/up' }, 201),
+        'PUT /up': new Response(null, { status: 202 }),
+        'GET /api/admin/imports/h1': json({
+          id: 'h1',
+          type: 'holds',
+          status: 'failed',
+          report: {
+            type: 'holds',
+            ok: false,
+            issues: [
+              {
+                file: 'h.csv',
+                row: 4,
+                column: '2026-W01',
+                reason: '2026-W01 is in a closed period',
+              },
+            ],
+            totalIssues: 1,
+            truncated: false,
+            stats: {},
+          },
+        }),
+      },
+    });
+    await user.upload(
+      await screen.findByLabelText('Holds CSV file'),
+      new File(['scenario_code,measure_code\n'], 'h.csv', { type: 'text/csv' }),
+    );
+    await user.click(
+      screen.getAllByRole('button', { name: 'Upload and import' })[1] as HTMLElement,
+    );
+    expect(await screen.findByRole('table', { name: 'Import issues' })).toHaveTextContent(
+      'closed period',
+    );
+    expect(bodyOf(calls, 'POST /api/admin/imports')).toMatchObject({
+      type: 'holds',
       cubeCode: 'SALES',
     });
   });

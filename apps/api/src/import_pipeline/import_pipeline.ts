@@ -26,6 +26,7 @@ import {
 import { readIntersectionRows, readLevelRows, readMemberRows } from './document_rows';
 import type { ScenarioProgress } from './job_store';
 import {
+  mergeHolds,
   mergeScenario,
   ImportFileChangedError,
   ImportModelChangedError,
@@ -83,7 +84,12 @@ const CELL_STATS = [
   'cellsUpdated',
   'cellsUnchanged',
   'closedPeriodCellsWritten',
+  'holdsCreated',
+  'holdsUnchanged',
 ] as const;
+
+/** The two imports that read a values-shaped file and commit one base per scenario. */
+type CellsImport = 'values' | 'holds';
 
 /** The size check of today: files past the Lambda's 15 minutes are refused before they are read. */
 function sizeIssue(files: ReadonlyArray<{ name: string; bytes: number }>): string | undefined {
@@ -104,14 +110,35 @@ function sizeIssue(files: ReadonlyArray<{ name: string; bytes: number }>): strin
 export class ImportPipeline {
   public constructor(private readonly options: ImportPipelineOptions) {}
 
-  public async importValues(
+  public importValues(
+    cubeCode: string,
+    source: ValuesFileSource,
+    request: ImportRequest,
+  ): Promise<ImportReport> {
+    return this.importCells('values', cubeCode, source, request);
+  }
+
+  /**
+   * Holds of a cube (#183): the file has the layout of a values file, `1` marks a held cell and an
+   * empty cell leaves the hold as it is. Like values, it commits one base per scenario.
+   */
+  public importHolds(
+    cubeCode: string,
+    source: ValuesFileSource,
+    request: ImportRequest,
+  ): Promise<ImportReport> {
+    return this.importCells('holds', cubeCode, source, request);
+  }
+
+  private async importCells(
+    kind: CellsImport,
     cubeCode: string,
     source: ValuesFileSource,
     request: ImportRequest,
   ): Promise<ImportReport> {
     const started = this.now();
     const log = new IssueLog(request.maxIssues ?? DEFAULT_MAX_ISSUES);
-    const finish = report('values', log, started, () => this.now());
+    const finish = report(kind, log, started, () => this.now());
     const tooLarge = request.limit === 'lambda' ? sizeIssue([source]) : undefined;
     if (tooLarge !== undefined) {
       log.add({ file: source.name, row: 0, reason: tooLarge });
@@ -126,12 +153,13 @@ export class ImportPipeline {
           : { spillDirectory: this.options.spillDirectory }),
         ...(this.options.maxRanges === undefined ? {} : { maxRanges: this.options.maxRanges }),
         ...(request.signal === undefined ? {} : { signal: request.signal }),
+        ...(kind === 'holds' ? { holds: true } : {}),
       });
       plan = scanned.plan;
       if (plan === undefined) {
         return finish(scanned.stats);
       }
-      return await this.commitScenarios(plan, scanned.stats, log, request, finish);
+      return await this.commitScenarios(kind, plan, scanned.stats, log, request, finish);
     } catch (error) {
       if (error instanceof ImportError) {
         log.add({ file: '', row: 0, reason: error.message });
@@ -237,6 +265,7 @@ export class ImportPipeline {
 
   /** Pass 2 and the commits, one scenario at a time (design §15.3). */
   private async commitScenarios(
+    kind: CellsImport,
     plan: ValuesPlan,
     scanned: Record<string, number>,
     log: IssueLog,
@@ -246,7 +275,7 @@ export class ImportPipeline {
     const outcomes: ScenarioProgress[] = [];
     for (const scenario of plan.scenarios) {
       request.signal?.throwIfAborted();
-      const progress = await this.importScenario(plan, scenario, request);
+      const progress = await this.importScenario(kind, plan, scenario, request);
       outcomes.push(progress);
       if (progress.status === 'failed') {
         log.add({
@@ -282,6 +311,7 @@ export class ImportPipeline {
    * it started is looked up by its commit id from the version recorded before its first write.
    */
   private async importScenario(
+    kind: CellsImport,
     plan: ValuesPlan,
     scenario: ScenarioLines,
     request: ImportRequest,
@@ -318,7 +348,12 @@ export class ImportPipeline {
         commitId,
         ...(request.user === undefined ? {} : { user: request.user }),
         plan: (state) => {
-          const merged = mergeScenario(state, plan, cells, machine);
+          const merged = (kind === 'holds' ? mergeHolds : mergeScenario)(
+            state,
+            plan,
+            cells,
+            machine,
+          );
           return merged.base === undefined
             ? { result: merged.stats }
             : { base: merged.base, result: merged.stats };
