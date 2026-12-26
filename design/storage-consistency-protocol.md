@@ -1466,7 +1466,7 @@ resource is removed:
    - keep NetworkStack in the app with no consumers;
    - state the order, since nothing in the app ties these stacks any more: App first on its own,
      then the emptied `BackupStack`, then Data, then Network (#194).
-2. **Deploy 2:** remove NetworkStack and the emptied `BackupStack` from the app and delete both
+2. **Deploy 2 (#187):** remove NetworkStack and the emptied `BackupStack` from the app and delete both
    stacks with `cdk destroy`, and delete the `BackupVaultStack` stack, which holds only its
    retained vault.
 3. **Clean-up of what the stacks retain:**
