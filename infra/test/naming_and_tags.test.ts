@@ -60,6 +60,7 @@ describe('stack names', () => {
         `DemandPro-${env}-Data`,
         `DemandPro-${env}-App`,
         `DemandPro-${env}-Observability`,
+        `DemandPro-${env}-DrBucket`,
       ]);
     }
     expect(stacks.deployAccess.stackName).toBe('DemandPro-DeployAccess');

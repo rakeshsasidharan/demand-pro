@@ -27,6 +27,20 @@ import {
   ViewerProtocolPolicy,
 } from 'aws-cdk-lib/aws-cloudfront';
 import { Rule, Schedule } from 'aws-cdk-lib/aws-events';
+import { SfnStateMachine } from 'aws-cdk-lib/aws-events-targets';
+import {
+  Choice,
+  Condition,
+  DefinitionBody,
+  Fail,
+  JsonPath,
+  StateMachine,
+  Succeed,
+  TaskInput,
+  Wait,
+  WaitTime,
+} from 'aws-cdk-lib/aws-stepfunctions';
+import { CallAwsService, LambdaInvoke } from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
 import { StartingPosition } from 'aws-cdk-lib/aws-lambda';
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
@@ -42,6 +56,7 @@ import { StringListParameter, StringParameter } from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 import { join } from 'node:path';
 import {
+  DR_REGION,
   namePrefix,
   parameterPath,
   secretName,
@@ -76,6 +91,8 @@ export interface AppStackProps extends StackProps {
   readonly snapshotsBucket: IBucket;
   /** The log table, stream and data bucket. Nothing reads them until the switch (#152). */
   readonly logAccess: LogResources;
+  /** The DR bucket in us-east-1 for the daily bundle (design §7.4). */
+  readonly drBucketName: string;
   /** Names the compactor, projection consumer and garbage collector read from their environment. */
   readonly logTableName: string;
   readonly dataBucketName: string;
@@ -124,6 +141,8 @@ export class AppStack extends Stack {
   public readonly compactionFunction: DemandProFunction;
   public readonly projectionFunction: DemandProFunction;
   public readonly gcFunction: DemandProFunction;
+  public readonly drBundleFunction: DemandProFunction | undefined;
+  public readonly drBundleMachine: StateMachine | undefined;
   public readonly originVerifySecret: Secret;
 
   public constructor(scope: Construct, id: string, props: AppStackProps) {
@@ -419,6 +438,130 @@ export class AppStack extends Stack {
       schedule: Schedule.rate(Duration.days(1)),
       targets: [new LambdaFunction(this.gcFunction.alias, { retryAttempts: 0 })],
     });
+
+    // The daily DR bundle (design §7.4): skip an idle day, export the
+    // table into the DR bucket, copy the blobs the export references, write the manifest last,
+    // keep the last 7 bundles. The Lambda does the steps that need code; Step Functions waits for
+    // the export, so nothing sits idle and an idle day costs a few state transitions.
+    {
+      const drBucketArn = `arn:${this.partition}:s3:::${props.drBucketName}`;
+      const drBundle = new DemandProFunction(this, 'DrBundle', {
+        environmentName: envName,
+        functionName: 'dr-bundle',
+        codeDirectory: join(settings.lambdaBundleDir, 'dr-bundle'),
+        memoryMb: environment.drBundle.memoryMb,
+        timeout: environment.drBundle.timeout,
+        reservedConcurrency: 1,
+        pinnedLiveVersion: settings.liveVersions['dr-bundle'],
+        logRetention: environment.logRetention,
+        retainLogs: retain,
+        environment: {
+          LOG_TABLE_NAME: props.logTableName,
+          DATA_BUCKET: props.dataBucketName,
+          DR_BUCKET: props.drBucketName,
+          DR_REGION: DR_REGION,
+        },
+        policyStatements: [
+          ...logAccessStatements('drBundle', props.logAccess),
+          // The DR bucket belongs to this job: it lists it, copies blobs and manifests in, and
+          // prunes what falls out of the last 7 bundles.
+          new PolicyStatement({
+            sid: 'DrBundleBucket',
+            actions: ['s3:ListBucket'],
+            resources: [drBucketArn],
+          }),
+          new PolicyStatement({
+            sid: 'DrBundleObjects',
+            actions: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'],
+            resources: [`${drBucketArn}/*`],
+          }),
+        ],
+      });
+      this.drBundleFunction = drBundle;
+
+      const check = new LambdaInvoke(this, 'DrCheck', {
+        lambdaFunction: drBundle.alias,
+        payload: TaskInput.fromObject({ step: 'check' }),
+        payloadResponseOnly: true,
+        resultPath: '$.check',
+      });
+      const startExport = new CallAwsService(this, 'DrStartExport', {
+        service: 'dynamodb',
+        action: 'exportTableToPointInTime',
+        parameters: {
+          TableArn: props.logAccess.tableArn,
+          ExportTime: JsonPath.numberAt('$.check.exportTimeSeconds'),
+          S3Bucket: props.drBucketName,
+          S3Prefix: JsonPath.stringAt('$.check.exportPrefix'),
+          ExportFormat: 'DYNAMODB_JSON',
+          ExportType: 'FULL_EXPORT',
+        },
+        iamResources: [props.logAccess.tableArn, `${props.logAccess.tableArn}/export/*`],
+        additionalIamStatements: [
+          new PolicyStatement({
+            actions: ['s3:AbortMultipartUpload', 's3:PutObject', 's3:PutObjectAcl'],
+            resources: [`${drBucketArn}/*`],
+          }),
+        ],
+        resultSelector: { exportArn: JsonPath.stringAt('$.ExportDescription.ExportArn') },
+        resultPath: '$.export',
+      });
+      const wait = new Wait(this, 'DrWaitForExport', {
+        time: WaitTime.duration(Duration.minutes(1)),
+      });
+      const describeExport = new CallAwsService(this, 'DrDescribeExport', {
+        service: 'dynamodb',
+        action: 'describeExport',
+        parameters: { ExportArn: JsonPath.stringAt('$.export.exportArn') },
+        iamResources: [`${props.logAccess.tableArn}/export/*`],
+        resultSelector: { status: JsonPath.stringAt('$.ExportDescription.ExportStatus') },
+        resultPath: '$.exportStatus',
+      });
+      const finish = new LambdaInvoke(this, 'DrFinish', {
+        lambdaFunction: drBundle.alias,
+        payload: TaskInput.fromObject({
+          step: 'finish',
+          at: JsonPath.numberAt('$.check.at'),
+          exportArn: JsonPath.stringAt('$.export.exportArn'),
+          fingerprint: JsonPath.objectAt('$.check.fingerprint'),
+        }),
+        payloadResponseOnly: true,
+        resultPath: '$.finish',
+      });
+      const idle = new Succeed(this, 'DrIdleDay', {
+        comment: 'Nothing moved since the last bundle',
+      });
+      const done = new Succeed(this, 'DrBundleDone');
+      const failed = new Fail(this, 'DrExportFailed', {
+        error: 'ExportFailed',
+        cause: 'The table export did not complete',
+      });
+      const waitLoop = wait
+        .next(describeExport)
+        .next(
+          new Choice(this, 'DrExportDone')
+            .when(Condition.stringEquals('$.exportStatus.status', 'COMPLETED'), finish.next(done))
+            .when(Condition.stringEquals('$.exportStatus.status', 'FAILED'), failed)
+            .otherwise(wait),
+        );
+      this.drBundleMachine = new StateMachine(this, 'DrBundleMachine', {
+        stateMachineName: `${namePrefix(envName)}dr-bundle`,
+        definitionBody: DefinitionBody.fromChainable(
+          check.next(
+            new Choice(this, 'DrMoved')
+              .when(Condition.booleanEquals('$.check.moved', false), idle)
+              .otherwise(startExport.next(waitLoop)),
+          ),
+        ),
+        timeout: Duration.hours(3),
+      });
+      new Rule(this, 'DrBundleSchedule', {
+        ruleName: `${namePrefix(envName)}dr-bundle-daily`,
+        description: 'Daily DR bundle (design §7.4)',
+        schedule: Schedule.cron({ minute: '23', hour: '10' }),
+        targets: [new SfnStateMachine(this.drBundleMachine)],
+      });
+    }
 
     this.migrateFunction = new DemandProFunction(this, 'Migrate', {
       environmentName: envName,

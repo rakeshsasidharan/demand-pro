@@ -307,6 +307,11 @@ when traffic moves; if it needs the alias to stay put during `cdk deploy`, chang
   first; the dependency is set in CDK). us-east-1 is already bootstrapped for the certificates and covered by the
   deploy role, so DR needs no extra region setup. The app only ever deploys to us-west-2 and us-east-1; a test
   fails if a stack is added in any other region. Disaster recovery steps are in `design/dr-runbook.md`.
+- **DR bundle (#151).** Every environment has `DemandPro-<env>-DrBucket` (us-east-1, `demandpro-<env>-dr-<account>`) and,
+  in `DemandPro-<env>-App`, the state machine `demandpro-<env>-dr-bundle` (daily 10:23 UTC): skip an idle day, export the log
+  table into the DR bucket, copy every blob the export references, write `bundles/<T>/manifest.json` last, keep the last 7.
+  The Aurora backup above stays until the database is decommissioned (#153). Restore and the reference check are in
+  `design/dr-runbook.md`.
 - **Disaster recovery context.** `-c restoredClusters='{"prod":{...}}'` points an environment at a hand-restored
   cluster (see the runbook). It is empty in normal operation.
 - **Log table and data bucket (#141).** `DataStack` also creates `demandpro-<env>-log` (DynamoDB, on demand, TTL on

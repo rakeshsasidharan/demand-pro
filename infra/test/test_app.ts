@@ -27,6 +27,7 @@ export function createBundleDirectory(): string {
     'compaction',
     'projection',
     'gc',
+    'dr-bundle',
     'migrate',
   ]) {
     mkdirSync(join(root, name));
@@ -71,13 +72,14 @@ export function synthesise(overrides: Partial<InfraSettings> = {}): SynthesisedA
   return { stacks: buildDemandProApp(app, settings), settings };
 }
 
-export type StackKind = 'cert' | 'network' | 'data' | 'app' | 'observability';
+export type StackKind = 'cert' | 'network' | 'data' | 'app' | 'observability' | 'drBucket';
 export const STACK_KINDS: readonly StackKind[] = [
   'cert',
   'network',
   'data',
   'app',
   'observability',
+  'drBucket',
 ];
 
 export function templateFor(
