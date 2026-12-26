@@ -7,6 +7,7 @@
 #   2. publish versions, shift the live aliases
 #   3. upload web assets, invalidate /index.html
 #   4. smoke test GET /api/health through CloudFront
+#   5. delete old Lambda versions: live and the 3 before it are kept (#189)
 #
 # There is no migrate step: the stored objects carry a format number and a new format ships in
 # two releases (design §18.5).
@@ -91,5 +92,9 @@ echo "::endgroup::"
 echo "::group::Smoke test"
 hostname="$(stack_output "$env_name" App Hostname)"
 "$scripts/smoke_check.sh" "$hostname"
+echo "::endgroup::"
+
+echo "::group::Prune old Lambda versions"
+"$scripts/prune_versions.sh" "$env_name"
 echo "::endgroup::"
 echo "Deployed ${sha} to ${env_name} (${hostname})"

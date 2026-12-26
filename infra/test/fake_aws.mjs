@@ -149,6 +149,10 @@ function s3Cp() {
 
 // --- Lambda -----------------------------------------------------------------------------------
 const functionName = () => flag('function-name');
+const NOT_FOUND =
+  'An error occurred (ResourceNotFoundException) when calling the operation: Function not found';
+const DENIED = (operation) =>
+  `An error occurred (AccessDeniedException) when calling the ${operation} operation: not authorized`;
 function lambdaFunction(name) {
   const fn = state.functions[name];
   if (fn === undefined)
@@ -172,9 +176,50 @@ function lambda() {
     process.stdout.write(`${fn.alias}\n`);
     return;
   }
+  if (command === 'list-versions-by-function') {
+    if (process.env.FAKE_PRUNE_DENIED) die(DENIED('ListVersionsByFunction'));
+    const fn = lambdaFunction(functionName());
+    const published = fn.versions.flatMap((version, index) =>
+      version.deleted === true ? [] : [String(index + 1)],
+    );
+    process.stdout.write(`${['$LATEST', ...published].join('\t')}\n`);
+    return;
+  }
+  if (command === 'list-aliases') {
+    const fn = lambdaFunction(functionName());
+    const versions = [fn.alias, ...Object.values(fn.otherAliases ?? {})].filter(
+      (version) => version !== undefined,
+    );
+    process.stdout.write(`${versions.join('\t')}\n`);
+    return;
+  }
+  if (command === 'delete-function') {
+    const fn = lambdaFunction(functionName());
+    const qualifier = flag('qualifier');
+    if (qualifier === undefined) die('fake aws: the pipeline must never delete a whole function');
+    const version = fn.versions[Number(qualifier) - 1];
+    if (version === undefined || version.deleted === true) die(NOT_FOUND);
+    if ([fn.alias, ...Object.values(fn.otherAliases ?? {})].includes(qualifier)) {
+      die(
+        'An error occurred (ResourceConflictException) when calling the DeleteFunction operation: an alias refers to this version',
+      );
+    }
+    version.deleted = true;
+    return;
+  }
+  if (command === 'get-function') {
+    const fn = lambdaFunction(functionName());
+    const qualifier = flag('qualifier');
+    const version = fn.versions[Number(qualifier) - 1];
+    if (version === undefined || version.deleted === true) die(NOT_FOUND);
+    process.stdout.write(`${qualifier}\n`);
+    return;
+  }
   if (command === 'publish-version') {
     const fn = lambdaFunction(functionName());
-    const existing = fn.versions.findIndex((version) => version.code === fn.code);
+    const existing = fn.versions.findIndex(
+      (version) => version.code === fn.code && version.deleted !== true,
+    );
     if (existing >= 0) {
       process.stdout.write(`${existing + 1}\n`);
       return;
@@ -188,7 +233,8 @@ function lambda() {
     if (flag('name') !== 'live') die('only the live alias is emulated');
     if (!(
       Number(flag('function-version')) >= 1 &&
-      Number(flag('function-version')) <= fn.versions.length
+      Number(flag('function-version')) <= fn.versions.length &&
+      fn.versions[Number(flag('function-version')) - 1].deleted !== true
     )) {
       die(
         'An error occurred (ResourceNotFoundException) when calling the operation: version does not exist',

@@ -83,9 +83,16 @@ describe('commandForKey', () => {
     );
   });
 
-  it('leaves other keys, Shift+arrows and Ctrl/Cmd shortcuts to the browser and the app', () => {
+  it('extends the selection with Shift and an arrow in a value cell', () => {
+    expect(commandForKey(key('ArrowUp', { shiftKey: true }), 'cell')).toBe('extendUp');
+    expect(commandForKey(key('ArrowDown', { shiftKey: true }), 'cell')).toBe('extendDown');
+    expect(commandForKey(key('ArrowLeft', { shiftKey: true }), 'cell')).toBe('extendLeft');
+    expect(commandForKey(key('ArrowRight', { shiftKey: true }), 'cell')).toBe('extendRight');
+  });
+
+  it('leaves other keys, Shift+arrows in the tree and Ctrl/Cmd shortcuts to the browser and the app', () => {
     expect(commandForKey(key('a'), 'cell')).toBeUndefined();
-    expect(commandForKey(key('ArrowDown', { shiftKey: true }), 'cell')).toBeUndefined();
+    expect(commandForKey(key('ArrowDown', { shiftKey: true }), 'tree')).toBeUndefined();
     expect(commandForKey(key('f', { ctrlKey: true }), 'cell')).toBeUndefined();
     expect(commandForKey(key('c', { metaKey: true }), 'tree')).toBeUndefined();
     expect(commandForKey(key('Home', { ctrlKey: true, shiftKey: true }), 'cell')).toBeUndefined();

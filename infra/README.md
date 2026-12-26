@@ -135,13 +135,21 @@ Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
    hour. Old hashed files are never deleted, so a browser holding the previous `index.html` keeps
    working during the switch. `invalidate_cache.sh` then invalidates `/index.html`.
 6. `smoke_check.sh` requests `GET /api/health` through CloudFront.
+7. `prune_versions.sh` deletes old Lambda versions (#189). Each function keeps the version `live`
+   points at, the 3 before it, any newer ones (left by a rollback) and any version another alias
+   uses. It runs last, so a failed deploy keeps every rollback target. The version CDK publishes
+   for a new function has a `Retain` policy, so CloudFormation never tries to delete a version
+   `live` still uses (that delete fails and CloudFormation retries it for 30 minutes). The deploy
+   role's version permissions come from `DemandPro-DeployAccess`; until the owner redeploys that
+   stack, this step warns and deletes nothing.
 
 `releases/<sha>/manifest.json` holds the Lambda version numbers of that release. The whole
 `releases/` prefix is reachable through CloudFront like any other web file; it contains only SHAs
 and version numbers.
 
 Every function with a `live` alias must be listed in `DEMANDPRO_FUNCTIONS` in
-`scripts/pipeline_common.sh` (currently `api`, `auth`, `import`, `snapshot`, `compaction`, `projection`, `gc` and `dr-bundle`). A test
+`scripts/pipeline_common.sh` (currently `api`, `auth`, `import`, `snapshot`, `compaction`, `projection`, `gc`
+and `dr-bundle`). A test
 fails when the list and the CDK app disagree, so a new Lambda must be added to that list.
 
 ### Rolling back
@@ -150,7 +158,8 @@ Run the **Rollback** workflow from `main`, choosing the environment and, optiona
 (empty restores the previous release). It shifts the aliases back to the versions recorded for that
 release, copies that release's web build back to the bucket root and invalidates `/index.html`; this
 takes seconds. Database migrations are **never** rolled back. To roll forward again, run it with
-the later release's SHA. Rollbacks, like deploys, run without an approval step.
+the later release's SHA. Only the last 3 releases before the current one can be restored: a release
+whose Lambda versions were pruned is refused before any alias moves. Rollbacks, like deploys, run without an approval step.
 
 ### Access control
 

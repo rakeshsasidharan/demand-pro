@@ -31,6 +31,15 @@ describe('pinned live aliases (#38)', () => {
     }
   });
 
+  it('retains the CDK version, so pinning the alias never deletes a version it uses (#189)', () => {
+    const template = Template.fromStack(synthesise().stacks.environments.dev.app);
+    const versions = Object.values(template.findResources('AWS::Lambda::Version'));
+    expect(versions.length).toBeGreaterThan(0);
+    for (const version of versions) {
+      expect(version).toMatchObject({ DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' });
+    }
+  });
+
   it('keeps the alias on the pinned version, so cdk deploy never moves traffic', () => {
     const { stacks } = synthesise({
       liveVersions: {

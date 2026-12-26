@@ -12,6 +12,8 @@ DEMANDPRO_FUNCTIONS=(api auth import snapshot compaction projection gc dr-bundle
 AWS="${AWS:-aws}"
 APP_REGION="${AWS_REGION:-us-west-2}"
 LIVE_ALIAS="live"
+# Published versions kept below the live one, as rollback targets (#189).
+KEEP_OLDER_VERSIONS=3
 RELEASES_PREFIX="releases"
 
 fail() {

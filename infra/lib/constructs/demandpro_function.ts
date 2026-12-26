@@ -92,6 +92,10 @@ export class DemandProFunction extends Construct {
       role: this.role,
       logGroup,
       tracing: Tracing.DISABLED,
+      // The first deploy points `live` at this version; the next one pins `live` (`liveVersions`)
+      // and drops it from the template. Deleting it would fail while `live` still uses it, and
+      // CloudFormation retries that for 30 minutes (#189). The pipeline prunes old versions.
+      currentVersionOptions: { removalPolicy: RemovalPolicy.RETAIN },
       environment: {
         NODE_ENV: 'production',
         DEMANDPRO_ENVIRONMENT: props.environmentName,

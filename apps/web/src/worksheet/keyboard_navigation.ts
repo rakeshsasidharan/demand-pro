@@ -34,7 +34,12 @@ export type GridCommand =
   | 'expandPeriod'
   | 'collapsePeriod'
   | 'expandMember'
-  | 'collapseMember';
+  | 'collapseMember'
+  /** Shift with an arrow: grows or shrinks the selection from its anchor (tech spec §10.4). */
+  | 'extendUp'
+  | 'extendDown'
+  | 'extendLeft'
+  | 'extendRight';
 
 /** The parts of a keyboard event that pick a command. */
 export interface KeyInput {
@@ -81,7 +86,21 @@ export function commandForKey(input: KeyInput, area: GridArea): GridCommand | un
     return area === 'cell' ? (shiftKey ? 'previous' : 'next') : undefined;
   }
   if (shiftKey) {
-    return undefined;
+    if (area !== 'cell') {
+      return undefined;
+    }
+    switch (key) {
+      case 'ArrowUp':
+        return 'extendUp';
+      case 'ArrowDown':
+        return 'extendDown';
+      case 'ArrowLeft':
+        return 'extendLeft';
+      case 'ArrowRight':
+        return 'extendRight';
+      default:
+        return undefined;
+    }
   }
   switch (key) {
     case 'ArrowUp':
@@ -126,6 +145,17 @@ export const KEYBOARD_MAP: readonly KeyboardHelpSection[] = [
     entries: [
       { keys: [['↑'], ['↓'], ['←'], ['→']], action: 'Move between cells' },
       { keys: [['Tab'], ['Shift', 'Tab']], action: 'Next or previous cell' },
+      {
+        keys: [
+          ['Shift', '↑'],
+          ['Shift', '↓'],
+          ['Shift', '←'],
+          ['Shift', '→'],
+        ],
+        action: 'Extend the selection',
+      },
+      { keys: [['Ctrl/Cmd', 'C']], action: 'Copy the selection as tab-separated text' },
+      { keys: [['Ctrl/Cmd', 'V']], action: 'Paste at the focused cell' },
       { keys: [['Home'], ['End']], action: 'First or last cell of the row' },
       {
         keys: [
