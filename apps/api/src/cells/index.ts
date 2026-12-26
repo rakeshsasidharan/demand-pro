@@ -8,3 +8,8 @@ export * from './query_context';
 export * from './override_routes';
 export * from './override_service';
 export * from './hold_service';
+export * from './document_context';
+export * from './replica_cell_services';
+export * from './scenario_registry';
+export * from './document_override_service';
+export * from './reason_store';

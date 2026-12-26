@@ -19,7 +19,17 @@ export const TEST_HOSTED_ZONE_ID = 'Z0TESTZONE0000000000';
 /** Creates a bundle directory shaped like the output of `pnpm --filter @demandpro/api build:lambda`. */
 export function createBundleDirectory(): string {
   const root = mkdtempSync(join(tmpdir(), 'demandpro-bundle-'));
-  for (const name of ['api', 'auth', 'import', 'snapshot', 'gc', 'dr-bundle', 'migrate']) {
+  for (const name of [
+    'api',
+    'auth',
+    'import',
+    'snapshot',
+    'compaction',
+    'projection',
+    'gc',
+    'dr-bundle',
+    'migrate',
+  ]) {
     mkdirSync(join(root, name));
     writeFileSync(join(root, name, 'index.mjs'), 'export const handler = async () => ({});\n');
   }

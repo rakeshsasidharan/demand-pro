@@ -15,10 +15,10 @@ import type {
 } from 'fastify';
 import { z } from 'zod';
 import { CellRequestError } from './errors';
-import type { OverrideService } from './override_service';
+import type { OverridePort } from './document_override_service';
 
 export interface OverrideRoutesOptions {
-  service: OverrideService;
+  service: OverridePort;
   /** Runs before the admin routes only (reason code management is admin-only, D12). */
   adminPreHandler?: preHandlerAsyncHookHandler;
 }
@@ -50,6 +50,7 @@ export const overrideRoutes: FastifyPluginAsync<OverrideRoutesOptions> = async (
     return reply.code(500).send(createErrorEnvelope('internal_error', 'Internal server error'));
   });
 
+  // The history trails a commit by about a second (see CellHistoryResultSchema).
   app.get('/cells/history', async (request: FastifyRequest, reply: FastifyReply) => {
     const query = CellHistoryQuerySchema.parse(request.query);
     reply.header('cache-control', 'no-store');

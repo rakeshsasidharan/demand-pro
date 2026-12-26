@@ -72,6 +72,12 @@ export interface ModelChangeServiceOptions {
   readonly isCustomAggregatorRegistered?: AggregatorRegistry;
   /** Writes the base of a copied scenario. Needed by `copyScenario`. */
   readonly copier?: ScenarioCopier;
+  /**
+   * Called with every scenario of the new model after a change switched, so it can ask for a
+   * compaction (design §5.4: a model change drops a request marker). A failure here is ignored:
+   * the change is done, and the next trigger compacts instead.
+   */
+  readonly afterChange?: (scenarioIds: readonly string[]) => Promise<void>;
 }
 
 /** The model the head names has no document: nothing has written model version 1 yet. */
@@ -357,6 +363,9 @@ export class ModelChangeService implements AdminModelService {
       }
       if (outcome.status === 'changed') {
         cache.put(outcome.result.model);
+        await this.options
+          .afterChange?.(outcome.result.model.document.scenarios.map((scenario) => scenario.id))
+          .catch(() => undefined);
         return { data: outcome.result.result, modelVersion: outcome.epoch };
       }
     }

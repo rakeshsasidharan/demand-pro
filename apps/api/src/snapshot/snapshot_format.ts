@@ -1,5 +1,5 @@
 import { promisify } from 'node:util';
-import { gunzip, gzip } from 'node:zlib';
+import { gunzip, gunzipSync, gzip, gzipSync } from 'node:zlib';
 import type { CubeStructure } from '../cube/structure';
 
 const gzipAsync = promisify(gzip);
@@ -73,11 +73,8 @@ function weekIds(structure: CubeStructure): string[] {
   return ids;
 }
 
-/** Serialises one cube × scenario. Value blocks are compressed on the thread pool, not inline. */
-export async function encodeSnapshot(content: SnapshotContent): Promise<Buffer> {
+function snapshotHeader(content: SnapshotContent): { header: SnapshotHeader; expected: number } {
   const { structure, values } = content;
-  const measureIds = [...values.keys()];
-  const expected = structure.rowCount * structure.weekCount;
   const header: SnapshotHeader = {
     format: FORMAT,
     cubeId: content.cubeId,
@@ -88,23 +85,23 @@ export async function encodeSnapshot(content: SnapshotContent): Promise<Buffer> 
     weekCount: structure.weekCount,
     rowIds: structure.rowIds,
     weekIds: weekIds(structure),
-    measureIds,
+    measureIds: [...values.keys()],
     writtenAt: (content.writtenAt ?? new Date()).toISOString(),
   };
+  return { header, expected: structure.rowCount * structure.weekCount };
+}
+
+function checkColumn(id: string, column: Float64Array, expected: number): Buffer {
+  if (column.length !== expected) {
+    throw new SnapshotFormatError(
+      `measure "${id}" has ${column.length} values, expected ${expected}`,
+    );
+  }
+  return Buffer.from(column.buffer, column.byteOffset, column.byteLength);
+}
+
+function assembleSnapshot(header: SnapshotHeader, blocks: readonly Buffer[]): Buffer {
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
-  const blocks = await Promise.all(
-    measureIds.map((id) => {
-      const column = values.get(id) as Float64Array;
-      if (column.length !== expected) {
-        throw new SnapshotFormatError(
-          `measure "${id}" has ${column.length} values, expected ${expected}`,
-        );
-      }
-      return gzipAsync(Buffer.from(column.buffer, column.byteOffset, column.byteLength), {
-        level: GZIP_LEVEL,
-      });
-    }),
-  );
   const prefix = Buffer.alloc(MAGIC.length + 4);
   MAGIC.copy(prefix);
   prefix.writeUInt32LE(headerBytes.length, MAGIC.length);
@@ -115,6 +112,35 @@ export async function encodeSnapshot(content: SnapshotContent): Promise<Buffer> 
     parts.push(length, block);
   }
   return Buffer.concat(parts);
+}
+
+/** Serialises one cube × scenario. Value blocks are compressed on the thread pool, not inline. */
+export async function encodeSnapshot(content: SnapshotContent): Promise<Buffer> {
+  const { header, expected } = snapshotHeader(content);
+  const blocks = await Promise.all(
+    header.measureIds.map((id) =>
+      gzipAsync(checkColumn(id, content.values.get(id) as Float64Array, expected), {
+        level: GZIP_LEVEL,
+      }),
+    ),
+  );
+  return assembleSnapshot(header, blocks);
+}
+
+/**
+ * The same bytes as `encodeSnapshot`, compressed on the calling thread. For callers that cannot
+ * await, such as the state machine of a scenario replica (design §5.1).
+ */
+export function encodeSnapshotSync(content: SnapshotContent): Buffer {
+  const { header, expected } = snapshotHeader(content);
+  return assembleSnapshot(
+    header,
+    header.measureIds.map((id) =>
+      gzipSync(checkColumn(id, content.values.get(id) as Float64Array, expected), {
+        level: GZIP_LEVEL,
+      }),
+    ),
+  );
 }
 
 function parseHeader(raw: unknown): SnapshotHeader {
@@ -145,8 +171,8 @@ function parseHeader(raw: unknown): SnapshotHeader {
   return header as SnapshotHeader;
 }
 
-/** Parses and checks a snapshot. Throws `SnapshotFormatError` for anything that is not one. */
-export async function decodeSnapshot(buffer: Buffer): Promise<DecodedSnapshot> {
+/** The header of a snapshot and its still compressed value blocks, in measure order. */
+function splitSnapshot(buffer: Buffer): { header: SnapshotHeader; blocks: Buffer[] } {
   if (buffer.length < MAGIC.length + 4 || !buffer.subarray(0, MAGIC.length).equals(MAGIC)) {
     throw new SnapshotFormatError('not a cube snapshot (bad magic)');
   }
@@ -163,7 +189,6 @@ export async function decodeSnapshot(buffer: Buffer): Promise<DecodedSnapshot> {
   }
   const header = parseHeader(rawHeader);
   offset += headerLength;
-  const expected = header.rowCount * header.weekCount;
   const blocks: Buffer[] = [];
   for (const id of header.measureIds) {
     if (offset + 4 > buffer.length) {
@@ -180,32 +205,62 @@ export async function decodeSnapshot(buffer: Buffer): Promise<DecodedSnapshot> {
   if (offset !== buffer.length) {
     throw new SnapshotFormatError('the snapshot has trailing bytes');
   }
-  const values = new Map<string, Float64Array>();
+  return { header, blocks };
+}
+
+function toColumn(header: SnapshotHeader, index: number, raw: Buffer): Float64Array {
+  const expected = header.rowCount * header.weekCount;
+  if (raw.length !== expected * Float64Array.BYTES_PER_ELEMENT) {
+    throw new SnapshotFormatError(
+      `measure "${header.measureIds[index]}" has ${raw.length} bytes, expected ${expected * Float64Array.BYTES_PER_ELEMENT}`,
+    );
+  }
+  const column = new Float64Array(expected);
+  // Copy: the decompressed buffer may not be aligned for a Float64Array view.
+  Buffer.from(column.buffer).set(raw);
+  return column;
+}
+
+function invalidGzip(header: SnapshotHeader, index: number): SnapshotFormatError {
+  return new SnapshotFormatError(`measure "${header.measureIds[index]}" is not valid gzip data`);
+}
+
+/** Parses and checks a snapshot. Throws `SnapshotFormatError` for anything that is not one. */
+export async function decodeSnapshot(buffer: Buffer): Promise<DecodedSnapshot> {
+  const { header, blocks } = splitSnapshot(buffer);
   const columns = await Promise.all(
     blocks.map(async (block, index) => {
       let raw: Buffer;
       try {
         raw = await gunzipAsync(block);
       } catch {
-        throw new SnapshotFormatError(
-          `measure "${header.measureIds[index]}" is not valid gzip data`,
-        );
+        throw invalidGzip(header, index);
       }
-      if (raw.length !== expected * Float64Array.BYTES_PER_ELEMENT) {
-        throw new SnapshotFormatError(
-          `measure "${header.measureIds[index]}" has ${raw.length} bytes, expected ${expected * Float64Array.BYTES_PER_ELEMENT}`,
-        );
-      }
-      const column = new Float64Array(expected);
-      // Copy: the decompressed buffer may not be aligned for a Float64Array view.
-      Buffer.from(column.buffer).set(raw);
-      return column;
+      return toColumn(header, index, raw);
     }),
   );
-  for (const [index, id] of header.measureIds.entries()) {
-    values.set(id, columns[index] as Float64Array);
-  }
-  return { header, values };
+  return {
+    header,
+    values: new Map(header.measureIds.map((id, i) => [id, columns[i] as Float64Array])),
+  };
+}
+
+/** `decodeSnapshot` on the calling thread, for callers that cannot await. */
+export function decodeSnapshotSync(buffer: Buffer): DecodedSnapshot {
+  const { header, blocks } = splitSnapshot(buffer);
+  const columns = blocks.map((block, index) => {
+    let raw: Buffer;
+    try {
+      raw = gunzipSync(block);
+    } catch {
+      throw invalidGzip(header, index);
+    }
+    return toColumn(header, index, raw);
+  });
+  return {
+    header,
+    values: new Map(header.measureIds.map((id, i) => [id, columns[i] as Float64Array])),
+  };
 }
 
 const ID = /^[0-9]+$/;
