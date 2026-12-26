@@ -18,20 +18,15 @@ import { DrBucketStack, drBucketName } from './stacks/dr_bucket_stack';
 import { CertStack } from './stacks/cert_stack';
 import { DataStack } from './stacks/data_stack';
 import { DeployAccessStack } from './stacks/deploy_access_stack';
-import { NetworkStack } from './stacks/network_stack';
 import { ObservabilityStack } from './stacks/observability_stack';
-import { RetiredBackupStack } from './stacks/retired_backup_stack';
 
 export interface EnvironmentStacks {
   readonly cert: CertStack;
-  readonly network: NetworkStack;
   readonly data: DataStack;
   readonly app: AppStack;
   readonly observability: ObservabilityStack;
   /** The bucket of the daily DR bundle in the DR region (design §7.4). */
   readonly drBucket: DrBucketStack;
-  /** The emptied AWS Backup stack, in prod only, until decommission deploy 2 destroys it. */
-  readonly retiredBackup: RetiredBackupStack | undefined;
 }
 
 export interface DemandProStacks {
@@ -75,15 +70,6 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
       settings,
       description: `DemandPro ${name}: ACM certificate for CloudFront`,
     });
-    // Nothing uses the VPC any more (design §18.4). It stays for one more deploy, because
-    // CloudFormation refuses to delete an export while another stack still imports it; the
-    // next release removes it (design §19.3, phase D, deploy 2).
-    const network = new NetworkStack(app, stackName(name, 'Network'), {
-      ...common,
-      env: appEnv,
-      environment,
-      description: `DemandPro ${name}: VPC with isolated subnets and S3 gateway endpoint`,
-    });
     const data = new DataStack(app, stackName(name, 'Data'), {
       ...common,
       env: appEnv,
@@ -126,7 +112,7 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
       description: `DemandPro ${name}: alert topic, dashboard, alarms and budgets`,
     });
 
-    const tagged: Stack[] = [cert, network, data, appStack, observability];
+    const tagged: Stack[] = [cert, data, appStack, observability];
 
     // The bucket of the daily DR bundle in the DR region (design §7.4).
     const drBucket = new DrBucketStack(app, stackName(name, 'DrBucket'), {
@@ -139,37 +125,15 @@ export function buildDemandProApp(app: App, settings: InfraSettings): DemandProS
     appStack.addDependency(drBucket);
     tagged.push(drBucket);
 
-    // Decommission deploy 1 (design §19.3, phase D): each stack that still imports from the
-    // old Data stack must drop the import before Data deletes the cluster, and Data must drop
-    // its imports before Network removes its exports. Nothing in the app ties these stacks
-    // any more, so the order is stated here; without it CDK updates them at the same time.
-    // The App stack goes first on its own (`deploy_environment.sh`).
-    network.addDependency(data, 'Network removes its exports after Data stops importing them');
-    let retiredBackup: RetiredBackupStack | undefined;
-    if (environment.protected) {
-      retiredBackup = new RetiredBackupStack(app, stackName(name, 'Backup'), {
-        ...common,
-        env: appEnv,
-        description: `DemandPro ${name}: retired AWS Backup of Aurora, destroyed by the next release`,
-      });
-      data.addDependency(
-        retiredBackup,
-        'Backup stops importing the cluster before Data deletes it',
-      );
-      tagged.push(retiredBackup);
-    }
-
     for (const stack of tagged) {
       tagStack(stack, name);
     }
     environments[name] = {
       cert,
-      network,
       data,
       app: appStack,
       observability,
       drBucket,
-      retiredBackup,
     };
   }
 

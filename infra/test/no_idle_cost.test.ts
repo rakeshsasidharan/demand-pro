@@ -28,28 +28,6 @@ describe('no idle compute charges', () => {
     }
   });
 
-  it.each(ENVIRONMENT_NAMES)(
-    '%s has no interface VPC endpoint, only the S3 gateway endpoint',
-    (env) => {
-      const network = templateFor(stacks, env, 'network');
-      const endpoints = Object.values(network.findResources('AWS::EC2::VPCEndpoint'));
-      expect(endpoints).toHaveLength(1);
-      expect(endpoints[0]?.Properties).toMatchObject({ VpcEndpointType: 'Gateway' });
-      expect(JSON.stringify(endpoints[0]?.Properties.ServiceName)).toContain('s3');
-    },
-  );
-
-  it.each(ENVIRONMENT_NAMES)(
-    '%s VPC has isolated subnets only: no internet gateway or default route',
-    (env) => {
-      const network = templateFor(stacks, env, 'network');
-      expect(network.findResources('AWS::EC2::InternetGateway')).toEqual({});
-      expect(network.findResources('AWS::EC2::Route')).toEqual({});
-      expect(Object.keys(network.findResources('AWS::EC2::Subnet'))).toHaveLength(2);
-      network.allResourcesProperties('AWS::EC2::Subnet', { MapPublicIpOnLaunch: false });
-    },
-  );
-
   it.each(ENVIRONMENT_NAMES)('%s has no database cluster or instance', (env) => {
     for (const template of environmentTemplates(stacks, env)) {
       expect(template.findResources('AWS::RDS::DBCluster')).toEqual({});

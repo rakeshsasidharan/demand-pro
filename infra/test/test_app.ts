@@ -70,10 +70,9 @@ export function synthesise(overrides: Partial<InfraSettings> = {}): SynthesisedA
   return { stacks: buildDemandProApp(app, settings), settings };
 }
 
-export type StackKind = 'cert' | 'network' | 'data' | 'app' | 'observability' | 'drBucket';
+export type StackKind = 'cert' | 'data' | 'app' | 'observability' | 'drBucket';
 export const STACK_KINDS: readonly StackKind[] = [
   'cert',
-  'network',
   'data',
   'app',
   'observability',

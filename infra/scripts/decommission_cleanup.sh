@@ -7,7 +7,8 @@
 #   3. the retained Aurora log group /aws/rds/cluster/demandpro-<env>-aurora/postgresql.
 #
 # It then lists anything of the old backend that is still there: the cluster, its snapshots,
-# backup vaults, the master secret, the log group, and the Network stack. Safe to run again;
+# backup vaults, the master secret, the log group, and the old Network, Backup and BackupVault
+# stacks. Safe to run again;
 # a resource that is already gone is skipped. Run it by hand, once the decommission release
 # is deployed to the environment, with credentials that may delete these resources.
 #
@@ -90,11 +91,15 @@ for entry in "${vaults[@]}"; do
     left=1
   fi
 done
-network="$("$AWS" cloudformation describe-stacks --region "$west_region" \
-  --stack-name "DemandPro-${env_name}-Network" --query 'Stacks[0].StackName' --output text 2>/dev/null || true)"
-if found "$network"; then
-  echo "  stack ${network}: still there; remove it with the second decommission deploy"
-  left=1
-fi
+for entry in "${west_region}:Network" "${west_region}:Backup" "${east_region}:BackupVault"; do
+  region="${entry%%:*}"
+  stack="DemandPro-${env_name}-${entry#*:}"
+  found_stack="$("$AWS" cloudformation describe-stacks --region "$region" \
+    --stack-name "$stack" --query 'Stacks[0].StackName' --output text 2>/dev/null || true)"
+  if found "$found_stack"; then
+    echo "  stack ${found_stack}: still there; destroy it with cdk destroy"
+    left=1
+  fi
+done
 [ "$left" -eq 0 ] && echo "  nothing"
 exit "$left"

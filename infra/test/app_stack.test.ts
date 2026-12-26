@@ -459,22 +459,6 @@ describe('CertStack', () => {
   );
 });
 
-describe('NetworkStack', () => {
-  it.each(ENVIRONMENT_NAMES)('%s allows PostgreSQL only from the Lambda security group', (env) => {
-    const network = templateFor(stacks, env, 'network');
-    network.resourceCountIs('AWS::EC2::SecurityGroupIngress', 1);
-    network.hasResourceProperties('AWS::EC2::SecurityGroupIngress', {
-      IpProtocol: 'tcp',
-      FromPort: 5432,
-      ToPort: 5432,
-    });
-    network.hasResourceProperties('AWS::EC2::SecurityGroup', {
-      GroupName: `demandpro-${env}-database`,
-      SecurityGroupEgress: [Match.objectLike({ CidrIp: '255.255.255.255/32' })],
-    });
-  });
-});
-
 describe('ObservabilityStack', () => {
   it.each(ENVIRONMENT_NAMES)('%s provides an alert topic for #41', (env) => {
     templateFor(stacks, env, 'observability').hasResourceProperties('AWS::SNS::Topic', {
