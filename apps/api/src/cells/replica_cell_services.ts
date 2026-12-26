@@ -10,7 +10,9 @@ import type {
 import { randomUUID } from 'node:crypto';
 import { encodeDelta, type CellDelta, type CubeDelta, type DeltaSource } from '../cube';
 import type { CellEdit, HoldChange, LoadedCube } from '../cube';
+import { countEffects, type CellChange, type CountEffect } from '../event_log/value_counts';
 import type { Plan } from '../event_log/scenario_replica';
+import type { ScenarioCubes } from '../cube';
 import { answerCellQuery, validateCellQuery } from './cell_query_service';
 import { queryContextOf as documentContext } from './document_context';
 import { evaluateEdits, validateEditRequest, type Evaluation } from './edit_evaluation';
@@ -100,6 +102,30 @@ export interface ReplicaCellEditOptions {
   readonly registry?: AggregatorRegistry;
   readonly maxLeafCells?: number;
   readonly log?: Log;
+}
+
+/**
+ * What a delta does to the value counts (design §14.3): a cell that gains a value counts +1, one
+ * that loses it -1, one that changes from a value to a value nothing. Read against the state the
+ * delta is planned on, which is the state it will be applied to.
+ */
+function effectsOf(state: ScenarioCubes, cubes: readonly CubeDelta[]): CountEffect[] {
+  const changes: CellChange[] = [];
+  for (const section of cubes) {
+    const loaded = state.cubes.get(section.cubeId);
+    if (loaded === undefined) {
+      continue;
+    }
+    for (const cell of section.cells) {
+      changes.push({
+        measureId: cell.measureId,
+        intersectionId: loaded.structure.rowIds[cell.row] as string,
+        before: loaded.cube.baseValue(cell.measureId, cell.row, cell.week),
+        after: cell.value,
+      });
+    }
+  }
+  return countEffects(changes);
 }
 
 function auditOf(evaluation: Evaluation | HoldEvaluation): CellDelta['audit'] {
@@ -209,7 +235,12 @@ export class ReplicaCellEditService {
           holds: [],
         }));
         return {
-          payload: encodeDelta({ source, cubes, audit: auditOf(evaluation) }),
+          payload: encodeDelta({
+            source,
+            cubes,
+            audit: auditOf(evaluation),
+            effects: effectsOf(state, cubes),
+          }),
           result: evaluation,
         };
       },
@@ -301,7 +332,7 @@ export class ReplicaHoldService {
           holds,
         }));
         return {
-          payload: encodeDelta({ source: 'ui', cubes, audit: auditOf(evaluation) }),
+          payload: encodeDelta({ source: 'ui', cubes, audit: auditOf(evaluation), effects: [] }),
           result: evaluation,
         };
       },
