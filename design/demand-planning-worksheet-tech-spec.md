@@ -3,16 +3,15 @@
 **Document type:** Technical design / implementation specification
 **Status:** v3, approved for issue breakdown. Generalized model, serverless AWS hosting. All §3 decisions confirmed by the product owner on 2026-11-27.
 **Source:** [demand-planning-worksheet-spec.md](demand-planning-worksheet-spec.md), referred to here as *the product spec*. "PS §x" points to its sections.
-**Date:** 2026-11-26
+**Date:** 2026-11-26 (storage and hosting sections revised 2026-12, #155)
 
-> **Planned change: S3 + DynamoDB backend.** Aurora Serverless v2, PostgreSQL
-> and the VPC are being replaced by a DynamoDB log plus immutable S3 blobs,
-> with every Lambda outside the VPC. The design, its measurements and the
-> accepted decisions are in
-> [storage-consistency-protocol.md](storage-consistency-protocol.md). The work
-> is tracked in #140–#155. **Until the switch (#152) ships, this spec still
-> describes the running system.** A note like this one marks each section that
-> will change; #155 rewrites them after the switch.
+> **History.** The first version of this spec stored everything in Aurora
+> Serverless v2 (PostgreSQL) behind a VPC. Issues #140–#155 replaced that
+> backend with a DynamoDB log table plus immutable S3 blobs, and every Lambda
+> now runs outside any VPC. This document describes the system as it runs now.
+> The design, its measurements and the accepted decisions are in
+> [storage-consistency-protocol.md](storage-consistency-protocol.md), referred
+> to here as *the storage protocol*. "SP §x" points to its sections.
 
 ---
 
@@ -61,12 +60,6 @@ These parts of the product spec still apply:
 
 ## 2. Technology stack
 
-> **Planned change (#152, #153):** the database becomes one on-demand DynamoDB
-> table per environment plus a versioned S3 data bucket (both created in
-> #141). Drizzle, `pg` and the migrate Lambda go. Docker Compose already runs
-> DynamoDB Local next to Postgres; Postgres leaves it in #153.
-> [design](storage-consistency-protocol.md) §2, §17, §18.
-
 | Concern | Choice | Rationale |
 |---|---|---|
 | Language | TypeScript 6.0, `strict: true` | Shared types across client and server. TypeScript 7 is not yet supported by typescript-eslint (peer range `<6.1`). |
@@ -79,13 +72,14 @@ These parts of the product spec still apply:
 | Grid | **Decided by proof of concept (#10, §11).** Candidates: AG Grid (Community; Enterprise evaluated) and a TanStack Table + TanStack Virtual grid styled with shadcn tokens. | Required by PS §9.4; must theme from the D19 tokens |
 | API server | Fastify 5 | Schema-first and fast |
 | Contracts | Zod 3, shared by client and server | One schema per payload |
-| Database | PostgreSQL 16: Aurora Serverless v2 in AWS, plain Postgres locally | Relational model, `COPY` bulk I/O, scales to zero |
-| DB access / migrations | Drizzle ORM + drizzle-kit | Type-safe, versioned migrations |
-| Tests | Vitest 5 (projects), React Testing Library 16, jsdom 29, fast-check, Testcontainers, Playwright | Unit, component, property, integration, and end-to-end tests |
+| Storage | **DynamoDB** (one on-demand table per environment: scenario logs, model head, audit trail, import jobs) and **S3** (immutable blobs: model documents, bases, large deltas). Locally, in-memory stores and a local-disk blob store. | A conditional write is the lock, there is no schema to host, and nothing bills while idle (§4.3, §6.4) |
+| Storage access | `@aws-sdk/client-dynamodb` and `@aws-sdk/client-s3` behind a small `LogStore` / `BlobStore` interface (`apps/api/src/event_log`) | Store-agnostic protocol; the same code runs on the memory stores in tests |
+| Format changes | A `format` number on every stored object, and two-step releases (§15.2). There are no migrations. | No shared schema to change before the aliases move |
+| Tests | Vitest 5 (projects), React Testing Library 16, jsdom 29, fast-check, Testcontainers (DynamoDB Local, store adapter tests only), Playwright | Unit, component, property, integration, and end-to-end tests |
 | Lint / format | ESLint 10 (flat config) with typescript-eslint, react-hooks and check-file (snake_case names), plus Prettier 3 | Zero warnings, enforced in CI |
 | Logging | pino | Structured logs |
-| Packaging | Lambda bundles built with esbuild (ARM64); static web assets. Docker Compose (Postgres) for local development. | No containers to run or pay for |
-| Hosting | **AWS serverless:** CloudFront + S3, API Gateway HTTP API, Lambda, Aurora Serverless v2 scaling to 0 ACU (§15) | No compute charges while idle |
+| Packaging | Lambda bundles built with esbuild (ARM64); static web assets. Docker Compose runs DynamoDB Local, needed only by the store adapter tests. | No containers to run or pay for |
+| Hosting | **AWS serverless:** CloudFront + S3, API Gateway HTTP API, Lambda, DynamoDB on demand (§15) | No compute charges while idle |
 | Lambda adapter | `@fastify/aws-lambda` | The same Fastify app runs locally as an HTTP server and in Lambda |
 | Infrastructure as code | AWS CDK v2 (TypeScript) in `infra/` | Same language as the app; reviewable in PRs |
 | CI/CD | GitHub Actions, using OIDC to assume an AWS deploy role | No long-lived AWS keys |
@@ -96,8 +90,9 @@ These parts of the product spec still apply:
 demandpro/
 ├── apps/
 │   ├── web/          React app: worksheet, grid adapter, model admin
-│   ├── api/          Fastify: routes, cube, spread, model and import services, db,
-│   │                 plus Lambda handlers (api, import, snapshot, migrate)
+│   ├── api/          Fastify: routes, cube, spread, event log, model document,
+│   │                 import services, plus Lambda handlers (api, import,
+│   │                 snapshot, compaction, projection, gc, dr-bundle)
 │   └── auth/         auth Lambda: Google OAuth + PKCE, session/refresh cookies, allowlist
 ├── packages/
 │   ├── domain/       types + zod contracts (shared)
@@ -108,7 +103,7 @@ demandpro/
 ├── infra/            AWS CDK app (§15)
 ├── e2e/              Playwright
 ├── design/           specs and reports
-└── docker-compose.yml  local Postgres
+└── docker-compose.yml  DynamoDB Local (store adapter tests)
 ```
 
 Import boundaries are enforced by ESLint:
@@ -147,7 +142,7 @@ one now means a spec revision plus updates to the issues that depend on it.
 | D10 | Worksheet axes | **Decided** | **Rows** nest one or more non-time dimensions in a configured order. **Columns** are always time. Dimensions on neither axis become **slicers**, each with a selected member; the default is the dimension's root, "All". |
 | D11 | Time total columns | **Decided** | An expanded period shows as a group header. A "Show period totals" toggle (default off) adds a total column for each expanded period. |
 | D12 | Authentication and roles | **Decided:** Google sign-in | An auth Lambda signs users in with **Google** (OAuth code flow with PKCE, §15.4). It issues a short-lived ES256 session JWT, which the API verifies with the public key. Locally, a dev-only identity stub is enabled by `AUTH_MODE=dev`. **Access is an explicit email allowlist** (decided). Planners on `allowed-emails` can view and edit values. Admins on `admin-emails` can also change the model. Anyone not listed is denied. |
-| D13 | Period status | **Decided** | Periods are `open` or `closed`. Admins set a "closed through" date. Leaves in closed weeks are locked against **worksheet edits** for every measure. **Admin imports may write to closed weeks**, so late-arriving actuals can still be loaded. Each such import is audited with `source = 'import'`. |
+| D13 | Period status | **Decided** | Periods are `open` or `closed`. Admins set a "closed through" date. Leaves in closed weeks are locked against **worksheet edits** for every measure. **Admin imports may write to closed weeks**, so late-arriving actuals can still be loaded. Each such import is recorded in the scenario's log as a `base` entry with the importing user and the commit id `import:<jobId>:<scenario>`. |
 | D14 | Time on measures | **Decided** | Every measure includes time, because worksheet columns are time. Measures with no time dimension are deferred. |
 | D15 | Measure not defined over a row dimension | **Decided** | Example: Price is defined over Product × Time, and the worksheet rows nest Product > Location. Price is shown under each Location row with its **product-level value**, a "not by Location" indicator, and muted styling. Editing it edits the product-level value. A worksheet option can hide such rows instead. |
 | D16 | Model changes once data exists | **Decided** | Allowed: renaming, adding members, re-parenting members, adding levels below the leaf level, adding measures. **Blocked while values exist:** removing a dimension from a measure or cube, deleting a member that has values, and changing the time configuration type. Extending the time horizon is always allowed. |
@@ -156,8 +151,11 @@ one now means a spec revision plus updates to the issues that depend on it.
 | D19 | Frontend stack | **Decided** (2026-12-12, #101) | Tailwind CSS v4 and **shadcn/ui** (Radix), themed by a **tweakcn** export of CSS variables. One token set styles the components, the worksheet grid and charts, in light and dark mode. Details in `design/ui-design-spec.md` §2. |
 | D20 | Navigation | **Decided** (2026-12-12, #101) | An app shell built on the shadcn **Sidebar**: a Planning group (recent worksheets, all worksheets), an Admin group shown to admins only, and a user menu with role, theme and sign-out. It collapses to icons (Ctrl/Cmd+B) and is off-canvas on small screens. UI spec §3. |
 | D21 | Overrides | **Decided** (2026-12-12, #101) | A measure can be the **override** of a read-only **baseline** measure in the same cube (for example Consensus Forecast over Statistical Forecast). Override values are stored sparsely at the leaves. A leaf's **effective** value is its override if present, otherwise the baseline. The override measure displays and aggregates effective values, spreads use effective values as their basis, and **clearing** an override restores the baseline. Every cell reports whether it is overridden (all, some or no leaves). §4.2, §7.1, §8.3–8.5. |
-| D22 | Override reasons | **Decided** (2026-12-12, #101) | Admins maintain a list of reason codes. An override measure can require a reason when the relative change of an edit reaches a threshold (`reasonRequiredAbovePct`; always required when the old value is null or 0). The reason code and an optional note (≤ 500 characters) are stored on the `edit_operation`. |
+| D22 | Override reasons | **Decided** (2026-12-12, #101) | Admins maintain a list of reason codes. An override measure can require a reason when the relative change of an edit reaches a threshold (`reasonRequiredAbovePct`; always required when the old value is null or 0). The reason code and an optional note (≤ 500 characters) are stored on the audit row of the edit (§4.3). |
 | D23 | Holds | **Decided** (2026-12-12, #101) | Planners can **hold** leaf cells of an editable measure in a scenario, or every open leaf under an aggregate. Spreads treat held leaves like closed leaves (D1b: they keep their values, sum measures only, otherwise `held_in_scope`). A held leaf can still be edited directly. Holds are shared by everyone working on the scenario and are audited. |
+| D24 | Storage backend | **Decided** (2026-12-19, #133) | The source of truth is a **DynamoDB log** (one on-demand table per environment) plus **immutable S3 blobs** (model documents, bases, large deltas). The newest log entry is a scenario's version, and a conditional put on the next version is the lock. The relational database, the VPC, the migration step and AWS Backup are gone, and every Lambda runs outside any VPC (accepted 2026-12-20). §4.3, §6.4, §15. |
+| D25 | Edits during a model change | **Decided** (2026-12-19) | A model change **freezes** every scenario for its whole duration: freeze, prepare, switch (§4.5). Edits wait up to 5 s and then get a retryable `409 model_changing`. The freeze lease is 30 s. |
+| D26 | Accepted behaviour changes | **Decided** (2026-12-19 and 2026-12-20) | (1) An import into several scenarios is **atomic per scenario**, and resumable (§5). (2) History lags a commit by about a second (§8.5). (3) A **cleared cell no longer blocks** deleting a measure or member, because the guards count non-null cells. (4) **Edit history no longer blocks** deleting a measure. (5) `PATCH /cells` and `POST /holds` accept client idempotency keys (§6.4); the HTTP layer does not read them yet. |
 
 ---
 
@@ -275,37 +273,117 @@ interface Worksheet {
 }
 ```
 
-### 4.3 Database schema
+### 4.3 Storage model
 
-> **Planned change (#143–#149):** these tables go. The model tables become one
-> model document per model version in S3 (built in #142, served by #145).
-> `model_version` and `model_change` become `MODEL/HEAD` and `MODELLOG`.
-> `planning_value`, `cell_hold` and `scenario_version` become per-scenario log
-> entries and bases (#146). `edit_operation` becomes audit rows projected into
-> `AUDIT#` items, and `override_reason` becomes `CONFIG/REASONS` (#147).
-> `import_job` becomes `JOB#` items (#149). Constraints and triggers become
-> the `validateDocument` and `validateTransition` rules.
-> [design](storage-consistency-protocol.md) §12.1, §13, §14.
+Nothing is stored in a relational database. State lives in one DynamoDB
+table per environment (`demandpro-<env>-log`, on demand) and in immutable S3
+objects in the environment's data bucket (`demandpro-<env>-data-<account>`).
+The write protocol is in §6.4, and the full layout is in SP §2.
 
-| Table | Key columns | Notes |
+**The model document.** The model of §4.2 (time configuration, dimensions with
+their levels and members, cubes with their intersections, measures,
+worksheets and scenarios) is one gzip-compressed JSON document per model
+version. It is written once under a fresh key (`models/<writeId>.json.gz`),
+never changed, and named by the item `MODEL/HEAD`.
+
+- **Contents:**
+  - `format`, `modelVersion` and `nextId`, the counter that allocates ids;
+  - the time configuration;
+  - each dimension with its levels and its members as columns: ids, codes,
+    names, parent ids, level ids, sort orders and one column per attribute.
+    Time members also have start and end dates and a status;
+  - each cube with its dimension ids and its intersections as one member-id
+    column per dimension;
+  - measures, worksheets, and scenarios (code, name, default flag, status).
+- **Not in it:** override reasons (they change without freezing edits), import
+  jobs, and the values, holds and audit trail.
+- **Derived structures are not stored.** Leaf positions, member indexes and the
+  compact API payloads (§8.2) are computed when an instance loads the
+  document, and cached per model version. Ids are kept exactly, so audit rows
+  and bases written earlier still resolve.
+- **Size and load time** (SP §13.1, measured on Node 22; Lambda's ARM cores
+  are 2–3 times slower):
+
+  | Model | Members | Intersections | gzip | Load |
+  |---|---|---|---|---|
+  | Scale target: 5,000 products × 10 locations | 5,410 | 50k | 68 KB (340 KB with varied names) | ≈ 5 ms |
+  | Memory ceiling: 30,000 × 10 | 30,410 | 300k | 354 KB (2 MB with varied names) | ≈ 27 ms |
+  | 50,000 products × 1 location, varied names | 50,401 | 50k | 3.3 MB | ≈ 40 ms |
+
+  An S3 `GET` returned its first byte in about 25 ms. One document is enough:
+  split it into content-addressed parts only if a model ever passes about
+  16 MB compressed.
+
+**DynamoDB items** (no secondary index: every access is a key lookup or a
+query on one partition):
+
+| Item | `pk` / `sk` | Contents |
 |---|---|---|
-| `dimension` | `id`, `code` (unique), `name`, `kind` | Exactly one `time` row |
-| `dimension_level` | `id`, `dimension_id`, `name`, `depth` | Unique `(dimension_id, depth)`; at most 10 per dimension |
-| `member` | `id bigint`, `dimension_id`, `code`, `name`, `parent_id`, `level_id`, `sort_order`, `is_leaf`, `attributes jsonb`, `start_date`/`end_date` (time only), `status` (time only) | Unique `(dimension_id, code)`; index on `parent_id`. Time members are written only by the generator. |
-| `time_configuration` | single row, as in §4.2 | Changing `type` is blocked while values exist (D16) |
-| `cube` | `id`, `name` | |
-| `cube_dimension` | `cube_id`, `dimension_id`, `position` | |
-| `intersection` | `id bigint`, `cube_id`, `member_ids bigint[]` (in cube dimension order) | Unique `(cube_id, member_ids)`; only leaf members allowed (trigger-validated) |
-| `measure` | definition columns as in §4.2 (`aggregation jsonb`, `number_format jsonb`, …) | |
-| `scenario` | `id`, `name`, `is_default`, `status` | |
-| `worksheet` | definition columns as in §4.2 | |
-| `planning_value` | PK `(scenario_id, measure_id, intersection_id, period_id)`, `value numeric(18,6) NULL`, `version bigint`, `updated_at`, `updated_by` | Base grain only. Aggregates are never persisted. `version` is the `scenario_version` that last changed the row. Index `(scenario_id, version)` supports cube catch-up (§15.2). |
-| `import_job` | `id`, `type`, `s3_key`, `status` (`pending`, `running`, `succeeded`, `failed`), `report jsonb`, `created_by`, timestamps | Status of asynchronous imports |
-| `edit_operation` | `id`, `scenario_id`, `measure_id`, `scope jsonb` (member per dimension + period), `old_aggregate`, `new_aggregate`, `method` (`set`, `proportional`, `equal`, `clear`, `hold`, `release`), `factor`, `leaf_count`, `held_count`, `source` (`ui`, `paste`, `import`), `reason_code` (nullable, D22), `note` (nullable, ≤ 500), `user`, `at` | One row per user edit, clear or hold change, however many leaves it touches. This is the audit trail. Index `(scenario_id, measure_id, at)` serves the history endpoint. |
-| `override_reason` | `id`, `code` (unique), `name`, `active`, `sort_order` | Admin-managed reason codes (D22). Inactive codes stay valid on old audit rows. |
-| `cell_hold` | PK `(scenario_id, measure_id, intersection_id, period_id)`, `held_by`, `held_at` | Leaf holds (D23). Only leaves of editable measures, never in closed weeks. Copied with the scenario (`:copy`). Holds are not versioned rows (a release deletes one), so every hold change also sets `scenario_version.holds_version` to the new scenario version; an instance whose cube holds an older `holds_version` reads the scenario's hold set again while it catches up (§6.4). |
-| `model_version` | single row `version bigint` | Incremented on every model change. Clients and the cube reload when it changes. |
-| `scenario_version` | `scenario_id`, `version bigint` | Incremented on every committed value change |
+| Log entry | `SCN#<scenario>` / `V#<version, 12 digits>` | `kind` (`genesis`, `delta`, `base`, `freeze`, `thaw`), `epoch` (the model version it was computed against), `commitId`, `payload` (≤ 64 KiB) or `blobKey`, `freezeUntil`, audit rows, `at`, `user`, `ttl` |
+| Base pointer | `SCN#<scenario>` / `BASE` | `version`, `epoch`, `blobKey` of the latest base |
+| Model head | `MODEL` / `HEAD` | `version`, the model document's key, and the change that produced it (`user`, `entity`, `entityId`, `action`, `summary`) |
+| Model change log | `MODELLOG` / `<version>` | One row per model change, projected from the head by the stream consumer |
+| Audit | `AUDIT#<scenario>#<measure>` / `<at>#<version>#<n>` | One row per user edit, clear or hold change, projected from the log entries by the stream consumer |
+| Override reasons | `CONFIG` / `REASONS` | `reasons` (id, code, name, active, sortOrder), `nextId`, `rev` |
+| Import job | `JOB#<id>` / `JOB` | `type`, `s3Key`, `params`, `status`, `leaseUntil`, per-scenario progress, `report` (≤ 200 issues), `createdBy`, timestamps |
+
+**S3 objects** (never overwritten: every write uses `If-None-Match: *` and a
+fresh `writeId`):
+
+| Key | Contents |
+|---|---|
+| `models/<writeId>.json.gz` | The model document of one model version |
+| `bases/<scenario>/<epoch>-<version>-<writeId>.bin` | The whole scenario state at one version: a manifest plus the per-cube snapshot format (§15.2), with holds and the value-count section |
+| `deltas/<scenario>/<version>-<writeId>.bin` | Payload of a delta over 64 KiB (large spreads, pastes) |
+
+**What a scenario stores.**
+
+- **Values** are kept at the base grain only. Aggregates are never persisted.
+  A cleared cell is stored as a null value, not as a missing one, so that
+  instances catching up from the log see the clear.
+- **Holds** (D23) are part of the scenario state, in the same bases and
+  deltas as the values. Only leaves of editable measures can be held, never in
+  closed weeks. A scenario copy takes its source's holds. A change that
+  removes a row, week or measure removes its holds with it.
+- **The scenario version** is the version of the newest log entry. There is no
+  separate counter and no lock item.
+- **The audit trail** is the log itself. A delta carries one audit row per
+  user edit, however many leaves it touches: `scope` (member per dimension
+  and period), `method` (`set`, `proportional`, `equal`, `clear`, `hold`,
+  `release`), `oldAggregate`, `newAggregate`, `factor`, `leafCount`,
+  `heldCount`, `source` (`ui`, `paste`, `import`), `reasonCode` (D22),
+  `note` (≤ 500 characters), `user` and `at`. The projection consumer copies
+  them into `AUDIT#` items, which serve the history endpoint (§8.5).
+- **Override reasons** (D22) are one `CONFIG/REASONS` item. Inactive codes stay
+  valid on old audit rows. Codes are unique, which is checked in code under a
+  condition on `rev`.
+- **Ids** are counters: `nextId` in the model document for model entities and
+  scenarios, and `CONFIG/REASONS.nextId` for reasons. Import job ids are UUIDs.
+
+**Integrity rules.** There are no foreign keys, unique constraints or triggers.
+Every rule runs in the `prepare` step of a model change (§4.5) as one of three
+checks, all in `apps/api/src/model_document` (SP §14):
+
+1. `validateDocument(next)`: shapes, uniqueness (codes, names, one
+   intersection per member tuple), references, tree structure, exactly one
+   time dimension, at most 10 levels per dimension, and leaf-only
+   intersections.
+2. `validateTransition(current, next)`: rules that compare model N with N+1,
+   for example that the horizon only grows and that a member never changes
+   dimension.
+3. The **D16 value guards**, which need to know whether values exist. They read
+   a **value-count index** that the log keeps: each base records the non-null
+   count per measure and intersection, and each delta records its effect on
+   them. The counts at a frozen version are the base's counts plus the effects
+   of the entries after it, so no cube is loaded. Only the four guarded
+   changes read it (measure delete or move, cube dimension change, calendar
+   structure change, member delete). A base recounts from the
+   values when it is written, never from effects, so a wrong effect cannot
+   outlive the next compaction.
+
+The validators return the errors the API always returned: `422 model_invalid`
+with the issue path, `409 duplicate` naming the field, and `409
+model_constraint` with the `blocking` list.
 
 ### 4.4 Time generation (`packages/calendar`)
 
@@ -325,13 +403,6 @@ interface Worksheet {
 
 ### 4.5 Model administration
 
-> **Planned change (#143, #144):** the transaction becomes freeze, prepare and
-> switch. `prepare` reads model document N, applies and validates the change
-> in memory, and writes document N+1. One `TransactWriteItems` then moves the
-> head and every scenario. Two delete rules change: a cleared cell no longer
-> blocks a delete, and edit history no longer blocks deleting a measure.
-> [design](storage-consistency-protocol.md) §5.3, §13.4, §14.5.
-
 Admins (D12) manage the model in a **Model Admin** area:
 
 | Area | Capabilities |
@@ -344,35 +415,86 @@ Admins (D12) manage the model in a **Model Admin** area:
 | Worksheets | Choose row dimensions and their order, slicers, measures, horizon, and default depths |
 | Scenarios | Create, copy from another scenario, archive |
 
-Every model change runs in one transaction:
+Every model change runs in three steps (SP §5.3, §13.4):
 
-1. Validate the change against D16.
-2. Apply it.
-3. Increment `model_version`.
-4. Rebuild the affected cubes in memory after the commit (§6.4).
+1. **Freeze.** The change appends a `freeze` entry to every scenario's log with
+   the same conditional put that edits use. Edits that arrive meanwhile wait
+   (up to `freezeWaitMs`, 5 s) and then fail with `409 model_changing`, which
+   is retryable. The freeze carries a 30 s lease, so an admin Lambda that
+   crashes cannot block edits for ever. Clocks decide only when an abandoned
+   freeze stops blocking writers, never what is safe.
+2. **Prepare.** On the frozen states, which cannot move, the service reads
+   model document N, applies the change in memory, validates it (§4.3: the
+   integrity rules, and the D16 guards against the value-count index) and
+   writes document N+1 under a fresh key. `prepare` must stay short:
+   it validates and writes blobs only. A scenario copy writes its base blob
+   here, so it needs no bulk insert.
+3. **Switch.** One `TransactWriteItems` moves `MODEL/HEAD` from N to N+1 (with
+   the change's `user`, `entity`, `action` and `summary`), puts a `thaw`
+   in every scenario and a `genesis` for every new scenario. It is all or
+   nothing. If a freeze expired and a writer already thawed a scenario, the
+   whole switch fails. A cancelled or failed change thaws every scenario under
+   N, and an unknown outcome is settled by reading one thaw slot.
+
+Consequences:
+
+- Edits are held for the whole change, not only its commit: about 0.2–0.3 s
+  for a typical admin change (SP §13.4), which covers the freeze appends, the
+  validation pass (about 20 ms at the scale target, up to 180 ms at the
+  ceiling), the S3 `PUT` (50–150 ms for up to 3.3 MB) and the transaction
+  (about 30 ms). A held edit that waits longer than `freezeWaitMs` gets the
+  retryable `409 model_changing`. A "model is being updated" notice that
+  retries with backoff and keeps the user's pending edits is part of the
+  accepted decision (SP §11, decision 1); the web client does not show it yet.
+- Two admins changing the model at once: the second gets a conflict and
+  retries on document N+1.
+- One transaction holds 100 items, so a change can switch at most 99
+  scenarios (the head is the 100th).
+- Cubes do not rebuild after the commit. Each replica **rebases** onto the new
+  document lazily, when it applies the `thaw` (§6.4), and clients see the new
+  model version in their next response and reload their metadata.
+- Two delete rules differ from the old relational behaviour (accepted
+  2026-12-20, SP §14.5):
+  - **A cleared cell no longer blocks a deletion.** The value guards count
+    non-null cells, so a measure whose cells were all cleared can be deleted.
+    This matches the error message ("has values").
+  - **Edit history no longer blocks deleting a measure.** An edited measure can
+    be deleted. The audit rows keep its id and code, and history keeps
+    showing the code.
 
 ---
 
 ## 5. Data import and synthetic data
-
-> **Planned change (#149):** imports validate in memory against the model
-> document instead of `COPY` into staging tables, and commit values as one
-> base per scenario. An import into several scenarios becomes atomic per
-> scenario, not across all of them. [design](storage-consistency-protocol.md)
-> §5.5, §15.3, §16.
 
 - **`tools/importer`** (CLI) and **admin CSV upload** share one import service.
   In AWS, the browser uploads files straight to the private imports S3
   bucket using a presigned PUT URL. The upload starts the import Lambda
   (§15.2), so large files never pass through the API Gateway and Lambda
   payload limits.
-  1. Load the CSV files with `COPY` into staging tables.
-  2. Validate: orphan parents, cycles, level/depth consistency, intersections
-     that point to non-leaf members, unknown codes.
-  3. Merge into the live tables in one transaction.
-  4. For value imports, write an `edit_operation` with `source = 'import'`
-     and increment `scenario_version`. This is how late-arriving actuals are
-     loaded.
+  The job is an item `JOB#<id>` in the log table. A runner claims it with a
+  lease (`pending`, or `running` with an expired lease) and renews the lease
+  while it works. A redelivered S3 event is therefore skipped, and a crashed
+  run resumes.
+  1. **Validate in memory** against the cached model document: orphan
+     parents, cycles, level/depth consistency, intersections that point to
+     non-leaf members, unknown codes. If any row is invalid, the job reports
+     it with file row numbers and writes nothing.
+  2. **Members and intersections** are applied as one model change (§4.5).
+  3. **Values** are read in two passes (SP §15.3). Pass 1 streams the file once
+     and records where each scenario's lines lie. Pass 2 takes one scenario
+     at a time, merges it one measure at a time (empty cells keep the current
+     value), and commits one `base` log entry for the scenario with the
+     commit id `import:<jobId>:<scenario>`. This is how late-arriving actuals
+     are loaded, including into closed weeks (D13).
+  4. The import report records the outcome of each scenario.
+- **An import into several scenarios is atomic per scenario, not across all of
+  them** (accepted 2026-12-19, SP §11, decision 2). Each scenario's commit id
+  is fixed, so a retried or resumed job skips the scenarios that landed and
+  finishes the rest. The report shows each scenario as done,
+  pending or failed until all are done. A timeout is resumable rather
+  than lost. If an edit lands while a scenario is merged, the import re-reads
+  only the entries after the version it merged from, and the file's cells win,
+  as if the import had come after the edit.
 - **`tools/datagen`** is a deterministic, seeded generator for a configurable
   model. Default fixture: Product (4 levels) × Location (3 levels), with
   1k, 10k or 50k intersections (the product spec's scale target, PS §10),
@@ -436,15 +558,9 @@ Each built-in has property tests (fast-check) that check:
 
 ### 6.3 In-memory cube (`apps/api/src/cube`)
 
-> **Planned change (#146, #148):** the cube loads from the scenario's latest
-> base and catches up from the DynamoDB log, instead of from an S3 snapshot
-> and Postgres. The snapshot Lambda becomes the compactor that writes bases.
-> The indexes, computation and memory figures below do not change.
-> [design](storage-consistency-protocol.md) §5.1, §5.4.
-
 One in-memory structure exists per **cube × scenario** in each warm `api`
-Lambda instance. It loads on first use from the latest S3 snapshot and then
-catches up from Postgres (§15.2). Each instance keeps an LRU of loaded
+Lambda instance. It loads on first use from the scenario's latest base in S3 and then
+catches up from the DynamoDB log (§6.4, §15.2). Each instance keeps an LRU of loaded
 scenarios, with a configurable size.
 
 **Indexes:**
@@ -491,39 +607,109 @@ Dropping a `weightedAverage` measure's weight measure also drops the
 dependent measure's cached vectors.
 
 **Multiple instances:** any number of Lambda instances may each hold a copy
-of the cube. Each copy is a version-checked cache over Postgres. Before
-every request it catches up on rows whose `version` is newer than its own,
-so instances never drift apart (§6.4, §15.2).
+of the cube. Each copy is a replica of the scenario's log: before every
+request it reads the newest log version and applies the entries that are
+newer than its own, so instances never drift apart (§6.4, §15.2).
 
-### 6.4 DB and cube consistency
+### 6.4 Log and cube consistency
 
-> **Planned change (#146):** the advisory lock and `scenario_version` give way
-> to the log. An edit catches up, checks `expectedValue`, and commits as one
-> conditional `PutItem` of the next log version; that put is also the lock.
-> Model changes use the fence described under §4.5.
-> [design](storage-consistency-protocol.md) §4, §5.1–§5.3.
+The source of truth for a scenario is its **log**: the entries `V#000000000001`,
+`V#000000000002`, … under the partition `SCN#<scenario>`, plus immutable
+base blobs in S3 (SP §2–§5). **The newest log entry is the scenario's version.**
+There is no version row and no lock item: a conditional `PutItem` on the next
+version (`attribute_not_exists(pk)`) is the lock. Every cube in memory is a
+replica of that log. Properties, all property-tested (SP §4):
 
-**Value edits:**
+- A scenario's versions are 1..n with no gaps and no duplicates.
+- A request's commit id appears at most once, and exactly once if it was
+  acknowledged.
+- Every delta was planned on the state at the version before it, so there are
+  no lost updates.
+- Every replica that catches up to version n equals a sequential replay of
+  1..n.
+- Bases are exact, and no entry or pointer names a blob that does not exist.
+- The newest entry of every scenario carries the current model version
+  (`epoch`), so one read answers both versions a request reports.
 
-1. Begin the transaction and take the per-scenario advisory lock.
-2. **Catch up** the local cube to the current `scenario_version`.
-3. Check `expectedValue` and compute the spread (§7).
-4. Write the base rows, stamped with `version = scenario_version + 1`.
-5. Write the `edit_operation`.
-6. Increment `scenario_version`.
-7. Commit.
-8. Apply the change to the local cube. Other instances pick it up on their
-   next request.
+**Reads** (`cells/query` and every other use of a cube):
 
-**Reads:** every request compares the local version with `scenario_version`,
-which is one indexed row, and catches up if it is behind.
+1. Query the log tail: `pk = SCN#<scenario>`, newest first, `Limit 1`,
+   strongly consistent (4–5 ms at p95 in the spike). This replaces a version
+   check against a database row.
+2. If the replica is behind, read the entries after its version in pages of
+   100, fetch their blobs and model documents in parallel, then apply them in
+   order. Fetching happens before applying, so a failed read leaves the
+   replica whole at its previous version.
+3. If the tail is behind the replica (a restore), or the first entry it needs
+   has expired, reload from the base pointer.
+4. If an entry fails to apply, drop the replica. The next use reloads it.
 
-**Model changes:**
-1. Commit the change and increment `model_version`.
-2. Write a fresh snapshot.
-3. Instances that see the new `model_version` reload their cube from that
-   snapshot.
-4. Clients see the new version and reload their metadata.
+Work on one replica is serialised inside an instance.
+
+**Value edits** (edits, holds, paste):
+
+1. Sync to the tail (the read steps above).
+2. If an earlier attempt of this request already landed, return its result.
+3. If the tail is a live `freeze`, wait up to `freezeWaitMs` and then fail with
+   `409 model_changing` (retryable). If it is an expired freeze, append a
+   `thaw` first.
+4. If the replica's model version differs from the request's, return
+   `409 model_changed`.
+5. Check `expectedValue` and compute the spread (§7) on the current state.
+   If nothing changes, return `unchanged`.
+6. Put the delta blob in S3 first if the payload is over 64 KiB
+   (`If-None-Match`).
+7. `PutItem` `V#<version + 1>`, conditional on the key not existing. If it
+   wins, apply the change to the local cube and reply. If it loses, another
+   writer took that version: back off (full jitter, at most 200 ms) and
+   start again at step 1. The planner then returns `conflict` for the edit
+   exactly as before, because the aggregate the user saw is no longer
+   current.
+
+- **Ambiguous writes.** Each request has a commit id. Before it retries or
+  gives up, an attempt reads back every version it may have landed on. A late
+  landing cannot cause a second copy, because a retry only targets a version
+  after one that is already taken. Each of lost races, failed writes and
+  thaw attempts gives up after 25 tries: `409 scenario_busy` (retryable), or
+  the store's error.
+- **Client retries.** The server generates the commit id of a request. Accepted
+  design (SP §11, decision 4): `PATCH /cells` and `POST /holds` take an
+  `Idempotency-Key` header (a UUID per batch, reused on every retry of that
+  batch) and `If-Scenario-Version`, and the server uses the key as the commit
+  id and returns the original result if it finds it. The lookup cannot see an
+  attempt that is still in flight; if both land, the required `expectedValue`
+  turns the second into a conflict, and a hold set twice has the same
+  effect as once. The headers are not yet sent or read by the HTTP layer.
+- **Cost.** One `PutItem` per commit (1 WCU per KB) and about 2 reads.
+- **Why strongly consistent reads:** an eventually consistent tail could be
+  stale and make a writer race for a version already taken, and it could miss
+  a freeze.
+
+**Model changes** (§4.5): freeze, prepare, switch. The switch writes a `thaw`
+carrying the new epoch and the key of the new model document into every
+scenario. A replica applies it by **rebasing**: it remaps its values by id
+onto the new document. Rows, weeks and measures are kept by id, new ones start
+empty, and dropped ones must hold no values (D16 guarantees it; a violation
+fails as `CorruptLogError`). Most changes need no remap, since values are
+indexed by intersection and week: renames, attribute changes, member moves,
+worksheet changes and period status changes only rebuild the structure. A
+remap took 33 ms at the scale target (50k rows × 106 weeks × 5 measures, 1% of
+rows inserted) and 200 ms at the 300k ceiling. Clients see the new version in
+their next response and reload their metadata.
+
+**Compaction.** The `compaction` Lambda builds the state at the
+tail from the latest base plus the entries after it, put a new base under a
+fresh key, advance the base pointer (forward only) and set a 3-day `ttl` on
+entries below it. The newest entry always stays. A request that applied more
+than 100k cells while catching up drops a marker object under
+`compaction-requests/`, which starts the compaction (§15.2). Imports and
+model changes write a base themselves.
+
+**Audit and history.** Each delta carries its audit rows. A DynamoDB Streams
+consumer (the projection Lambda) writes them as `AUDIT#` items, idempotently by
+version and row index. History therefore lags a commit by about a second
+(accepted 2026-12-19, SP §11, decision 3). The log itself remains the complete
+audit trail, and only the projection consumer may write the projection.
 
 ---
 
@@ -586,25 +772,29 @@ Input: a cell scope S (§6.1), a measure M, a target value T, and
 the override values of every open leaf in S, so they show the baseline again.
 Held leaves keep their overrides. It is audited with method `clear` and
 needs no reason. `expectedValue` is checked as in step 2.
-Closed leaves keep theirs too. A cleared override is stored as a `planning_value`
-row with a null value, stamped with the new scenario version, rather than a
-deleted row, so that instances catching up from the version log (§6.4) see the
-clear. On an override measure, a blank entry on a single leaf is a clear of that
+Closed leaves keep theirs too. A cleared override is stored as a null value
+in the delta, rather than as a missing one, so that instances catching up
+from the log (§6.4) see the clear. On an override measure, a blank entry on a single leaf is a clear of that
 leaf, and an entry on a single leaf is always recorded as an override, even when
 it equals the baseline.
 
 ### 7.2 Persistence
 
-> **Planned change (#146):** the new leaf values become one delta log entry
-> carrying the audit rows, stored in S3 when it is over 64 KiB, instead of
-> `COPY` and `UPDATE`. The budgets below stay.
-> [design](storage-consistency-protocol.md) §5.2, §15.2.
-
-1. The new leaf values go into a temporary table with `COPY`.
-2. `planning_value` is updated from it with `UPDATE … FROM`. Rows that the
-   equal fallback creates are inserted.
-3. One `edit_operation` row is written with the method, factor and leaf count.
+1. The planner computes the changed cells on the current state of the replica
+   (§6.4): the new leaf values, plus the holds that change.
+2. They become one **delta** log entry: packed arrays of the changed cells and
+   holds, with the audit rows (method, scope, factor, leaf count, reason). The
+   entry holds the payload itself when it is at most 64 KiB, and otherwise
+   names a delta blob in S3 that was written first (zstd-compressed).
+   Rows that the equal fallback creates are ordinary changed cells.
+3. A conditional `PutItem` of the next log version commits the entry. One
+   `PutItem` costs 1 WCU per KB, half of a transaction (§6.4).
 4. The cube applies the same values in memory, then invalidates (§6.3).
+
+A 500k-cell spread was measured at 148 ms in the spike, a leaf edit at 28 ms
+(SP §1), and the large operations of SP §15 fit the budgets. A catch-up past
+100k cells requests a compaction, so a large spread is folded into a base soon
+after it lands.
 
 Performance budget: p95 ≤ 2 s for 500k leaf cells, and ≤ 300 ms for scopes
 under 10k leaf cells.
@@ -626,15 +816,11 @@ Errors look like `{ error: { code, message, details? } }`.
 
 ### 8.1 Endpoints
 
-> **Planned change (#145):** `GET /health` no longer waits for a database. It
-> answers `resuming` only while a cube loads. The other endpoints keep their
-> contracts.
-
 | Method & path | Purpose |
 |---|---|
-| `GET /health` | `200` when the database is reachable and the cube is loaded; `503 { status: "resuming" }` while Aurora resumes or the cube loads (§15.3) |
+| `GET /health` | `200` when `MODEL/HEAD` can be read and the cube is loaded; `503 { status: "resuming" }` only while a cube loads (§15.3). It never waits for a database, because there is none to wake. |
 | `GET /me` | `200 { email, role }` for the signed-in user (`role` is `planner` or `admin`, from the verified session). `401` without a valid session; the SPA then calls `POST /auth/refresh` and retries once. With `AUTH_MODE=dev` it answers the fixed dev user (refused when `NODE_ENV=production`). |
-| `GET /model` | Dimensions, levels, cubes, measures, time configuration, scenarios, and `model_version` |
+| `GET /model` | Dimensions, levels, cubes, measures, time configuration, scenarios, and the model version |
 | `GET /dimensions/:id/members` | Members in compact columnar format (§8.2), with ETag |
 | `GET /cubes/:id/intersections` | Intersections as compact leaf-position arrays, with ETag |
 | `GET /worksheets` · `GET /worksheets/:id` | Worksheet definitions |
@@ -644,7 +830,7 @@ Errors look like `{ error: { code, message, details? } }`.
 | **Admin** (D12) | |
 | `POST/PATCH/DELETE /admin/dimensions[/:id]`, `…/levels` | Dimension and level management |
 | `POST/PATCH/DELETE /admin/dimensions/:id/members[/:mid]` | Member tree editing |
-| `POST /admin/imports` (`{ type, fileName }`) | Creates an `import_job` and returns `{ importId, uploadUrl }`, a presigned S3 PUT (15-minute expiry, 500 MB max). The upload itself starts the import. Locally, `uploadUrl` is a local API endpoint. |
+| `POST /admin/imports` (`{ type, fileName }`) | Creates an import job (`JOB#<id>`) and returns `{ importId, uploadUrl }`, a presigned S3 PUT (15-minute expiry, 500 MB max). The upload itself starts the import. Locally, `uploadUrl` is a local API endpoint. |
 | `GET /admin/imports/:id` | Import status and validation report |
 | `PUT /admin/time-configuration` | Time configuration, horizon, closed-through date |
 | `POST/PATCH/DELETE /admin/cubes[/:id]`, `POST /admin/cubes/:id/intersections:generate` | Cube management |
@@ -732,25 +918,32 @@ interface CellEditResult {
 A batch is atomic **per edit**. Valid edits commit together, and rejected
 edits are reported individually. With `dryRun`, each edit is still evaluated
 against the result of the ones before it, but nothing is written and the
-versions returned are the current ones. Every applied edit gets one
-`edit_operation` row. A batch is retried internally if the model changes
-between reading it and locking; if that keeps happening the request fails with
-`409 model_changed`. Unknown scenarios, worksheets, measures, dimensions or
+versions returned are the current ones. Every applied edit carries one
+audit row in the delta. A batch is retried internally if the model changes
+between reading it and committing; if that keeps happening the request fails with
+`409 model_changed`. While a model change holds the scenario, an edit waits
+and then fails with the retryable `409 model_changing`. Lost races on the log
+are retried internally, and give up after 25 attempts with `409 scenario_busy`
+(§6.4). Unknown scenarios, worksheets, measures, dimensions or
 periods fail the whole request with `404` or `400`.
 
 ### 8.5 Holds, history and reason codes (D21–D23)
 
-> **Planned change (#147):** history is read from audit rows that a DynamoDB
-> Streams consumer projects, so it can lag a commit by about a second. Reason
-> codes live in one `CONFIG/REASONS` item.
-> [design](storage-consistency-protocol.md) §5.6.
-
 | Method & path | Purpose |
 |---|---|
 | `POST /holds` | `{ scenarioId, worksheetId, cells: { members, measureId, periodId }[] (≤ 500), held: boolean }`. Holds or releases every open leaf in each cell's scope. Returns `{ versions, results: { index, leafCount }[] }`. Same size cap as spreads (`scope_too_large`). Audited as `hold` / `release`. Bumps the scenario version, so other clients refetch `cellFlags`. |
-| `GET /cells/history` | `?scenarioId&measureId&periodId&members=<json>&limit≤100`. The `edit_operation` rows whose scope overlaps the cell's scope, newest first: `{ at, user, method, oldAggregate, newAggregate, leafCount, reasonCode, reasonName, note, scope }`. |
+| `GET /cells/history` | `?scenarioId&measureId&periodId&members=<json>&limit≤100`. The audit rows whose scope overlaps the cell's scope, newest first: `{ at, user, method, oldAggregate, newAggregate, leafCount, reasonCode, reasonName, note, scope }`. |
 | `GET /override-reasons` | Active reason codes, for the reason picker. |
 | `POST/PATCH /admin/override-reasons[/:id]` | Admin management of reason codes. Codes are deactivated, never deleted, so old audit rows stay readable. |
+
+History is read from the audit projection: a query on
+`AUDIT#<scenario>#<measure>`, newest first, with the sort key as the cursor,
+and reason names from `CONFIG/REASONS`. Because a stream consumer writes the
+projection, **history lags a commit by about a second** (accepted, SP §11,
+decision 3). The grid shows a user's own edit at once, and the log remains the
+complete audit trail. Reason codes are one `CONFIG/REASONS` item. An update is
+conditional on its `rev`, uniqueness of codes is checked under that condition,
+and ids come from its `nextId`.
 
 Measure administration (§4.5) validates `override`: the baseline is in the same
 cube, has the same aggregation rules and is not editable and not itself an
@@ -852,7 +1045,7 @@ aggregates still include every descendant (D6).
 
 | State | Owner |
 |---|---|
-| Model, members, intersections, worksheet | TanStack Query (ETag, invalidated on `model_version` change) |
+| Model, members, intersections, worksheet | TanStack Query (ETag, invalidated when the model version changes) |
 | Cell values | `CellCache` (§10.3) |
 | Expansion, depths, slicers, filter, sort, scenario, totals toggle | Zustand `worksheet_store`, persisted (D8) |
 | Selection, focus, edit in progress | Zustand `interaction_store` |
@@ -1071,11 +1264,6 @@ signs off** on the choice, and the proof-of-concept code is then discarded.
 
 ## 12. Performance budgets
 
-> **Planned change (#152):** with no Aurora resume, the first request after an
-> idle period is expected to take about 2 s instead of up to 25 s (measured in
-> [design](storage-consistency-protocol.md) §18.2). The warm budgets do not
-> change.
-
 Measured with the 50k-intersection fixture: 2 dimensions on rows, a 2-year
 horizon, 5 measures, a mid-range laptop running Chrome.
 
@@ -1090,9 +1278,9 @@ horizon, 5 measures, a mid-range laptop running Chrome.
 | Spread edit ≤ 10k leaf cells, round trip p95 | ≤ 300 ms |
 | Spread edit 500k leaf cells, round trip p95 | ≤ 2 s |
 | Scrolling | No long task > 50 ms in a 10 s trace |
-| Lambda cold start, including snapshot load and catch-up, at scale target | ≤ 5 s |
-| First request after idle, including Aurora resume | ≤ 25 s, with the "waking up" screen shown |
-| Model change to fresh snapshot | ≤ 60 s |
+| Lambda cold start, including model document, base load and catch-up, at scale target | ≤ 5 s |
+| First request after idle | ≤ 5 s, as for any cold start. About 2 s is expected: Lambda init (about 0.6 s), the model document (about 25 ms to fetch, a few ms to load) and one scenario's base (about 1.5 s at the target), measured in SP §18.2. Nothing pauses, so nothing resumes. The "Loading" screen covers the wait. |
+| Model change, edits held while it runs | 0.2–0.3 s expected for a typical admin change (SP §13.4). A crashed change releases the scenarios after the 30 s freeze lease. |
 
 All other budgets are for **warm** requests.
 
@@ -1102,219 +1290,274 @@ The results go in `design/benchmark-report.md`.
 
 ## 13. Testing strategy
 
-> **Planned change (#152, #153):** service and API tests move from
-> Testcontainers Postgres to the in-memory stores, which a contract suite ties
-> to DynamoDB and S3. Only the adapter tests need DynamoDB Local, so most of
-> the suite runs without Docker. [design](storage-consistency-protocol.md)
-> §17.
-
 | Layer | Scope | Tooling |
 |---|---|---|
 | `hierarchy` | Projection at each depth, selective and mixed depth, nested dimensions, path-keyed overrides, D4, intersection restriction, D15 hide/show, header bands, search paths | Vitest |
 | `aggregation` | Every rule, nulls and zeros, merge = single pass, homogeneity, evaluation order with mixed overrides, weighted dependency | Vitest + fast-check |
 | `calendar` | ISO Thursday rule, 53-week years (2026 has 53 ISO weeks), fiscal patterns, additive regeneration, validator failures | Vitest |
-| Cube | Scope resolution, fast path = general path when the rules are uniform, incremental edits = full rebuild (randomized), snapshot round-trip, two instances converge after interleaved edits through version catch-up | Vitest + fast-check + Testcontainers |
+| Cube | Scope resolution, fast path = general path when the rules are uniform, incremental edits = full rebuild (randomized), base round-trip, two instances converge after interleaved edits through log catch-up | Vitest + fast-check |
+| Event log | The invariants of SP §4 (contiguity, exactly-once commits, no lost updates, convergence, the freeze fence, exact bases, no dangling blobs, the tail carrying the model version). A scheduler picks the order of every store request and reply across 2–3 instances running edits, reads, compactions, model changes and point-in-time restores, with random store faults (`fail_before`, `fail_after`, `lost_ack`). The test asserts that every path was reached, so a run that never reaches a path cannot pass. Replay of every accepted `format` (golden files). | Vitest + fast-check |
+| Model document | `validateDocument` and `validateTransition` (every rule of SP §14.1, with the errors the API returns), the value-count index against a recount of the values, model changes and scenario copy, rebase | Vitest + fast-check |
 | Spread | Proportional, equal fallback, reject fallback, locked leaves (sum vs non-sum), mixed sign, rounding sums exactly, validation, size cap, ordered batches, conflict | Vitest + fast-check |
 | Component | Toolbar, tree cell, formatting, states, edit popover, admin forms, controller with fake adapter | Vitest + RTL |
-| API integration | Every endpoint on Testcontainers Postgres. Aggregates are checked against a **brute-force SQL oracle**. Spreads persist exactly. D16 blocks. Import and model-version flow. | Vitest + Testcontainers |
+| API integration | Every endpoint on the **in-memory stores**. Aggregates are checked against a brute-force sum over the leaf values. Spreads commit exactly. D16 blocks. Import and model-version flow. | Vitest |
+| Store contract | One suite per interface (`LogStore`, the audit and job stores, `BlobStore`) runs against the in-memory implementation, which is the model in the property tests, and against the DynamoDB adapter on DynamoDB Local. The same suite ties the memory stores to the real ones. | Vitest + Testcontainers |
 | E2E | PS Scenarios A–E with the generic model, aggregate edit with spread and roll-up refresh, paste, slicer change, filter banner, search reveal, admin creates a dimension, measure and worksheet and then plans in it, error/retry | Playwright |
 
-CI runs typecheck, lint (zero warnings), unit, component, integration, and
-E2E on the 1k fixture for every PR. The 50k E2E and the benchmarks run
-nightly.
+**Docker is needed only for the store contract tests.** A service test must
+use the memory stores, never DynamoDB Local. Without Docker, the adapter tests
+skip and everything else runs. DynamoDB Local does not delete expired items
+and has no point-in-time recovery, exports, IAM or throttling, so TTL deletion,
+restore and the DR bundle are exercised in AWS (the restore drill in
+`design/dr-runbook.md`). The memory store's fault injection has no
+DynamoDB Local equivalent, so it stays the model in the property tests.
+The CDK assertion tests (`iam_isolation.test.ts`, `log_backend.test.ts`) check
+at synth time that no role names another environment's table and that no
+statement grants `dynamodb:Scan` or `dynamodb:*`.
+
+CI runs typecheck, lint (zero warnings), unit, component, integration (with a
+DynamoDB Local service container for the contract tests), and E2E on the 1k
+fixture for every PR. The 50k E2E and the benchmarks run nightly.
 
 ---
 
 ## 14. Security and operations
 
-> **Planned change (#141, #152):** encryption at rest becomes AWS-managed
-> encryption for DynamoDB and S3; there is no Lambda-to-database link any
-> more. Each function's role is limited to its own environment's table and to
-> its own partitions with `dynamodb:LeadingKeys`, and no role may hold
-> `dynamodb:Scan`. Only the projection consumer can write the audit trail.
-> [design](storage-consistency-protocol.md) §18.3.
-
 - Zod validation of every input. Body-size limits. Array caps (§8.3, §8.4).
   Spread size cap (§7.1).
-- Parameterized SQL only. Custom aggregators come only from the registry.
+- Custom aggregators come only from the registry. No query language is
+  built from user input: every store access is a key lookup or a query on
+  one partition, with fixed key shapes.
 - Admin routes are gated by D12. The web app and API share one origin, so
   CORS stays disabled.
-- **Encryption:** TLS 1.2+ at CloudFront, AWS-managed encryption for Aurora
-  and S3, and TLS from the Lambdas to Aurora.
+- **Encryption:** TLS 1.2+ at CloudFront. DynamoDB and S3 use AWS-managed
+  encryption at rest, and the Lambdas reach both over TLS through their public
+  endpoints. All buckets block public access and use SSE-S3.
+- **No VPC.** Every Lambda runs outside any VPC (accepted 2026-12-20, SP §18.6).
+  The old VPC did not block egress either: its S3 gateway endpoint allowed
+  every bucket. What limits a function is its IAM role. The accepted cost is
+  that the app functions can reach the internet, which matters only if a
+  dependency is compromised. The `auth` Lambda was already in that position.
+- **Least-privilege roles per function and per environment** (SP §18.3):
+  - **One table per environment**, `demandpro-<env>-log`, and every role names
+    its own environment's table and stream by exact ARN. No wildcard covers
+    two environments, so a dev function can never reach prod data.
+  - **Leading keys.** A `dynamodb:LeadingKeys` condition limits each role to
+    its own partitions: `api` reads `SCN#*`, `MODEL`, `CONFIG`, `JOB#*`,
+    `AUDIT#*` and `MODELLOG`, and writes `SCN#*`, `MODEL`, `CONFIG` and
+    `JOB#*`; `import` and `snapshot` / `compaction` touch only `SCN#*`, `MODEL`
+    and (import) `JOB#*`; the garbage collector only reads.
+  - **No role may hold `dynamodb:Scan`.** A scan has no leading key and so
+    bypasses the condition. A synth test asserts that no statement grants it.
+  - **The audit trail is write-protected from the API.** Only the projection
+    consumer can write `AUDIT#*` and `MODELLOG`, so the API cannot forge or
+    erase history.
+  - **No application function can delete from the data bucket.** Only the
+    garbage collector can (SP §7.2). The bucket is versioned, so even its
+    deletes can be undone for 7 days.
 - **`api` environment variables**, validated at startup:
-  - `DB_HOST`, `DB_NAME`, `DB_USER` (IAM authentication). Locally,
-    `DATABASE_URL` is used instead.
+  - `LOG_TABLE_NAME`, `DATA_BUCKET`, `IMPORTS_BUCKET`, and `SNAPSHOTS_BUCKET`
+    (where compaction request markers go). Locally the in-memory stores need
+    none of them.
   - `AUTH_MODE` (`session` | `dev`). `dev` is refused when
     `NODE_ENV=production`.
   - `SESSION_PUBLIC_KEY`, `ORIGIN_VERIFY_SECRET`, `APP_ORIGIN`.
-  - `IMPORT_BUCKET`, `SNAPSHOT_BUCKET`, `CUBE_MAX_SCENARIOS`,
-    `SPREAD_MAX_LEAF_CELLS`.
+  - `CUBE_MAX_SCENARIOS`, `SPREAD_MAX_LEAF_CELLS`.
 - **`auth` environment variables:**
   - `GOOGLE_SECRET_ARN`, `SESSION_KEY_SECRET_ARN`.
   - `ACCESS_PARAMETER_PATH`. Locally, the `ALLOWED_EMAILS` and
     `ADMIN_EMAILS` env vars are used instead.
   - `APP_ORIGIN`.
-- Structured logs never contain cell values. `edit_operation` is the value
-  audit trail. Model changes are logged with the user and a diff summary.
+- Structured logs never contain cell values. The log's audit rows are the value
+  audit trail. Model changes are logged with the user and a diff summary
+  (the change record on `MODEL/HEAD`, projected to `MODELLOG`).
 
 ---
 
 ## 15. Hosting and deployment (AWS, serverless)
 
-> **Planned change (#141, #150–#153):** the hosting below loses the VPC,
-> Aurora, the migrate Lambda and AWS Backup. It gains a DynamoDB table and a
-> versioned data bucket per environment, a stream consumer, a blob garbage
-> collector and a daily DR bundle in us-east-1. Each subsection that changes
-> carries its own note. [design](storage-consistency-protocol.md) §7, §18,
-> §19.
-
 **Design goal: no compute charges while the app is idle.** When nobody is
 using DemandPro, the only charges are storage and a few fixed per-resource
-fees, about USD 2–4 per environment per month (§15.6). Everything that
-bills by the hour is excluded: NAT gateways, interface VPC endpoints, load
-balancers, RDS Proxy, provisioned databases, containers, and (by default)
+fees, about USD 1.5–2.5 per environment per month (§15.6). Everything that
+bills by the hour is excluded: NAT gateways, interface endpoints, load
+balancers, provisioned databases and tables, containers, and (by default)
 WAF.
 
 ### 15.1 Architecture
 
-> **Planned change (#152, #153):** every Lambda runs outside the VPC (accepted
-> 2026-12-20) and reaches DynamoDB and S3 through their public endpoints, so
-> `NetworkStack` and the S3 gateway endpoint go. Three Lambdas are added: the
-> audit projection consumer (#147), the garbage collector (#150) and the DR
-> bundle job (#151). The migrate Lambda goes.
-> [design](storage-consistency-protocol.md) §18.1.
-
 ```
 Browser ──HTTPS──▶ CloudFront  (demandpro.rpillai.dev; ACM cert in us-east-1)
                      │  /*       → S3 web bucket (Origin Access Control; SPA assets)
-                     │  /auth/*  → API Gateway HTTP API → auth Lambda    (outside VPC)
-                     │  /api/*   → API Gateway HTTP API → api Lambda     (inside VPC)
+                     │  /auth/*  → API Gateway HTTP API → auth Lambda
+                     │  /api/*   → API Gateway HTTP API → api Lambda
                      ▼
- auth Lambda ──▶ Google OAuth (internet) · SSM allowlists · Secrets Manager
- api Lambda  ──▶ Aurora Serverless v2 PostgreSQL 16 (scales to 0 ACU, auto-pause)
-             └─▶ S3 via gateway endpoint (free): cube snapshots, import files
- import Lambda   (in VPC) ◀── S3 ObjectCreated on imports/
- snapshot Lambda (in VPC) ◀── S3 ObjectCreated on snapshot-requests/
- migrate Lambda  (in VPC) ◀── invoked by the deploy pipeline
+ auth Lambda  ──▶ Google OAuth (internet) · SSM allowlists · Secrets Manager
+ api Lambda   ──▶ DynamoDB log table (on demand): scenario logs, model head,
+              │   audit, import jobs
+              └─▶ S3 data bucket: model documents, bases, large deltas
+ import Lambda      ◀── S3 ObjectCreated on imports/
+ compaction Lambda  ◀── S3 ObjectCreated on compaction-requests/
+ snapshot Lambda    ◀── S3 ObjectCreated on snapshot-requests/ (legacy markers)
+ projection Lambda  ◀── DynamoDB Streams of the log table
+ gc Lambda          ◀── once a day: retires and deletes unreferenced blobs
+ dr-bundle          ◀── once a day: Step Functions + Lambda, copy to us-east-1
 ```
+
+Every Lambda runs **outside any VPC** and reaches DynamoDB and S3 through
+their public endpoints (accepted 2026-12-20, SP §18). There is no Network
+stack.
 
 | Component | Service | Charge while idle |
 |---|---|---|
 | Web assets | S3 + CloudFront | ~0. Charged per request and per GB served. |
 | API routing | API Gateway HTTP API | 0. USD 1.00 per million requests. |
 | Compute | Lambda (Node.js 22, ARM64) | 0 |
-| Database | Aurora Serverless v2 PostgreSQL 16, **min 0 ACU**, auto-pause after 10 min without connections | Storage and backup only |
-| Cube snapshots, imports | S3 | Storage only |
-| Secrets | Secrets Manager (Google client, session signing key, RDS-managed master) | USD 0.40 per secret |
+| Data | DynamoDB, one **on-demand** table per environment (`demandpro-<env>-log`): TTL on `ttl`, a `NEW_IMAGE` stream, point-in-time recovery | Storage only |
+| Blobs, imports | S3: the data bucket (model documents, bases, large deltas; versioned), imports, and request markers | Storage only |
+| Secrets | Secrets Manager (Google client, session signing key, origin-verify header) | USD 0.40 per secret |
 | Access lists | SSM Parameter Store (standard tier) | 0 |
 | DNS | Route 53 hosted zone | USD 0.50 per zone |
 | Logs and metrics | CloudWatch Logs with Embedded Metric Format | Per GB ingested; ~0 while idle |
 
+**Lambdas** (`DemandProFunction`, one `live` alias each):
+
+| Lambda | Started by | Purpose |
+|---|---|---|
+| `api` | API Gateway (`/api/*`) | The Fastify app (§8) |
+| `auth` | API Gateway (`/auth/*`) | Google sign-in (§15.4) |
+| `import` | S3 `ObjectCreated` on `imports/` | Import jobs (§5) |
+| `compaction` | S3 `ObjectCreated` on `compaction-requests/` | Folds a scenario's log into a new base (§6.4) |
+| `snapshot` | S3 `ObjectCreated` on `snapshot-requests/` | Compacts the scenario a legacy marker names. Cube snapshots no longer exist. |
+| `projection` | DynamoDB Streams | Writes the `AUDIT#` and `MODELLOG` items (§8.5) |
+| `gc` | EventBridge, daily | Blob garbage collection (SP §7.2) |
+| `dr-bundle` | Step Functions, daily | Steps of the DR bundle (§15.11) |
+
 **Network:**
-- A VPC across 2 AZs with **private isolated subnets only**: no NAT
-  gateway and no interface endpoints.
-- In-VPC Lambdas reach S3 through the free **gateway endpoint**, and reach
-  Aurora directly.
-- Lambdas in the VPC never call other AWS APIs. Tokens for database IAM
-  authentication and presigned S3 URLs are signed locally with the
-  function's credentials, so no network call is needed.
+- No VPC, no NAT gateway, no interface endpoints. Nothing in the design needs
+  one: every call is to a public AWS endpoint, over TLS and signed with the
+  function's IAM role.
+- Presigned S3 URLs are signed locally with the function's credentials.
 - Anything that needs the internet or other AWS APIs (Google OAuth, SSM,
-  Secrets Manager) lives in the auth Lambda, which runs outside the VPC.
+  Secrets Manager) lives in the `auth` Lambda, as before.
+- The old VPC added nothing measurable to a cold start (init 104 ms outside
+  against 112 ms inside at p50, SP §18.2), so leaving it saves complexity, not
+  time. Access control is by IAM: see §14.
 
 ### 15.2 How the application runs on Lambda
-
-> **Planned change (#146, #148, #152):** snapshots and catch-up from Postgres
-> become bases and catch-up from the log. Migrations are replaced by a format
-> number on every stored object and two-step releases: the first release reads
-> the new format, the second writes it.
-> [design](storage-consistency-protocol.md) §5, §18.5.
 
 - **One codebase.** The API stays a Fastify app. `@fastify/aws-lambda`
   adapts it to Lambda, and the same app runs as a plain HTTP server
   locally.
 - **Cube cache per Lambda instance.** Every warm `api` instance holds its own
-  copy of the cube (§6.3). Postgres stays the only source of truth, so any
-  number of concurrent instances is safe:
-  - Every committed value change stamps the affected rows with
-    `planning_value.version = <new scenario_version>`.
-  - On each request, the instance reads `scenario_version`, one indexed
-    row. If it is behind, it applies the changed rows
-    `WHERE scenario_id = $1 AND version > $local`, using the index
-    `(scenario_id, version)`.
-  - An edit takes the per-scenario advisory lock and **catches up inside the
-    lock** before it checks `expectedValue` and computes the spread. This
-    means conflicts and spreads are always computed on current data.
-  - If `model_version` has changed, the instance reloads the cube.
-- **Cold start from an S3 snapshot.** Rebuilding a cube from tens of
-  millions of Postgres rows on every cold start would be too slow.
-  - Each (cube, scenario) has a **binary snapshot** in S3, stored at
-    `snapshots/<cube>/<scenario>/<modelVersion>-<scenarioVersion>.bin` with
-    a `latest.json` pointer.
-  - The snapshot holds a header (versions, intersection order, week index)
-    and one gzip (level 1) `Float64Array` per measure.
-  - On cold start, the instance downloads the latest snapshot and then
-    catches up from Postgres.
-  - **Who writes snapshots:**
-    - The import Lambda and model changes write a fresh snapshot after they
-      commit.
+  replica of each scenario's cube (§6.3). The log in DynamoDB, with the S3
+  blobs it names, stays the only source of truth, so any number of concurrent
+  instances is safe (the protocol is in §6.4):
+  - Every committed change is a log entry at the next version. The newest
+    entry is the scenario's version.
+  - On each request, the instance reads the log tail (one strongly consistent
+    query). If it is behind, it applies the entries after its version, in
+    pages of 100, fetching their blobs first.
+  - An edit syncs to the tail, checks `expectedValue` and computes the spread
+    on that state, then commits with a conditional put on the next version.
+    A lost race replans on the state that now includes the winner, so
+    conflicts and spreads are always computed on current data.
+  - If the model version has changed, the replica **rebases** onto the new
+    model document (§6.4) instead of reloading from scratch.
+- **Cold start from a base.** Rebuilding a cube from the whole log on every
+  cold start would be too slow.
+  - Each scenario has a **base**: its whole state at one version, in S3 at
+    `bases/<scenario>/<epoch>-<version>-<writeId>.bin`. The item
+    `SCN#<scenario>` / `BASE` points at the latest one.
+  - A base is a manifest plus the per-cube snapshot format: a header (row ids,
+    week ids, measure ids, intersection order), one gzip (level 1)
+    `Float64Array` per measure, the holds, and the value-count section (§4.3).
+  - On cold start, the instance reads the model document and the base pointer,
+    downloads the base, and applies the entries after it. About 1.5 s for a
+    base at the scale target (SP §15.4).
+  - **Who writes bases:**
+    - The `compaction` Lambda folds a scenario's log into a new base. It
+      advances the base pointer (forward only) and sets a 3-day TTL on the
+      entries below the base. The newest entry always stays.
     - An `api` instance whose catch-up applied more than 100k cells drops a
-      small marker object into `snapshot-requests/`. The S3 event starts the
-      snapshot Lambda, so no Lambda-invoke endpoint is needed.
-    - Writes use S3 conditional puts (`If-None-Match`), so concurrent
-      writers cannot clobber each other.
-  - **Retention:** an S3 lifecycle rule keeps snapshots for 7 days. Snapshots
-    are disposable and can always be rebuilt from Postgres.
-- **Database connections:**
-  - Each instance uses a `pg` pool with a maximum of 2 connections and a
-    30-second `idleTimeoutMillis`. Idle Lambdas therefore release their
-    connections, which lets Aurora pause.
-  - Connections use IAM database authentication, a short-lived token
-    signed locally, and require TLS.
-- **No timers.** No scheduled jobs touch the database. A schedule would keep
-  waking Aurora and defeat scaling to zero.
+      small marker object under `compaction-requests/`, at most once a minute.
+      The S3 event starts the `compaction` Lambda, so no Lambda-invoke
+      endpoint is needed. Markers for the same scenario collapse into one
+      compaction.
+    - Large imports and scenario copies write their base themselves.
+    - Writes use S3 conditional puts (`If-None-Match`) under a fresh `writeId`,
+      so concurrent writers cannot clobber each other and a key is never
+      reused, even after a point-in-time restore of the table.
+  - **Retention and garbage collection:** unlike the old snapshots, bases
+    and large deltas hold unique data. They are never expired by a lifecycle
+    rule. The daily `gc` Lambda tags a blob nothing references, and deletes it
+    only 16 days after it was retired (the 14-day restore window plus 2 days of
+    margin). The bucket is versioned and keeps noncurrent versions 7 days
+    (SP §7.2).
+- **No connections.** There are no connection pools to size or release. The
+  Lambdas call DynamoDB and S3 over HTTPS with their IAM roles.
+- **Timers.** Two daily schedules exist (the `gc` Lambda and the DR bundle,
+  §15.11). Both touch only storage that bills by use, so neither costs
+  anything noticeable while the app is idle, and the DR bundle skips a day on
+  which nothing changed.
 - **Imports:**
   1. The browser uploads with a presigned PUT to `imports/<jobId>/<file>.csv`.
   2. The S3 event starts the import Lambda.
-  3. The Lambda streams the file from S3 into `COPY`, runs the import
-     service (§5), writes a snapshot, and records progress in `import_job`.
+  3. The Lambda claims the job with a lease, validates the file in memory
+     against the model document, applies members and intersections as a model
+     change, and commits values as one `base` entry per scenario (§5). It
+     records progress per scenario on the job item.
   4. The UI polls `GET /admin/imports/:id`.
 
-  The import Lambda can run for at most 15 minutes. Very large value files,
-  over about 10M rows, must be split into several files. The importer
-  reports this limit before starting.
-- **Migrations** run in the `migrate` Lambda (`pnpm db:migrate` bundled),
-  which the pipeline invokes before it shifts traffic.
+  The import Lambda can run for at most 15 minutes, and the upload is capped at
+  500 MB (§8.1). The importer checks the file size before it starts and reports
+  the limit, asking for very large value files to be split. A timeout is
+  resumable, because each scenario commits separately. The storage design
+  itself has room beyond that cap: a 6 GB file (about 10M lines) took about
+  6.5 minutes of the 15 in the estimate of SP §15.3.
+- **Format numbers replace migrations.** The stores have no shared schema:
+  every log entry, base and model document is written whole by one version of
+  the code.
+  - **Every stored object carries a `format` number.** A reader accepts the
+    current format and the one before it, and refuses anything else with a
+    clear error.
+  - **A new format ships in two releases.** The first reads both formats and
+    still writes the old one. The second, deployed only once the first is live
+    everywhere, writes the new one. Rolling back the second release is then
+    always safe, because the first reads what it wrote.
+  - **Old formats retire on their own.** Compaction rewrites bases, the next
+    model change rewrites the document, and entries below a base expire after
+    3 days.
+  - Exceptional backfills run as a one-off invocation of the import or
+    compaction Lambda, never as a pipeline step.
 
-### 15.3 Cold starts: the "waking up" experience
+### 15.3 Cold starts: the "loading" experience
 
-> **Planned change (#152):** there is no Aurora resume. A cold request costs
-> the Lambda init, the model document and one base: about 2 s at the scale
-> target, against a measured 22 s typical Aurora wake in prod (78 s worst).
-> The web shows "Loading" instead of "Waking up".
-> [design](storage-consistency-protocol.md) §18.2.
-
-The first request after an idle period goes through these steps:
+The first request after an idle period goes through these steps. Nothing
+pauses while the app is idle, so there is nothing to resume (SP §18.2):
 
 | Step | Typical duration |
 |---|---|
-| Aurora resume from 0 ACU | ~15 s |
-| Lambda cold start, snapshot download and parse, catch-up | 1–5 s, depending on cube size |
+| Lambda init (`api`, 2,048–3,008 MB) | about 0.6 s (p50 575 ms in prod over 30 days) |
+| Model document: fetch from S3 and load | about 25 ms to fetch, a few ms to load at the scale target (SP §13.1) |
+| One scenario's base: download and decode | about 1.5 s at the scale target |
+| Catch-up on the entries after the base | Depends on edits since the last compaction; a catch-up past 100k cells requests a compaction |
+| **First request after idle** | **about 2 s** |
 | Later requests (warm) | §12 budgets apply |
 
-- `GET /api/health` returns `503 { status: "resuming" }` while the database
-  connection or cube load is still in progress.
-- The SPA shows a "Waking up DemandPro…" screen and retries with backoff
-  for up to 60 s before it shows an error with Retry.
-- Aurora pauses after **10 minutes** with no connections. The delay can be
-  set from 5 minutes to 24 hours: a longer delay costs more in exchange for
-  fewer wake-ups.
+- `GET /api/health` returns `503 { status: "resuming" }` only while a cube is
+  loading. It reads `MODEL/HEAD` (one read) and never waits for a database.
+- The SPA shows a short "Loading DemandPro…" screen and retries with backoff
+  for up to 20 s before it shows an error with Retry.
 - AWS keeps Lambda instances warm for a few minutes after use. This is not
   guaranteed, and nothing in the design depends on it.
+- The old backend made the same request take about 22 s in prod (78 s once),
+  because Aurora had to resume from zero. That wait, and the connection
+  handling that let it pause, are gone.
 
 ### 15.4 Authentication (Google, via the auth Lambda)
 
-The auth Lambda runs outside the VPC, so it can reach Google, SSM and Secrets
-Manager without any paid endpoints.
+The auth Lambda reaches Google, SSM and Secrets Manager over the public
+internet, without any paid endpoints.
 
 | Route | Behavior |
 |---|---|
@@ -1352,29 +1595,27 @@ when `NODE_ENV=production`.
 
 ### 15.5 Resource configuration
 
-> **Planned change (#141, #153):** the Aurora rows go; the table is on-demand
-> and needs no capacity settings. Reserved concurrency still caps spend, but
-> no longer has database connections to protect.
-> [design](storage-consistency-protocol.md) §18.4.
-
 | Resource | prod | dev |
 |---|---|---|
 | `api` Lambda | 3,008 MB (~1.7 vCPU), ARM64, 29 s timeout, reserved concurrency 10 | 2,048 MB, concurrency 3 |
-| `auth` Lambda | 256 MB, 10 s | same |
-| `import` Lambda | 3,008 MB, 15 min, concurrency 1 | 3,008 MB |
-| `snapshot` Lambda | 3,008 MB, 5 min, concurrency 2 | 2,048 MB |
+| `auth` Lambda | 256 MB, 10 s, concurrency 5 | 256 MB, concurrency 2 |
+| `import` Lambda | 3,008 MB, 15 min, concurrency 1 | same |
+| `compaction` Lambda | 3,008 MB, 5 min, concurrency 2 | 2,048 MB, concurrency 1 |
+| `snapshot` Lambda (legacy markers) | 3,008 MB, 5 min, concurrency 2 | 2,048 MB, concurrency 2 |
+| `projection` Lambda | 512 MB, 1 min, concurrency 2 | 512 MB, concurrency 1 |
+| `gc` Lambda | 512 MB, 15 min, concurrency 1 | same |
+| `dr-bundle` Lambda | 1,024 MB, 15 min | same |
 | API Gateway throttling | 50 rps steady, burst 100 | 20 / 40 |
-| Aurora Serverless v2 | min 0 / max 8 ACU, auto-pause 10 min, one writer | min 0 / max 2 ACU |
-| Backups | 14-day PITR, deletion protection | 1-day |
+| Log table | DynamoDB on demand, AWS-managed encryption, stream `NEW_IMAGE`, TTL on `ttl`, deletion protection | same, without deletion protection |
+| Table backups | Point-in-time recovery, 14 days | 14 days |
 | Log retention | 30 days | 7 days |
 
 - **No provisioned concurrency.** It would bill while idle.
-- **Reserved concurrency** caps both the worst-case Lambda spend and the
-  number of Aurora connections.
-- **One Aurora writer, no reader.** Aurora storage is already replicated
-  across 3 AZs. If the writer instance fails, Aurora replaces it within
-  minutes. A standby reader would double the database cost while active,
-  so it is not used in v1.
+- **Reserved concurrency** caps the worst-case Lambda spend. It also bounds
+  how many instances load a cube at once.
+- **No capacity to plan.** The table is on demand, so there are no read or
+  write units to size, and DynamoDB replicates across 3 AZs by itself. There
+  is no writer instance that can fail.
 - **Account limit: 3,008 MB per Lambda (#84).** Lambda's documented
   maximum is 10,240 MB, but this AWS account accepts at most 3,008 MB, and
   CloudFormation only rejects a larger size at deploy time. CDK synth fails
@@ -1392,18 +1633,13 @@ when `NODE_ENV=production`.
 
 ### 15.6 Cost estimate (us-west-2)
 
-> **Planned change (#152, #153):** Aurora's storage, backups and ACU-hours and
-> the RDS master secret leave the estimate. The new backend's storage, PITR
-> and DR bundle come to about USD 1.25 in a typical prod month and about USD
-> 0.10 in an idle one. [design](storage-consistency-protocol.md) §7.5, §18.4.
-
 These are list-price estimates, to be checked in the AWS Pricing Calculator.
 
 | Scenario | Estimate |
 |---|---|
-| **Idle month**, per environment: 3 secrets USD 1.20, Aurora storage and backups for a few GB ~USD 0.50, S3 under USD 0.10, plus about USD 1 of alarms in prod only. No new hosted zones: records go into the existing `rpillai.dev` zone (§15.14). | **≈ USD 1.5–3 per environment**, about USD 4 for both |
-| **Typical prod month**: 5 planners, about 4 active hours a day, 22 days. Aurora about 90 h × ~1 ACU at ~USD 0.12/ACU-hour ≈ USD 11. Lambda, API Gateway and CloudFront stay mostly within the free tier or under USD 3. | **≈ USD 15–25** |
-| Heavier use | Grows roughly linearly with active hours. The biggest variable is the ACU-hours Aurora uses while awake. |
+| **Idle month**, per environment: 3 secrets USD 1.20, the table's point-in-time recovery, live bases and the DR bucket about USD 0.10 (SP §7.5), web assets in S3 under USD 0.10, plus about USD 1 of alarms in prod only. No new hosted zones: records go into the existing `rpillai.dev` zone (§15.14). | **≈ USD 1.5–2.5 per environment**, about USD 4 for both |
+| **Typical prod month**: 5 planners, about 4 active hours a day, 22 days, about 1,000 edits a day, a table of about 0.2 GB and 3–5 scenarios with bases of about 100 MB. Storage, point-in-time recovery, blob garbage collection and the DR bundle come to about USD 1.25 (SP §7.5). Add the secrets (USD 1.20), the alarms (about USD 1) and Lambda, API Gateway and CloudFront, which stay mostly within the free tier or under USD 3. | **≈ USD 4–7** |
+| Heavier use | Grows with requests and Lambda run time, not with hours awake: nothing bills by the hour. The variable parts are Lambda GB-seconds, API Gateway requests and DynamoDB requests (one `PutItem` per edit and about 2 reads). |
 
 **Guards:**
 - **AWS Budgets** (one account):
@@ -1429,31 +1665,29 @@ WAF can be turned on later with the CDK context flag `enableWaf=true`.
 
 ### 15.8 Infrastructure as code (`infra/`)
 
-> **Planned change (#141, #151, #153):** `NetworkStack` is deleted.
-> `DataStack` loses the Aurora cluster and gains the table and the data bucket
-> (#141). `BackupStack` and `BackupVaultStack` give way to the DR bundle and
-> its bucket in us-east-1 (#151). The migrate function leaves `AppStack`, and
-> `restoredClusters` becomes `restoredTables`.
-> [design](storage-consistency-protocol.md) §18.4, §19.3.
-
 | Stack | Region | Contents |
 |---|---|---|
 | `CertStack` | us-east-1 | ACM certificate for the environment's hostname. CloudFront requires certificates in us-east-1. |
-| `NetworkStack` | us-west-2 | VPC, private isolated subnets, S3 gateway endpoint, security groups |
-| `DataStack` | us-west-2 | Aurora Serverless v2 cluster (IAM auth, AWS-managed encryption, RDS-managed master secret). S3 buckets: `web`, `imports` (30-day lifecycle), and `snapshots` (7-day lifecycle). All buckets block public access and use SSE-S3. |
-| `AppStack` | us-west-2 | Lambdas (`api`, `auth`, `import`, `snapshot`, `migrate`) with a `live` alias each, HTTP API, CloudFront distribution and OAC, Route 53 alias records, S3 event notifications, SSM access parameters (created empty and retained), secrets. The Lambdas arrive in stages (see below). |
+| `DataStack` | us-west-2 | The DynamoDB log table `demandpro-<env>-log` (on demand, TTL on `ttl`, a `NEW_IMAGE` stream, 14-day point-in-time recovery, AWS-managed encryption, deletion protection in prod). S3 buckets: `web`, `imports` (30-day lifecycle), `snapshots` (7-day lifecycle; holds only the compaction request markers) and `data` (versioned, for `models/`, `bases/` and `deltas/`; noncurrent versions expire after 7 days, current objects never expire). All buckets block public access and use SSE-S3. A context parameter `restoredTables` swaps in a table restored from a point in time (SP §7.3). |
+| `DrBucketStack` | us-east-1 | The environment's DR bucket (`demandpro-<env>-dr-<account>`), which receives the daily DR bundle (§15.11). |
+| `AppStack` | us-west-2 | Lambdas (`api`, `auth`, `import`, `snapshot`, `compaction`, `projection`, `gc`, `dr-bundle`) with a `live` alias each. HTTP API, CloudFront distribution and OAC, Route 53 alias records, S3 event notifications, the stream event source of `projection`, the daily schedules of `gc` and `dr-bundle`, SSM access parameters (created empty and retained), secrets. |
 | `ObservabilityStack` | us-west-2 | Dashboard, alarms, SNS topic, budgets |
 | `DeployAccessStack` | us-west-2 | Shared by all environments: the deploy role and the read-only diff role (§15.9). It **imports** the account's existing GitHub OIDC provider and never creates or deletes it. |
 
+There is no network stack: no VPC, subnets, gateway endpoints or security groups.
+
 **Lambdas arrive in stages.** `AppStack` defines a Lambda only once its code
-exists, so no stub handlers are ever deployed:
-- #37 adds `api` (the Fastify app behind `/api/*`) and `migrate` (a real
-  migration runner, which applies zero migrations until #11 adds the schema).
-  It also provides a shared helper that gives every Lambda a `live` alias,
-  reserved concurrency and environment-scoped IAM.
-- #39 adds `auth` and the CloudFront `/auth/*` behaviour.
-- #40 adds `import` and its S3 notification on `imports/`.
-- #43 adds `snapshot` and its S3 notification on `snapshot-requests/`.
+exists, so no stub handlers are ever deployed. Every Lambda comes from one
+helper, `DemandProFunction`, which gives it a `live` alias, reserved
+concurrency, a dedicated role and environment-scoped IAM. The Lambdas were
+added over the project:
+- `api` (the Fastify app behind `/api/*`);
+- `auth` and the CloudFront `/auth/*` behaviour;
+- `import` and its S3 notification on `imports/`;
+- `snapshot` and its S3 notification on `snapshot-requests/`, which now
+  compacts the scenario a marker names;
+- `compaction` (notification on `compaction-requests/`), `projection`,
+  `gc` and `dr-bundle`, with the log table and the data bucket.
 
 **Environment isolation in a single account:**
 - Every environment-specific stack is deployed once per environment, named
@@ -1461,43 +1695,51 @@ exists, so no stub handlers are ever deployed:
 - Every resource name starts with `demandpro-<env>-`. Parameter and secret
   paths are `/demandpro/<env>/…` and `demandpro/<env>/…`.
 - Every resource is tagged `demandpro:environment=<env>`.
-- Each environment has its own VPC, Aurora cluster, buckets, Lambdas, HTTP
-  API and CloudFront distribution. **Nothing that holds data is shared
-  between environments.**
+- Each environment has its own log table, buckets, Lambdas, HTTP API and
+  CloudFront distribution. **Nothing that holds data is shared between
+  environments.**
 - IAM grants are scoped to the environment's own resource ARNs. For
   example, a `dev` Lambda's role can never read `demandpro-prod-*` buckets,
-  prod secrets or the prod database.
-- Prod stacks have termination protection. Prod Aurora has deletion
-  protection, and prod buckets are retained on stack deletion.
+  prod secrets or the prod log table.
+- Prod stacks have termination protection. The prod log table has deletion
+  protection, and prod buckets, the table, parameters and secrets are
+  retained on stack deletion.
 - **CDK bootstrap:** the account is already bootstrapped (`CDKToolkit`) in
   us-west-2 and us-east-1; `CertStack` deploys to us-east-1. DemandPro
   reuses the existing bootstrap and doesn't re-bootstrap.
 
 - AWS-managed KMS keys are used throughout, which avoids the USD 1 per month
   charge for each customer-managed key.
-- IAM is least-privilege, within each environment:
-  - `api` can read and write `imports/*`, read `snapshots/*`, and write
-    `snapshot-requests/*`, and can `rds-db:connect` as `app_user`.
-  - `import` and `snapshot` can additionally write `snapshots/*`.
-  - `api` and `snapshot` can also list the `snapshots/` prefix (and nothing else in the
-    bucket), so S3 answers 404 instead of 403 for a snapshot that does not exist yet.
+- IAM is least-privilege, within each environment (§14, SP §18.3). The
+  statements come from one module, `infra/lib/log_access.ts`:
+  - **DynamoDB:** every statement names the environment's own table by exact
+    ARN and carries a `dynamodb:LeadingKeys` condition, so a function reaches
+    only its own partitions. No role holds `dynamodb:Scan`. Only the
+    projection consumer can write `AUDIT#*` and `MODELLOG`.
+  - **`api`** reads `bases/`, `deltas/` and `models/` and puts `deltas/` and
+    `models/` in the data bucket. It can read and write `imports/*`, and put
+    request markers under `compaction-requests/`.
+  - **`import`** reads `imports/*` and reads and puts the three blob prefixes.
+  - **`snapshot` and `compaction`** read the three blob prefixes and put
+    `bases/`.
+  - **`projection`** reads `deltas/` (large audit batches). **`gc`** lists,
+    reads, tags and deletes on the three blob prefixes and never touches an
+    item. **`dr-bundle`** reads the blob prefixes and writes the DR bucket.
+  - **No application function has `s3:DeleteObject` on the data bucket**; only
+    `gc` does.
   - Only `auth` can read the SSM access parameters and the secrets.
 
 ### 15.9 Deployment pipeline (GitHub Actions)
-
-> **Planned change (#152):** the migrate step goes, and the pipeline becomes
-> `cdk deploy`, alias shift, web upload and smoke test. Backward-compatible
-> migrations are replaced by format numbers and two-step releases.
-> [design](storage-consistency-protocol.md) §18.5.
 
 1. **PR:** typecheck, lint, tests (§13), `cdk synth`, and `cdk diff` against
    dev using the read-only diff role.
 2. **Merge to `main`, deploy to dev:** the job runs on `main` without a
    GitHub Environment, so its OIDC subject is `ref:refs/heads/main`.
    - Build the web app (Vite) and the Lambda bundles (esbuild, ARM64).
-   - `cdk deploy`.
-   - Invoke the `migrate` Lambda.
-   - Publish new Lambda versions and shift the `live` aliases.
+   - `cdk deploy`, with every alias pinned to the version it points at now, so
+     traffic does not move yet.
+   - Publish new Lambda versions and shift the `live` aliases. There is no
+     migration step: stored objects carry a format number instead (§15.2).
    - Upload the web assets to S3. Hashed files are cached as immutable;
      `index.html` is `no-cache`.
    - Invalidate `/index.html` in CloudFront.
@@ -1508,22 +1750,23 @@ exists, so no stub handlers are ever deployed:
      publishes is retained by CloudFormation, so pinning `live` never
      makes it delete a version in use (#189).
 3. **Prod:** the same build artefacts (by git SHA) are promoted from dev
-   automatically, as soon as the dev deploy, migration and smoke test have
-   passed. There is no manual approval (#90) and no staging environment
+   automatically, as soon as the dev deploy and smoke test have passed. There is no manual approval (#90) and no staging environment
    (#83).
 4. **Zero downtime:**
    - Alias shifts are atomic. Old Lambda instances drain on their own.
-   - Old and new instances can safely run side by side, because cubes are
-     version-checked caches (§15.2).
-   - Migrations must be backward-compatible (expand/contract), because old
-     code can briefly run against the new schema.
-   - A failed migration stops the pipeline before the alias shift.
+   - Old and new instances can safely run side by side, because every cube is
+     a replica of the log and the protocol of §6.4 is safe across any number
+     of instances.
+   - Old code can briefly run against data the new code wrote, so a new
+     stored format ships in two releases (§15.2): the first reads both
+     formats and writes the old one, and the second writes the new one.
 5. **Rollback:** shift the aliases back to the previous version, and restore
    the previous web assets, which are kept under their build-SHA prefix.
    Only the last 3 releases before the current one can be restored: older
    Lambda versions are deleted, and the rollback refuses such a release
-   before it moves any alias. Migrations are never rolled back
-   automatically.
+   before it moves any alias. Data is never rolled back by a rollback:
+   rolling back the second release of a format change is safe because the
+   first release reads what it wrote.
 
 **Deploy access (single account):**
 - **OIDC provider:** the account already has the GitHub OIDC provider
@@ -1554,61 +1797,94 @@ exists, so no stub handlers are ever deployed:
 
 ### 15.10 Monitoring and alarms (prod)
 
-> **Planned change (#141, #147, #150–#153):** the Aurora ACU alarm and
-> dashboard widget go. New alarms cover DynamoDB `ThrottledRequests` and
-> `SystemErrors`, the stream's `IteratorAge` (projection lag), and failures of
-> the garbage collector and the DR job.
-> [design](storage-consistency-protocol.md) §18.4.
-
 - **Alarms:**
   - Lambda error rate above 1% over 5 minutes.
   - API Gateway 5xx.
-  - Warm p95 latency above 1 s. Resume requests are excluded using a
-    metric dimension.
+  - Warm p95 latency above 1 s. Requests served while a cube loads are
+    excluded using a metric dimension.
   - Any Lambda throttle, meaning the concurrency cap was hit.
   - Import failures.
-  - Aurora at max ACU for 15 minutes.
+  - DynamoDB `ThrottledRequests` and `SystemErrors` on the log table.
+  - The projection lag: the stream's `IteratorAge` above 5 minutes, which
+    means the audit trail and history trail the table.
   - Budget threshold reached.
 - **Dashboard:**
   - Requests and latency.
   - Cold starts (`InitDuration`).
-  - Snapshot load time.
+  - Base load time.
   - Catch-up rows per request.
-  - Aurora ACU utilization and pause/resume events.
   - Spread durations.
+  - The log table's throttled requests.
 - **How metrics are emitted:** all custom metrics are written with CloudWatch
-  Embedded Metric Format through the logs. That way, in-VPC Lambdas never
-  need a CloudWatch API endpoint.
+  Embedded Metric Format through the logs, so no function needs a CloudWatch
+  API call.
 
 ### 15.11 Backup and disaster recovery
 
-> **Planned change (#151):** point-in-time recovery on the table keeps the
-> 5-minute RPO; a restore goes into a new table, followed by a reference
-> check. A daily, self-checking DR bundle in us-east-1 replaces the AWS Backup
-> copy, with an RPO of up to 24 hours for the loss of the region.
-> [design](storage-consistency-protocol.md) §7.3, §7.4; `dr-runbook.md` is
-> rewritten in #151.
+- **RPO:** 5 minutes, using point-in-time recovery (PITR) of the log table.
+  The restore window is 14 days.
+- **RTO:** 2 hours. `RestoreTableToPointInTime` creates a new table, and
+  takes at least 20 minutes whatever the size. Then re-apply what a restore
+  does not carry over (TTL, the stream, PITR, deletion protection, tags),
+  run the read-only **reference check** (every base pointer and entry names a
+  blob that exists), and point `DataStack` at the new table with the
+  `restoredTables` context parameter. Every Lambda instance starts cold, so no
+  cube from the old timeline survives. No S3 action is needed. The audit
+  trail is in the same table, so it is restored to the same moment as the
+  values, and edits after that moment are lost together with their audit
+  rows. The steps are in `design/dr-runbook.md`.
+- **Blobs survive a restore.** S3 now holds unique data: bases and large
+  deltas exist nowhere else. A blob is therefore never deleted by a lifecycle
+  rule. The daily `gc` Lambda records when a blob stopped being referenced
+  and deletes it only 16 days later (the 14-day window plus 2 days of margin),
+  so a table restored to any moment inside the window finds every blob it
+  names (SP §7.2). The data bucket is versioned, and a mistaken delete can be
+  undone for 7 days.
+- **Keys are unique per write.** A restore reuses versions, so a blob key
+  carries a fresh `writeId` and never just a version (SP §7.3).
+- **Second region:** a **daily DR bundle** in `us-east-1`, built by a Step
+  Functions state machine (`demandpro-<env>-dr-bundle`, about 10:23 UTC) in
+  every environment:
+  1. Skip the day if no scenario tail and no model head moved.
+  2. Export the table to the DR bucket (`ExportTableToPointInTime`, which uses
+     no table capacity).
+  3. Copy every blob the export references that is not yet there. Keys are
+     immutable, so the copy is incremental.
+  4. Write `bundles/<T>/manifest.json` **last**. A bundle without a manifest is
+     incomplete and is never restored.
+  5. Keep the last 7 bundles.
 
-- **RPO:** 5 minutes, using Aurora point-in-time recovery.
-- **RTO:** 2 hours. Restore the cluster to a point in time, then point
-  `DataStack` at it with a context parameter.
-- **Second region:** AWS Backup copies a daily prod cluster snapshot to
-  `us-east-1`. This is charged for storage only and stays within the US.
-  us-east-1 is already used for the CloudFront certificates, so the app
-  only ever deploys to us-west-2 and us-east-1.
-- Cube snapshots in S3 hold no unique data and are never backed up.
+  A region-loss restore imports the newest complete bundle into a new table in
+  `us-east-1`, deploys the stacks there and runs the reference check. The RPO
+  is up to 24 hours, as before. The RTO is bounded by deploying the whole app
+  in a new region, including the identity and secrets setup of §15.4. The
+  copy stays within the US. us-east-1 is already used for the CloudFront
+  certificates, so the app only ever deploys to us-west-2 and us-east-1.
+- **Cost** (SP §7.5): the storage-side items of a typical prod month, point-in-time
+  recovery, blobs kept for 16 days, the DR export and the DR bucket,
+  come to about USD 1.25 (about USD 0.10 in an idle month). A restore costs
+  USD 0.15 per GB, about 3 cents here.
 
 ### 15.12 Local development
 
-> **Planned change (#153):** `pnpm db:up` already starts DynamoDB Local next
-> to Postgres (added with the research, #133); Postgres leaves Docker Compose
-> in #153. [design](storage-consistency-protocol.md) §17.
+`pnpm dev` runs the Fastify API as a plain HTTP server on in-memory stores
+(the log, the blob store, the audit trail, reasons and import jobs) and seeds
+the demo model when it starts (about 400,000 values from
+`tools/datagen/fixtures/small`, a few seconds), so there is nothing to
+install and nothing to migrate. The data is gone when the server stops.
+`DEMANDPRO_SEED=off` starts it empty. Vite proxies `/api` and `/auth` to the
+API, and `AUTH_MODE=dev` uses a fixed user. Imports go through a local upload
+endpoint (`PUT /api/admin/imports/:id/upload`), which runs the same import
+service the Lambda uses.
 
-`docker compose up` starts Postgres. `pnpm dev` runs the Fastify API as a
-normal HTTP server, with snapshots on the local disk instead of S3, and Vite
-proxies `/api` and `/auth` to it. `AUTH_MODE=dev` uses a fixed user. Imports
-go through a local upload endpoint, which runs the same import service the
-Lambda uses.
+`pnpm db:up` starts **DynamoDB Local** (`amazon/dynamodb-local`, host port
+8001, data in a Docker volume) with Docker Compose, for the store contract
+tests (§13). They start a container of their own when it is not running,
+and skip when Docker is not available. `pnpm db:seed` seeds a deployed
+environment instead: set `LOG_TABLE_NAME`, `DATA_BUCKET` and AWS credentials.
+DynamoDB Local matches AWS for conditional writes, 100-item transactions,
+strongly consistent queries and pagination. It has no point-in-time recovery,
+exports, IAM or throttling, and it never deletes expired items.
 
 ### 15.13 Google sign-in configuration
 
@@ -1681,18 +1957,24 @@ same AWS account that DemandPro deploys to. All environments use it directly.
 
 ## 16. Delivery plan and issues
 
-> **Planned change:** the move to S3 + DynamoDB is tracked separately in
-> #140–#155, in this order: adapters and infrastructure (#140, #141), the
-> model document and model changes (#142–#144), reads, cells, history and
-> compaction (#145–#148), imports (#149), garbage collection and DR (#150,
-> #151), then the switch (#152), the decommission (#153), support tooling
-> (#154) and the spec rewrite (#155).
-> [design](storage-consistency-protocol.md) §19.
-
 Each item is a GitHub issue in `rakeshsasidharan/demand-pro`, created on
 2026-11-27. **Item numbers equal GitHub issue numbers (#1–#44).** Each issue
 has its own acceptance criteria and tests and is built on its own branch.
 When an issue and this list disagree, the issue is authoritative.
+
+**Later changes.** Issues 1–44 below keep their original titles, which describe
+the first backend (a relational database, a migration runner and a database
+resume). Several were later superseded by #140–#155, which moved the backend to
+a DynamoDB log plus immutable S3 blobs (see Phase 10 below):
+- #11 (schema and migrations) by #142–#144 and #147: the model document, the
+  validators and format numbers;
+- #13 and #40 (staging-table imports and the `import_job` table) by #149;
+- #37 (CDK stacks with Network and Aurora) by #141, #152 and #153;
+- #38 (the `migrate` Lambda in the pipeline) by #152;
+- #41 (AWS Backup copy) by #151;
+- #43 (cube snapshots and catch-up from the database) by #146 and #148;
+- #44 (health `resuming` on a database wake-up, `pg` idle release) by #145 and
+  #152.
 
 **Phase 0 — Foundation**
 1. `[FEATURE]` Monorepo scaffold: pnpm, TS strict, ESLint/Prettier, Vitest, CI, Docker Compose
@@ -1772,6 +2054,24 @@ When an issue and this list disagree, the issue is authoritative.
 118. `[FEATURE]` Redesign time, cube and general pages: worksheet list, admin overview, sign-in and error states
 119. `[FEATURE]` Redesign measure, worksheet and scenario admin pages
 
+**Phase 10 — S3 + DynamoDB backend** (added 2026-12, replaces the database backend)
+140. `[FEATURE]` S3 blob store adapter and format numbers on stored objects
+141. `[FEATURE]` Infrastructure for the new backend: DynamoDB table, data bucket and least-privilege roles
+142. `[FEATURE]` Model document: format, loading, indexes and validators
+143. `[FEATURE]` Model changes on the model document: dimensions, levels and members
+144. `[FEATURE]` Model changes on the model document: cubes, measures, worksheets, time and scenarios
+145. `[FEATURE]` Read service on the model document
+146. `[FEATURE]` Cell query, edit and holds on the scenario replica
+147. `[FEATURE]` Override reasons, audit projection consumer and history on DynamoDB
+148. `[FEATURE]` Compaction in the snapshot Lambda
+149. `[FEATURE]` Imports on the new stores
+150. `[FEATURE]` Blob garbage collector Lambda
+151. `[FEATURE]` Daily DR bundle in us-east-1 and the restore runbook
+152. `[FEATURE]` Switch the app to the S3 + DynamoDB backend
+153. `[FEATURE]` Decommission PostgreSQL, Aurora and the VPC
+154. `[FEATURE]` Support tooling: scenario dump to CSV and DuckDB queries over the export
+155. `[FEATURE]` Update the tech spec for the S3 + DynamoDB backend
+
 **Priorities.** Issues carry a `priority: P0`–`priority: P3` label. The issue
 routine works in priority order, then by issue number, and only on issues whose
 "blocked by" links are all closed or have an open PR to stack on.
@@ -1830,25 +2130,24 @@ before anything is deployed to prod.
 
 ## 17. Risks
 
-> **Planned change (#152):** the Aurora risks below (resume wait, connections
-> that stop it pausing, writer failure) end with the switch. The new design's
-> failure modes and how each is handled are in
-> [design](storage-consistency-protocol.md) §8.
-
 | Risk | Mitigation |
 |---|---|
-| A large aggregate spread (for example "All" × Year) touches millions of cells | Size cap, a dry-run count in the confirmation popover, and set-based `COPY` + `UPDATE` |
-| Users find proportional spread surprising on sparse or zero data | Explicit fallbacks (D1a), a confirmation that shows the leaf count, and an `edit_operation` audit |
-| Model changes invalidate live data | D16 guards, additive time regeneration, and a full cube rebuild on `model_version` |
+| A large aggregate spread (for example "All" × Year) touches millions of cells | Size cap, a dry-run count in the confirmation popover, and one delta log entry whose payload goes to S3 when it is over 64 KiB. A 500k-cell spread took 148 ms in the spike (SP §1). |
+| Users find proportional spread surprising on sparse or zero data | Explicit fallbacks (D1a), a confirmation that shows the leaf count, and an audit row on every edit |
+| Model changes invalidate live data | D16 guards (against the value-count index), additive time regeneration, and a rebase of every cube onto the new model document |
 | Mixed-rule aggregation is slow | Fast path for uniform rules, caching of the general path, benchmark gate |
 | Nested row projection is slow with large intersection sets | Intersections restricted per terminal node, memoization, incremental-splice fallback |
 | No grid handles multi-band headers or a nested tree well | Bands and tree are computed outside the grid, with a fallback custom header strip |
 | Canvas grid accessibility | Scored in the proof of concept, with RevoGrid as the alternate |
-| About 15–25 s wait for the first request after idle (Aurora resume) | "Waking up" screen with automatic retry. The auto-pause delay can be raised (for example to 1 h during business hours), trading a little cost for fewer waits. |
-| Warm Lambdas hold DB connections and stop Aurora from pausing, so costs rise | `pg` idle timeout of 30 s, plus an alarm on Aurora hours far above active usage |
-| Cube catch-up is slow after a burst of edits on another instance | Catch-up is indexed by `version`. A marker past 100k changed cells triggers a fresh snapshot. |
+| About 2 s wait for the first request after idle (Lambda init, model document and one base) | "Loading" screen with automatic retry. Nothing pauses, so there is no resume to wait for. |
+| Cube catch-up is slow after a burst of edits on another instance | Catch-up reads the log entries after the replica's version. A catch-up past 100k changed cells requests a compaction, which folds the log into a new base. |
+| Edits are held while an admin changes the model, and a crashed change blocks them | The hold is about 0.2–0.3 s for a typical change. It is bounded by the 30 s freeze lease, and clocks never decide safety, only when an abandoned freeze stops blocking. An edit that waits longer than 5 s gets a retryable `409 model_changing`. |
+| A lost or ambiguous write, or a table restored to an earlier moment, could apply an edit twice or serve the old timeline | Commit ids, read-back of every version an attempt may have landed on, blob keys that are unique per write, and cold instances after a restore. All checked by property tests that include restores (SP §4, §7.3, §9). |
+| Blobs are the only copy of values: a delete could lose data | Only the `gc` Lambda can delete, only 16 days after a blob stopped being referenced, in a versioned bucket (SP §7.2), plus the daily DR bundle in us-east-1. |
+| Audit history lags a commit by about a second, and imports into several scenarios are atomic per scenario only | Accepted (SP §11). The grid shows a user's own edit at once and the log is the complete trail. Import jobs are resumable and report each scenario. |
 | Cube outgrows Lambda memory (3,008 MB account limit, #84) | About 5–6 times headroom over the scale target. Next step: ask AWS Support to raise the limit to 10,240 MB, about 20 times headroom. Beyond that, move the cube to a container service, accepting that it bills while idle. |
-| Aurora writer instance failure | Aurora replaces the instance within minutes. Storage is replicated across 3 AZs, so no data is lost. |
+| Loss of the region | The daily DR bundle in us-east-1 (table export, referenced blobs and a manifest written last). RPO up to 24 hours (§15.11). |
+| The app functions can reach the internet, because no Lambda is in a VPC | Accepted 2026-12-20: the old VPC did not block egress either (its S3 endpoint allowed every bucket). Roles stay least-privilege per environment and per function, with no `dynamodb:Scan` (§14). |
 | Runaway traffic drives up the bill | Reserved concurrency, API Gateway throttling, Budgets alerts, and WAF available behind a flag |
 | One account for all environments: a dev mistake could reach prod | Environment-scoped IAM on resource ARNs, `demandpro-<env>-` prefixes, no shared data resources, prod termination and deletion protection, and prod deploys only from `main` after the same build passed dev (§15.8, §15.9). Splitting into separate accounts later is possible, because stacks are already parameterized by environment. |
 | CDK changes break other records in the shared `rpillai.dev` zone | The zone is referenced, never owned. The deploy role can only change records under `demandpro.rpillai.dev`. |
