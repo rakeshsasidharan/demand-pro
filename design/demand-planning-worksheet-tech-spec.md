@@ -1502,6 +1502,11 @@ exists, so no stub handlers are ever deployed:
      `index.html` is `no-cache`.
    - Invalidate `/index.html` in CloudFront.
    - Smoke test `GET /api/health` through CloudFront.
+   - Delete old Lambda versions. Each function keeps the version `live`
+     points at, the 3 versions before it, any newer ones (left by a
+     rollback) and any version another alias uses. The version CDK
+     publishes is retained by CloudFormation, so pinning `live` never
+     makes it delete a version in use (#189).
 3. **Prod:** the same build artefacts (by git SHA) are promoted from dev
    automatically, as soon as the dev deploy, migration and smoke test have
    passed. There is no manual approval (#90) and no staging environment
@@ -1515,7 +1520,10 @@ exists, so no stub handlers are ever deployed:
    - A failed migration stops the pipeline before the alias shift.
 5. **Rollback:** shift the aliases back to the previous version, and restore
    the previous web assets, which are kept under their build-SHA prefix.
-   Migrations are never rolled back automatically.
+   Only the last 3 releases before the current one can be restored: older
+   Lambda versions are deleted, and the rollback refuses such a release
+   before it moves any alias. Migrations are never rolled back
+   automatically.
 
 **Deploy access (single account):**
 - **OIDC provider:** the account already has the GitHub OIDC provider

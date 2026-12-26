@@ -181,6 +181,22 @@ describe('demandpro-github-deploy permissions', () => {
     });
   });
 
+  it('may delete published versions of DemandPro functions, never a function itself (#189)', () => {
+    const prune = sid('PruneDemandProFunctionVersions');
+    expect(prune['Action']).toBe('lambda:DeleteFunction');
+    expect(JSON.stringify(prune['Resource'])).toContain('function:demandpro-*:*');
+    const others = statements.filter(
+      (statement) => statement['Sid'] !== 'PruneDemandProFunctionVersions',
+    );
+    for (const statement of others) {
+      expect(JSON.stringify(statement['Action'])).not.toContain('lambda:DeleteFunction');
+    }
+    const manage = sid('ManageDemandProFunctions')['Action'] as string[];
+    expect(manage).toEqual(
+      expect.arrayContaining(['lambda:ListVersionsByFunction', 'lambda:ListAliases']),
+    );
+  });
+
   it('may read only the session public key parameters, to pin their version (#99)', () => {
     const statement = sid('ReadSessionPublicKeyVersion');
     expect(statement['Action']).toBe('ssm:GetParameter');

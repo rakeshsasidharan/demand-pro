@@ -112,9 +112,22 @@ export class DeployAccessStack extends Stack {
           'lambda:PublishVersion',
           'lambda:GetAlias',
           'lambda:UpdateAlias',
+          'lambda:ListVersionsByFunction',
+          'lambda:ListAliases',
         ],
         resources: [
           `arn:${this.partition}:lambda:${APP_REGION}:${this.account}:function:demandpro-*`,
+        ],
+      }),
+    );
+    // Deletes old published versions after each deploy (#189). Only version-qualified ARNs
+    // (`name:version`), so the role can never delete a function itself.
+    this.deployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'PruneDemandProFunctionVersions',
+        actions: ['lambda:DeleteFunction'],
+        resources: [
+          `arn:${this.partition}:lambda:${APP_REGION}:${this.account}:function:demandpro-*:*`,
         ],
       }),
     );
