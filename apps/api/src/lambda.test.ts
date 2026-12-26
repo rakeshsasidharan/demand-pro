@@ -13,6 +13,7 @@ vi.hoisted(() => {
 });
 
 import { RESUMING_HEADER, resetColdStartForTests } from './telemetry/emf_metrics';
+import { memoryStores } from './document_test_support';
 import { buildLambdaApp, createHandler, handler, ORIGIN_VERIFY_HEADER } from './lambda';
 
 function httpEvent(
@@ -199,11 +200,16 @@ describe('admin import endpoints in the api Lambda', () => {
       role: 'planner',
     })}`;
     try {
-      const app = buildLambdaApp(undefined, () => undefined, {
-        mode: 'session',
-        publicKeyPem: publicPem,
-        appOrigin: origin,
-      });
+      const app = buildLambdaApp(
+        undefined,
+        () => undefined,
+        {
+          mode: 'session',
+          publicKeyPem: publicPem,
+          appOrigin: origin,
+        },
+        await memoryStores(),
+      );
       for (const [method, url] of [
         ['POST', '/api/admin/imports'],
         ['GET', '/api/admin/imports/3f2b8c1e-9d4a-4b6e-8a1f-0c7d5e2a9b13'],

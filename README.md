@@ -25,11 +25,20 @@ corepack enable
 
 ```sh
 pnpm install
-pnpm db:up        # start PostgreSQL 16 on 127.0.0.1:5433 and wait until it is healthy
 pnpm dev          # API on http://127.0.0.1:3000, web on http://localhost:5173
 ```
 
-The web dev server proxies `/api` and `/auth` to the API.
+The web dev server proxies `/api` and `/auth` to the API. The API keeps its stores (the model
+document, the scenario logs, the audit trail) in memory and seeds the demo model when it starts
+(about 400,000 values from `tools/datagen/fixtures/small`, a few seconds), so there is nothing to
+install and nothing to migrate. The data is gone when the server stops. `DEMANDPRO_SEED=off`
+starts it empty, and `DEMANDPRO_SEED_DIR` seeds from another datagen fixture folder.
+
+`pnpm db:seed` seeds a deployed environment instead (dev): set `LOG_TABLE_NAME`, `DATA_BUCKET` and
+AWS credentials. It does nothing when the environment already has a model.
+
+The local PostgreSQL (`pnpm db:up`) is only needed for the tests that still use the database; it
+goes away with the decommission of PostgreSQL.
 
 Local database connection, for local use only:
 
@@ -74,23 +83,23 @@ plus one outcome per scenario:
 
 ## Scripts
 
-| Script              | What it does                                                       |
-| ------------------- | ------------------------------------------------------------------ |
-| `pnpm typecheck`    | Type-checks every project through TypeScript project references    |
-| `pnpm lint`         | ESLint across the repo; **any warning fails**                      |
-| `pnpm format`       | Formats the repo with Prettier                                     |
-| `pnpm format:check` | Fails if any file is not formatted                                 |
-| `pnpm test`         | Runs every Vitest project once                                     |
-| `pnpm test:watch`   | Runs Vitest in watch mode                                          |
-| `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)                |
-| `pnpm e2e:bench`    | Runs the browser performance budgets                               |
-| `pnpm e2e`          | Builds the web app and runs the Playwright browser tests           |
-| `pnpm build`        | Type-checks, then runs each package's `build` script               |
-| `pnpm dev`          | Runs each package's `dev` script in parallel                       |
-| `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                        |
-| `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume             |
-| `pnpm db:migrate`   | Applies the database migrations to `DATABASE_URL` (default: local) |
-| `pnpm db:seed`      | Loads the demo model into the local database                       |
+| Script              | What it does                                                        |
+| ------------------- | ------------------------------------------------------------------- |
+| `pnpm typecheck`    | Type-checks every project through TypeScript project references     |
+| `pnpm lint`         | ESLint across the repo; **any warning fails**                       |
+| `pnpm format`       | Formats the repo with Prettier                                      |
+| `pnpm format:check` | Fails if any file is not formatted                                  |
+| `pnpm test`         | Runs every Vitest project once                                      |
+| `pnpm test:watch`   | Runs Vitest in watch mode                                           |
+| `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)                 |
+| `pnpm e2e:bench`    | Runs the browser performance budgets                                |
+| `pnpm e2e`          | Builds the web app and runs the Playwright browser tests            |
+| `pnpm build`        | Type-checks, then runs each package's `build` script                |
+| `pnpm dev`          | Runs each package's `dev` script in parallel                        |
+| `pnpm db:up`        | Starts local PostgreSQL with Docker Compose                         |
+| `pnpm db:down`      | Stops local PostgreSQL; data is kept in a named volume              |
+| `pnpm db:migrate`   | Applies the database migrations to `DATABASE_URL` (default: local)  |
+| `pnpm db:seed`      | Seeds the demo model into the environment named by `LOG_TABLE_NAME` |
 
 ## Performance benchmarks
 
@@ -148,8 +157,8 @@ intersections, the maintained `is_leaf` flag, worksheet references, version rows
 raise `check_violation` (SQLSTATE 23514).
 
 - `pnpm db:up`, then `pnpm db:migrate` applies the migrations (to `DATABASE_URL`, by default the
-  compose database) and `pnpm db:seed` loads the demo model (Product/Location, Baseline scenario).
-  The seed is safe to re-run.
+  compose database). The API no longer reads this database (#152); `pnpm db:seed:postgres` still
+  loads the old demo model into it for the tests that need it.
 - After a schema change run `pnpm --filter @demandpro/api db:generate` and check the migration in.
 - The same migrations run in AWS from the `migrate` Lambda, which the deploy pipeline invokes
   before it shifts traffic. They must stay backward compatible (expand/contract). The demo seed is

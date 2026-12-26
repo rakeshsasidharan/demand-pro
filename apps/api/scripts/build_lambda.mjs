@@ -9,26 +9,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outRoot = join(root, 'dist', 'lambda');
 
 const functions = [
-  {
-    name: 'api',
-    entry: 'src/lambda.ts',
-    extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
-  },
+  { name: 'api', entry: 'src/lambda.ts', extraFiles: [] },
   { name: 'auth', entry: '../auth/src/lambda_entry.ts', extraFiles: [] },
-  {
-    name: 'import',
-    entry: 'src/import_lambda.ts',
-    extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
-  },
-  {
-    name: 'snapshot',
-    entry: 'src/snapshot_lambda.ts',
-    extraFiles: [{ from: 'certs/rds_global_bundle.pem', to: 'rds_global_bundle.pem' }],
-  },
-  { name: 'compaction', entry: 'src/compaction_lambda.ts', extraFiles: [] },
-  { name: 'projection', entry: 'src/projection_lambda.ts', extraFiles: [] },
+  { name: 'import', entry: 'src/import_lambda.ts', extraFiles: [] },
+  { name: 'snapshot', entry: 'src/snapshot_lambda.ts', extraFiles: [] },
   { name: 'dr-bundle', entry: 'src/dr_bundle_lambda.ts', extraFiles: [] },
   { name: 'gc', entry: 'src/gc_lambda.ts', extraFiles: [] },
+  { name: 'compaction', entry: 'src/compaction_lambda.ts', extraFiles: [] },
+  { name: 'projection', entry: 'src/projection_lambda.ts', extraFiles: [] },
   {
     name: 'migrate',
     entry: 'src/migrate.ts',

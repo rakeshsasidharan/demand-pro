@@ -93,7 +93,7 @@ export interface AppStackProps extends StackProps {
   readonly logAccess: LogResources;
   /** The DR bucket in us-east-1 for the daily bundle (design §7.4). */
   readonly drBucketName: string;
-  /** Names the compactor, projection consumer and garbage collector read from their environment. */
+  /** Names the Lambdas on the log read from their environment. */
   readonly logTableName: string;
   readonly dataBucketName: string;
   readonly certificate: ICertificate;
@@ -205,15 +205,6 @@ export class AppStack extends Stack {
       DB_NAME: DATABASE_NAME,
     };
     const vpcPlacement = { vpc: props.vpc, securityGroup: props.lambdaSecurityGroup };
-    // Without s3:ListBucket, S3 answers 403 instead of 404 for a missing key, so a cold start
-    // could not tell "no snapshot yet" from "access denied". Limited to the snapshots prefix.
-    const listSnapshots = new PolicyStatement({
-      sid: 'ListSnapshots',
-      actions: ['s3:ListBucket'],
-      resources: [props.snapshotsBucket.bucketArn],
-      conditions: { StringLike: { 's3:prefix': ['snapshots/*'] } },
-    });
-
     this.apiFunction = new DemandProFunction(this, 'Api', {
       environmentName: envName,
       functionName: 'api',
@@ -224,14 +215,14 @@ export class AppStack extends Stack {
       reservedConcurrency: environment.api.reservedConcurrency,
       logRetention: environment.logRetention,
       retainLogs: retain,
-      vpc: vpcPlacement,
       environment: {
-        ...databaseEnvironment,
-        DB_USER: API_DB_USER,
+        LOG_TABLE_NAME: props.logTableName,
+        DATA_BUCKET: props.dataBucketName,
         IMPORTS_BUCKET: props.importsBucket.bucketName,
+        // Compaction request markers go here (design §5.4).
         SNAPSHOTS_BUCKET: props.snapshotsBucket.bucketName,
-        // CloudFront and the Lambdas share this value. In-VPC functions cannot call Secrets
-        // Manager (there is no endpoint), so it is resolved at deploy time.
+        // CloudFront and the Lambdas share this value. It is resolved at deploy time, which
+        // saves a Secrets Manager call on every cold start.
         ORIGIN_VERIFY_SECRET: this.originVerifySecret.secretValue.unsafeUnwrap(),
         APP_ORIGIN: appOrigin,
         SESSION_PUBLIC_KEY: sessionPublicKeyReference(
@@ -240,30 +231,18 @@ export class AppStack extends Stack {
         ),
       },
       policyStatements: [
-        new PolicyStatement({
-          sid: 'DatabaseConnect',
-          actions: ['rds-db:connect'],
-          resources: [dbConnectArn(API_DB_USER)],
-        }),
         // imports/*: read and write (presigned upload targets and the import status files).
         new PolicyStatement({
           sid: 'ImportObjects',
           actions: ['s3:GetObject', 's3:PutObject', 's3:AbortMultipartUpload'],
           resources: [props.importsBucket.arnForObjects('imports/*')],
         }),
+        // A request that finds a replica far past its base asks for a compaction (design §5.4):
+        // a marker whose key names the scenario. It only creates markers.
         new PolicyStatement({
-          sid: 'ReadSnapshots',
-          actions: ['s3:GetObject'],
-          resources: [props.snapshotsBucket.arnForObjects('snapshots/*')],
-        }),
-        listSnapshots,
-        new PolicyStatement({
-          sid: 'RequestSnapshots',
+          sid: 'RequestCompaction',
           actions: ['s3:PutObject'],
-          resources: [
-            props.snapshotsBucket.arnForObjects('snapshot-requests/*'),
-            props.snapshotsBucket.arnForObjects('compaction-requests/*'),
-          ],
+          resources: [props.snapshotsBucket.arnForObjects('compaction-requests/*')],
         }),
         ...logAccessStatements('api', props.logAccess),
       ],
@@ -306,9 +285,9 @@ export class AppStack extends Stack {
       ],
     });
 
-    // Started by S3 events on `snapshot-requests/` (below). Reads the cube from Postgres as
-    // app_user and writes snapshots (tech spec §15.2, §15.8). Two at a time at most, which also
-    // bounds the Aurora connections it adds.
+    // Started by S3 events on `snapshot-requests/` (below). Cube snapshots are gone with the
+    // database: a marker now compacts the scenario it names (design §5.4), so it needs the log
+    // and the data bucket only, outside the VPC. Two at a time at most.
     this.snapshotFunction = new DemandProFunction(this, 'Snapshot', {
       environmentName: envName,
       functionName: 'snapshot',
@@ -319,26 +298,11 @@ export class AppStack extends Stack {
       pinnedLiveVersion: settings.liveVersions['snapshot'],
       logRetention: environment.logRetention,
       retainLogs: retain,
-      vpc: vpcPlacement,
       environment: {
-        ...databaseEnvironment,
-        DB_USER: API_DB_USER,
-        SNAPSHOTS_BUCKET: props.snapshotsBucket.bucketName,
+        LOG_TABLE_NAME: props.logTableName,
+        DATA_BUCKET: props.dataBucketName,
       },
-      policyStatements: [
-        new PolicyStatement({
-          sid: 'DatabaseConnect',
-          actions: ['rds-db:connect'],
-          resources: [dbConnectArn(API_DB_USER)],
-        }),
-        listSnapshots,
-        new PolicyStatement({
-          sid: 'ReadWriteSnapshots',
-          actions: ['s3:GetObject', 's3:PutObject'],
-          resources: [props.snapshotsBucket.arnForObjects('snapshots/*')],
-        }),
-        ...logAccessStatements('snapshot', props.logAccess),
-      ],
+      policyStatements: [...logAccessStatements('snapshot', props.logAccess)],
     });
     // The notification is attached to a re-imported bucket, so its configuration lives in
     // this stack and DataStack never depends on AppStack. The `live` alias is the target, so
@@ -585,8 +549,8 @@ export class AppStack extends Stack {
       ],
     });
 
-    // Runs the #13 import service when a file lands in imports/ (§15.2). One import at a
-    // time: imports take the model lock and must not multiply Aurora connections.
+    // Runs the import pipeline when a file lands in imports/ (§15.2, design §5.5). One import at
+    // a time: a model change takes the model fence and a values import commits per scenario.
     this.importFunction = new DemandProFunction(this, 'Import', {
       environmentName: envName,
       functionName: 'import',
@@ -597,18 +561,12 @@ export class AppStack extends Stack {
       reservedConcurrency: 1,
       logRetention: environment.logRetention,
       retainLogs: retain,
-      vpc: vpcPlacement,
       environment: {
-        ...databaseEnvironment,
-        DB_USER: API_DB_USER,
+        LOG_TABLE_NAME: props.logTableName,
+        DATA_BUCKET: props.dataBucketName,
         IMPORTS_BUCKET: props.importsBucket.bucketName,
       },
       policyStatements: [
-        new PolicyStatement({
-          sid: 'ImportDatabaseConnect',
-          actions: ['rds-db:connect'],
-          resources: [dbConnectArn(API_DB_USER)],
-        }),
         // The import Lambda only reads the uploaded files; the API creates them through
         // presigned URLs.
         new PolicyStatement({

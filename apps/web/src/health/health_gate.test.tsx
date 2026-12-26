@@ -66,12 +66,12 @@ describe('HealthGate', () => {
     const { calls } = renderApp({
       routes: { 'GET /api/me': json(ADMIN), 'GET /api/worksheets': json([]) },
     });
-    await waitFor(() => expect(screen.queryByText(/Waking up DemandPro/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Loading DemandPro/)).toBeNull());
     expect(calls[0]?.key).toBe('GET /api/health');
     expect(await screen.findByRole('heading', { name: /worksheets/i })).toBeInTheDocument();
   });
 
-  it('shows the waking-up screen while resuming, then the app', async () => {
+  it('shows the loading screen while resuming, then the app', async () => {
     const { client, queryClient } = app([
       json({ status: 'resuming' }, 503),
       'network',
@@ -83,10 +83,10 @@ describe('HealthGate', () => {
       </MemoryRouter>,
     );
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Waking up DemandPro…' }),
+      await screen.findByRole('heading', { level: 1, name: 'Loading DemandPro…' }),
     ).toBeInTheDocument();
     // A centred card with a spinner and the legal links under it (UI spec §10.10).
-    expect(screen.getByRole('status', { name: 'Waking up' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute(
       'href',
       '/privacy',
@@ -98,7 +98,7 @@ describe('HealthGate', () => {
     expect(
       await screen.findByRole('heading', { name: /worksheets/i }, { timeout: 3000 }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Waking up DemandPro/)).toBeNull();
+    expect(screen.queryByText(/Loading DemandPro/)).toBeNull();
   }, 15_000);
 
   it('shows an error with Retry for a real failure, and Retry checks again', async () => {

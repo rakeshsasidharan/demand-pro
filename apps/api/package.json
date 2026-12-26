@@ -17,7 +17,8 @@
     "build:lambda": "node scripts/build_lambda.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate_cli.ts",
-    "db:seed": "tsx src/db/seed/seed_cli.ts",
+    "db:seed": "tsx src/seed/seed_cli.ts",
+    "db:seed:postgres": "tsx src/db/seed/seed_cli.ts",
     "check:references": "tsx src/check_references_cli.ts",
     "support:dump": "tsx src/support/dump_scenario_cli.ts"
   },

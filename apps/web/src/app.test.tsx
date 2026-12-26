@@ -250,7 +250,7 @@ describe('errors and Retry', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
-  it('shows the waking-up screen while the server cannot be reached', async () => {
+  it('shows the loading screen while the server cannot be reached', async () => {
     const { fetchImpl } = { fetchImpl: () => Promise.reject(new TypeError('offline')) };
     vi.stubGlobal('fetch', fetchImpl);
     try {
@@ -265,7 +265,7 @@ describe('errors and Retry', () => {
       );
       // A dropped connection is what a cold start looks like, so the app waits and retries.
       expect(
-        await screen.findByRole('heading', { name: 'Waking up DemandPro…' }),
+        await screen.findByRole('heading', { name: 'Loading DemandPro…' }),
       ).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();

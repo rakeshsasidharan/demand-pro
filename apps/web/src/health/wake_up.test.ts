@@ -31,7 +31,7 @@ describe('waitUntilAwake', () => {
     expect(sleeps).toEqual([]);
   });
 
-  it('backs off exponentially up to 8 s while the backend resumes', async () => {
+  it('backs off exponentially up to 4 s while the backend loads', async () => {
     const answers: HealthStatus[] = [
       'resuming',
       'resuming',
@@ -50,11 +50,11 @@ describe('waitUntilAwake', () => {
       sleep,
       onWaiting: (ms) => waiting.push(ms),
     });
-    expect(sleeps).toEqual([1000, 2000, 4000, 8000, 8000]);
-    expect(waiting).toEqual([0, 1000, 3000, 7000, 15000]);
+    expect(sleeps).toEqual([500, 1000, 2000, 4000, 4000]);
+    expect(waiting).toEqual([0, 500, 1500, 3500, 7500]);
   });
 
-  it('gives up after 60 s with a timeout error, and the last check lands on the deadline', async () => {
+  it('gives up after 20 s with a timeout error, and the last check lands on the deadline', async () => {
     const check = vi.fn(async (): Promise<HealthStatus> => 'resuming');
     const { now, sleep, sleeps } = clock();
     const error = await waitUntilAwake({ check, signal: signal(), now, sleep }).catch(

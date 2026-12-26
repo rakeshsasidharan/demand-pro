@@ -1,6 +1,9 @@
 import type { S3Event } from 'aws-lambda';
 import { IMPORTS_PREFIX } from './object_store';
-import type { ImportRunner } from './import_runner';
+/** What the handler needs of a runner: run the job and say whether it finished. */
+export interface JobRunner {
+  run(jobId: string): Promise<{ readonly kind: 'skipped' | 'finished' }>;
+}
 
 const JOB_KEY = /^imports\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//i;
 
@@ -28,7 +31,7 @@ export function jobIdFromKey(rawKey: string): string | undefined {
  */
 export async function handleImportEvent(
   event: S3Event,
-  runner: ImportRunner,
+  runner: JobRunner,
 ): Promise<ImportHandlerResult> {
   let processed = 0;
   let skipped = 0;

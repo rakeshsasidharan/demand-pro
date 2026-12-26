@@ -86,7 +86,7 @@ const PAGES: Record<string, PageSpec> = {
   waking: {
     path: '/',
     scenario: { kind: 'backend_down' },
-    ready: (page) => page.getByRole('heading', { level: 1, name: 'Waking up DemandPro…' }),
+    ready: (page) => page.getByRole('heading', { level: 1, name: 'Loading DemandPro…' }),
   },
 };
 

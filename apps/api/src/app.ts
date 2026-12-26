@@ -17,6 +17,7 @@ import {
   OverrideService,
   overrideRoutes,
 } from './cells';
+import { registerDocumentRoutes, type DocumentStores } from './document_app';
 import { importRoutes, type ImportRoutesOptions } from './import_jobs/import_routes';
 import { adminModelRoutes, ModelService } from './model';
 import { createDatabaseHealthProbe, readRoutes, ReadService, type HealthProbe } from './read';
@@ -44,6 +45,13 @@ export interface AppDependencies {
   cubes?: CubeRegistry;
   /** Registers the admin import endpoints (tech spec §8.1). Omitted where there is no imports store. */
   imports?: ImportRoutesOptions;
+  /**
+   * The S3 + DynamoDB stores (design §2). With them the app serves every route from the model
+   * document and the scenario replicas, and `pool` is not used.
+   */
+  stores?: DocumentStores;
+  /** The import endpoints over the jobs of `stores`: everything but the jobs. */
+  documentImports?: Omit<ImportRoutesOptions, 'jobs'>;
 }
 
 /** Responses smaller than this are not worth compressing. */
@@ -63,6 +71,17 @@ export function buildApp(
   const app = Fastify(options);
   const { pool, imports } = dependencies;
   void app.register(meRoutes);
+
+  if (dependencies.stores !== undefined) {
+    registerDocumentRoutes(app, dependencies.stores, {
+      ...(dependencies.aggregators === undefined ? {} : { aggregators: dependencies.aggregators }),
+      ...(dependencies.resolveUser === undefined ? {} : { resolveUser: dependencies.resolveUser }),
+      ...(dependencies.documentImports === undefined
+        ? {}
+        : { imports: dependencies.documentImports }),
+    });
+    return app;
+  }
 
   if (pool === undefined) {
     app.get('/api/health', async (): Promise<HealthResponse> => ({ status: 'ok' }));

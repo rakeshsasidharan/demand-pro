@@ -1,15 +1,19 @@
 import { createAuthHandlerFromEnv } from '@demandpro/auth/handler';
+import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { buildApp } from './app';
 import { registerAuthorization, requireAdmin } from './auth/authorization';
 import { registerAuthRoutes } from './auth/auth_routes';
 import { loadSessionAuthOptions, registerSessionAuth } from './auth/session_auth';
-import { createLocalPool } from './db/local_database';
-import { ImportService } from './import';
-import { ImportJobRepository } from './import_jobs/import_job_repository';
-import { ImportRunner } from './import_jobs/import_runner';
+import { MemoryReasonStore } from './cells/reason_store';
+import type { DocumentStores } from './document_app';
+import { MemoryAuditStore, MemoryBlobStore, MemoryLogStore } from './event_log/memory_stores';
 import { LocalDiskObjectStore } from './import_jobs/object_store';
-import { createSnapshotStore } from './snapshot';
+import { ImportJobRunner } from './import_pipeline/import_job_runner';
+import { ImportPipeline } from './import_pipeline/import_pipeline';
+import { MemoryImportJobStore } from './import_pipeline/memory_job_store';
+import { createDocumentServices } from './document_app';
+import { seedDemoModel } from './seed/seed_model';
 
 const DEFAULT_PORT = 3000;
 const DEFAULT_HOST = '127.0.0.1';
@@ -25,31 +29,53 @@ function resolvePort(raw: string | undefined): number {
   return port;
 }
 
+// Local development keeps the stores in memory and seeds the demo model at start (design §19.2),
+// so there is nothing to install: `pnpm dev` and the data is there. It is gone when the server
+// stops. DEMANDPRO_SEED_DIR points at another datagen fixture; DEMANDPRO_SEED=off starts empty.
 const importsDirectory = process.env['IMPORTS_DIR'] ?? join(process.cwd(), '.local', 'imports');
-const pool = createLocalPool();
-const jobs = new ImportJobRepository(pool);
+const stores: DocumentStores = {
+  log: new MemoryLogStore({ initialModelVersion: 0 }),
+  blobs: new MemoryBlobStore(),
+  audit: new MemoryAuditStore(),
+  reasons: new MemoryReasonStore(),
+  jobs: new MemoryImportJobStore(),
+};
 const importStore = new LocalDiskObjectStore(importsDirectory, (key) => {
   // keys look like imports/<jobId>/<file>.csv; the local endpoint is addressed by job id.
   const jobId = key.split('/')[1] ?? '';
   return `/api/admin/imports/${jobId}/upload`;
 });
 
+if (process.env['DEMANDPRO_SEED'] !== 'off') {
+  const summary = await seedDemoModel(stores, {
+    directory:
+      process.env['DEMANDPRO_SEED_DIR'] ??
+      fileURLToPath(new URL('../../../tools/datagen/fixtures/small/', import.meta.url)),
+  });
+  console.log(
+    `Seeded the demo model: ${summary.scenarios} scenarios, ${summary.intersections} intersections, ${summary.values} values.`,
+  );
+}
+
+const services = createDocumentServices(stores);
 // Local mode: imports need an admin session (#19), which the dev sign-in below provides.
 const app = buildApp(
   { logger: true },
   {
-    pool,
-    snapshotStore: createSnapshotStore(),
-    imports: {
-      jobs,
+    stores,
+    documentImports: {
       store: importStore,
       authorize: requireAdmin,
       resolveUser: (request) => request.user?.email ?? request.sessionUser?.email ?? null,
       local: {
         store: importStore,
-        runner: new ImportRunner({
-          service: new ImportService(pool),
-          jobs,
+        runner: new ImportJobRunner({
+          jobs: stores.jobs,
+          pipeline: new ImportPipeline({
+            models: services.models,
+            scenarios: services.scenarios,
+            machine: services.machine,
+          }),
           store: importStore,
           log: (message, details) => app.log.error(details, message),
         }),

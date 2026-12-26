@@ -1,7 +1,11 @@
-/** How long the app keeps waiting for the backend to wake up (tech spec §15.3). */
-export const WAKE_UP_TIMEOUT_MS = 60_000;
-export const WAKE_UP_FIRST_DELAY_MS = 1_000;
-export const WAKE_UP_MAX_DELAY_MS = 8_000;
+/**
+ * How long the app keeps waiting for the backend to load (tech spec §15.3). A cold request now
+ * takes about 2 s (design §18.2): only a Lambda start and the load of a cube remain to wait for,
+ * with no database to resume.
+ */
+export const WAKE_UP_TIMEOUT_MS = 20_000;
+export const WAKE_UP_FIRST_DELAY_MS = 500;
+export const WAKE_UP_MAX_DELAY_MS = 4_000;
 
 export type HealthStatus = 'ok' | 'resuming';
 
@@ -47,7 +51,7 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * Waits for the backend to be ready: checks, and while it reports `resuming` checks again after
- * 1 s, 2 s, 4 s, 8 s, then every 8 s, until `timeoutMs` (60 s) have passed. Resolves when the
+ * 0.5 s, 1 s, 2 s, 4 s, then every 4 s, until `timeoutMs` (20 s) have passed. Resolves when the
  * backend says `ok`; rejects with {@link WakeUpTimeoutError} on timeout, or with whatever the
  * check throws (a real error is not retried).
  */
