@@ -37,10 +37,10 @@ describe('pinned live aliases (#38)', () => {
         api: '7',
         auth: '5',
         import: '4',
-        gc: '6',
-        'dr-bundle': '8',
         compaction: '6',
         projection: '7',
+        gc: '8',
+        'dr-bundle': '9',
         snapshot: '2',
       },
     });
@@ -50,10 +50,10 @@ describe('pinned live aliases (#38)', () => {
     expect(versions['api']).toEqual('7');
     expect(versions['auth']).toEqual('5');
     expect(versions['import']).toEqual('4');
-    expect(versions['gc']).toEqual('6');
-    expect(versions['dr-bundle']).toEqual('8');
     expect(versions['compaction']).toEqual('6');
     expect(versions['projection']).toEqual('7');
+    expect(versions['gc']).toEqual('8');
+    expect(versions['dr-bundle']).toEqual('9');
     expect(versions['snapshot']).toEqual('2');
   });
 
@@ -77,10 +77,10 @@ describe('pinned live aliases (#38)', () => {
           api: '7',
           auth: '5',
           import: '4',
-          gc: '6',
-          'dr-bundle': '8',
           compaction: '6',
           projection: '7',
+          gc: '8',
+          'dr-bundle': '9',
           snapshot: '2',
         },
       }).stacks.environments.dev.app,
