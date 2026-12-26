@@ -7,8 +7,11 @@ import type {
 import type { DimensionIndex, MeasureRow, NodePath, TimeColumn } from '@demandpro/hierarchy';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { CellCache, EditedScope, OverlapIndexes } from './cell_cache';
+import { parseTsv, formatTsv } from './clipboard';
 import { formatEditText, parseEditText } from './edit_text';
-import type { CellAddress, InteractionStore } from './interaction_store';
+import type { CellAddress, CellSelection, InteractionStore } from './interaction_store';
+import { pasteTargets, rangeAddresses, rangeOf } from './range';
+import { summariseRange, type RangeStats } from './range_stats';
 import type { WorksheetController } from './worksheet_controller';
 
 /** What the editor needs from the API. */
@@ -76,6 +79,17 @@ export interface EditConfirmation {
   /** Held leaves in scope that keep their values (D23). */
   readonly heldCount: number;
 }
+
+/** What a paste did (tech spec §10.4): applied, never sent, and refused by the server. */
+export interface PasteSummary {
+  readonly applied: number;
+  /** Values not sent: a cell that is read-only, not loaded, outside the grid, unchanged or not a number. */
+  readonly skipped: number;
+  readonly rejected: number;
+}
+
+/** The server takes at most this many edits in one request (tech spec §8.4). */
+export const MAX_EDITS_PER_REQUEST = 5000;
 
 export interface DraftError {
   readonly cell: CellAddress;
@@ -242,6 +256,176 @@ export class CellEditor {
     }
   }
 
+  /**
+   * The values of a selection as rows of cells, top to bottom and left to right: `undefined` for
+   * a cell that is not loaded yet. Member rows have no values and are not in it.
+   */
+  private selectedValues(selection: CellSelection | undefined): (number | null | undefined)[][] {
+    const model = this.options.controller.getViewModel();
+    const range = rangeOf(model, selection);
+    if (range === undefined) {
+      return [];
+    }
+    return rangeAddresses(model, range).map((row) =>
+      row.map((address) => {
+        const located = this.locate(address);
+        const key = addressKey(address);
+        const pending = this.session.getState().pending[key];
+        return pending !== undefined
+          ? pending.value
+          : located === undefined
+            ? undefined
+            : this.cached(located)?.value;
+      }),
+    );
+  }
+
+  /** The cell count and the sum of a selection, for the status bar. */
+  stats(selection: CellSelection | undefined): RangeStats | undefined {
+    const rows = this.selectedValues(selection);
+    return rows.length === 0 ? undefined : summariseRange(rows.flat());
+  }
+
+  /**
+   * The selection as tab-separated text of raw values (an empty cell is empty text), in the
+   * locale's number notation so that a paste reads it back unchanged.
+   */
+  copy(selection: CellSelection | undefined): string | undefined {
+    const rows = this.selectedValues(selection);
+    if (rows.length === 0) {
+      return undefined;
+    }
+    return formatTsv(
+      rows.map((row) => row.map((value) => formatEditText(value ?? null, this.options.locale))),
+    );
+  }
+
+  /**
+   * Pastes clipboard text with its top-left value at `anchor` (tech spec §10.4, D1e). Every
+   * value that lands on an editable, loaded cell and changes it becomes one edit; the edits go
+   * to the server in one ordered batch, top to bottom and then left to right, so each sees the
+   * result of those before it, and a parent edited before its children is spread first. The
+   * others are skipped without a request. Pasted values show at once and roll back, with the
+   * server's reason, on a rejection.
+   */
+  paste(anchor: CellAddress, text: string): Promise<PasteSummary> {
+    const matrix = parseTsv(text);
+    const model = this.options.controller.getViewModel();
+    const width = matrix.reduce((most, row) => Math.max(most, row.length), 0);
+    const targets = pasteTargets(model, anchor, matrix.length, width);
+    let skipped = 0;
+    const batch: PastedEdit[] = [];
+    matrix.forEach((values, y) => {
+      values.forEach((raw, x) => {
+        const target = targets[y]?.[x];
+        const located = target === undefined ? undefined : this.locate(target);
+        const cell = located === undefined ? undefined : this.cached(located);
+        const parsed = parseEditText(raw, this.options.locale);
+        if (
+          located === undefined ||
+          cell === undefined ||
+          !cell.meta.editable ||
+          !parsed.ok ||
+          parsed.value === cell.value
+        ) {
+          skipped += 1;
+          return;
+        }
+        batch.push({ located, value: parsed.value, expected: cell.value });
+      });
+    });
+    if (batch.length === 0) {
+      return Promise.resolve({ applied: 0, skipped, rejected: 0 });
+    }
+    this.dismissNotice();
+    const pending = { ...this.session.getState().pending };
+    for (const edit of batch) {
+      pending[addressKey(edit.located.address)] = { value: edit.value };
+    }
+    this.session.setState({ pending });
+    const run = async (): Promise<PasteSummary> => {
+      const summary = await this.sendBatch(batch);
+      return { ...summary, skipped };
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  /** Sends pasted edits in requests of at most {@link MAX_EDITS_PER_REQUEST}, in order. */
+  private async sendBatch(batch: readonly PastedEdit[]): Promise<Omit<PasteSummary, 'skipped'>> {
+    const { scenarioId } = this.options.controller.getViewModel();
+    let applied = 0;
+    let rejected = 0;
+    const settle = (edit: PastedEdit, refusal?: CellRejection): void => {
+      const key = addressKey(edit.located.address);
+      const state = this.session.getState();
+      this.session.setState({
+        pending: omit(state.pending, key),
+        rejections:
+          refusal === undefined ? state.rejections : { ...state.rejections, [key]: refusal },
+      });
+    };
+    for (let from = 0; from < batch.length; from += MAX_EDITS_PER_REQUEST) {
+      const chunk = batch.slice(from, from + MAX_EDITS_PER_REQUEST);
+      const items = chunk.map((edit) => this.editItem(edit.located, edit.value, edit.expected));
+      if (scenarioId === undefined || items.some((item) => item === undefined)) {
+        for (const edit of batch.slice(from)) {
+          settle(edit, failure(edit.value));
+        }
+        return { applied, rejected: rejected + batch.length - from };
+      }
+      let result: CellEditResult;
+      try {
+        result = await this.options.api.cellsEdit({
+          scenarioId,
+          worksheetId: this.options.worksheetId,
+          edits: items as CellEditRequest['edits'],
+        });
+      } catch {
+        // Later chunks depend on this one's result, so none of them is sent.
+        for (const edit of batch.slice(from)) {
+          settle(edit, failure(edit.value));
+        }
+        return { applied, rejected: rejected + batch.length - from };
+      }
+      const refused = new Map(result.rejected.map((entry) => [entry.index, entry]));
+      const done = new Set(result.applied.map((entry) => entry.index));
+      await this.options.cache.acknowledgeEdit(scenarioId, result.versions);
+      chunk.forEach((edit, index) => {
+        const refusal = refused.get(index);
+        if (refusal !== undefined) {
+          rejected += 1;
+          settle(edit, rejection(refusal, edit.value));
+        } else if (done.has(index)) {
+          applied += 1;
+          const scope = this.editedScope(edit.located);
+          if (scope !== undefined) {
+            this.options.cache.invalidateOverlapping(
+              scope,
+              this.options.indexes,
+              this.options.dependants,
+            );
+          }
+        } else {
+          rejected += 1;
+          settle(edit, failure(edit.value));
+        }
+      });
+      await this.options.cache.idle();
+      // The refetched values replace the optimistic ones only now, so no cell flickers.
+      for (const edit of chunk) {
+        if (this.session.getState().rejections[addressKey(edit.located.address)] === undefined) {
+          settle(edit);
+        }
+      }
+    }
+    return { applied, rejected };
+  }
+
   /** Asks the server how many leaves an aggregate edit reaches, then waits for the user. */
   private async preview(located: Located, value: number | null): Promise<void> {
     const key = addressKey(located.address);
@@ -334,12 +518,12 @@ export class CellEditor {
     });
   }
 
-  private request(
+  /** One edit of a request: the cell's members, measure and period, the new value and the expected one. */
+  private editItem(
     located: Located,
     value: number | null,
     expectedValue: number | null,
-    dryRun: boolean,
-  ): CellEditRequest | undefined {
+  ): CellEditRequest['edits'][number] | undefined {
     const { scenarioId, slicers } = this.options.controller.getViewModel();
     if (scenarioId === undefined) {
       return undefined;
@@ -349,19 +533,49 @@ export class CellEditor {
       ...Object.fromEntries(located.row.path.map((node) => [node.dimensionId, node.memberId])),
     };
     return {
+      members,
+      measureId: located.row.measureId,
+      periodId: located.column.periodId,
+      value,
+      expectedValue,
+    };
+  }
+
+  private request(
+    located: Located,
+    value: number | null,
+    expectedValue: number | null,
+    dryRun: boolean,
+  ): CellEditRequest | undefined {
+    const { scenarioId } = this.options.controller.getViewModel();
+    const edit = this.editItem(located, value, expectedValue);
+    if (scenarioId === undefined || edit === undefined) {
+      return undefined;
+    }
+    return {
       scenarioId,
       worksheetId: this.options.worksheetId,
-      edits: [
-        {
-          members,
-          measureId: located.row.measureId,
-          periodId: located.column.periodId,
-          value,
-          expectedValue,
-        },
-      ],
+      edits: [edit],
       ...(dryRun ? { dryRun: true } : {}),
     };
+  }
+
+  /** The scope a saved edit changed, for dropping the cached cells it can have changed. */
+  private editedScope(located: Located): EditedScope | undefined {
+    const { scenarioId, slicers } = this.options.controller.getViewModel();
+    return scenarioId === undefined
+      ? undefined
+      : {
+          scenarioId,
+          measureId: located.row.measureId,
+          periodId: located.column.periodId,
+          members: {
+            ...slicers,
+            ...Object.fromEntries(
+              located.row.path.map((node) => [node.dimensionId, node.memberId]),
+            ),
+          },
+        };
   }
 
   /** Sends one edit and sorts the answer into applied, rejected or failed. */
@@ -406,21 +620,7 @@ export class CellEditor {
         this.rollback(key, attempt.rejection(value));
         return;
       }
-      const { scenarioId } = this.options.controller.getViewModel();
-      const edited: EditedScope | undefined =
-        scenarioId === undefined
-          ? undefined
-          : {
-              scenarioId,
-              measureId: located.row.measureId,
-              periodId: located.column.periodId,
-              members: {
-                ...this.options.controller.getViewModel().slicers,
-                ...Object.fromEntries(
-                  located.row.path.map((node) => [node.dimensionId, node.memberId]),
-                ),
-              },
-            };
+      const edited = this.editedScope(located);
       if (edited !== undefined) {
         // Versions first, so the refetch that follows does not see its own edit as a change.
         await this.options.cache.acknowledgeEdit(edited.scenarioId, attempt.result.versions);
@@ -438,6 +638,12 @@ export class CellEditor {
     this.queue = next.catch(() => undefined);
     return next;
   }
+}
+
+interface PastedEdit {
+  readonly located: Located;
+  readonly value: number | null;
+  readonly expected: number | null;
 }
 
 type SendOutcome =

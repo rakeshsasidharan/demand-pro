@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { encodeDelta } from '../cube';
+import { countEffects } from '../event_log/value_counts';
 import { LAMBDA_MAX_BYTES, textSource, type ImportReport } from '../import';
 import {
   cellAt,
@@ -300,21 +301,33 @@ describe('value imports', () => {
       const other = harness.otherInstance();
       const outcome = await other.commit(scenario, {
         epoch: model.document.modelVersion,
-        plan: () => ({
-          payload: encodeDelta({
-            source: 'ui',
-            cubes: [
-              {
-                cubeId: cube?.id as string,
-                cells: [{ measureId: measure?.id as string, row: 0, week: 0, value: 777 }],
-                holds: [],
-              },
-            ],
-            audit: [],
-            effects: [{ measureId: measure?.id as string, intersectionId: 'any', delta: 1 }],
-          }),
-          result: undefined,
-        }),
+        plan: (state) => {
+          const loaded = state.cubes.get(cube?.id as string);
+          const measureId = measure?.id as string;
+          return {
+            payload: encodeDelta({
+              source: 'ui',
+              cubes: [
+                {
+                  cubeId: cube?.id as string,
+                  cells: [{ measureId, row: 0, week: 0, value: 777 }],
+                  holds: [],
+                },
+              ],
+              audit: [],
+              // The writer records what the edit does to the value counts (design §14.3).
+              effects: countEffects([
+                {
+                  measureId,
+                  intersectionId: loaded?.structure.rowIds[0] as string,
+                  before: loaded?.cube.baseValue(measureId, 0, 0) ?? null,
+                  after: 777,
+                },
+              ]),
+            }),
+            result: undefined,
+          };
+        },
       });
       expect(outcome.status).toBe('committed');
     };

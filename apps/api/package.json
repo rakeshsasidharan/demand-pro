@@ -19,7 +19,8 @@
     "db:migrate": "tsx src/db/migrate_cli.ts",
     "db:seed": "tsx src/seed/seed_cli.ts",
     "db:seed:postgres": "tsx src/db/seed/seed_cli.ts",
-    "check:references": "tsx src/check_references_cli.ts"
+    "check:references": "tsx src/check_references_cli.ts",
+    "support:dump": "tsx src/support/dump_scenario_cli.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1194.0",
@@ -41,6 +42,7 @@
   },
   "devDependencies": {
     "@demandpro/bench": "workspace:*",
+    "@duckdb/node-api": "2.0.1-r.2",
     "@testcontainers/postgresql": "^12.2.2",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^22.20.7",
