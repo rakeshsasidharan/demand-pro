@@ -74,6 +74,11 @@ export interface ScanOptions {
   readonly maxRanges?: number;
   /** Checked once per line; the scan stops with the signal's reason when aborted. */
   readonly signal?: AbortSignal;
+  /**
+   * Read the file as a holds file (#183): `1` marks a held cell, an empty cell leaves the hold as
+   * it is. Only editable measures can be held, and a held cell must not be in a closed period.
+   */
+  readonly holds?: boolean;
 }
 
 /** Collects the issues of one check, so checks that run after each other can be merged as today. */
@@ -166,6 +171,9 @@ export async function scanValuesFile(
   // Phase 4: intersections that do not exist, and cells given twice.
   const intersectionCheck = collector(cap);
   const duplicateCheck = collector(cap);
+  // Holds files only: markers other than 1, held cells of closed weeks, measures that cannot be held.
+  const holdCheck = collector(cap);
+  const holds = options.holds === true;
 
   let columns: string[] | undefined;
   let order: number[] = [];
@@ -361,7 +369,7 @@ export async function scanValuesFile(
   const handleRow = (text: string, start: number, end: number): void | Promise<void> => {
     const line = scanner as ValueLineScanner;
     const expected = (columns as string[]).length;
-    if (!line.scan(text, false)) {
+    if (!line.scan(text, holds)) {
       formatLog.add({ file, row, reason: line.error as string });
       return closeCurrent();
     }
@@ -399,7 +407,35 @@ export async function scanValuesFile(
     if (!weeksValid) {
       return undefined;
     }
+    if (holds) {
+      checkMarkers(line.cells);
+    }
     return resolve(text, start, end, scenarioCode, measureCode, keys);
+  };
+
+  /** A held cell is marked with 1, and is not in a closed period (D13). */
+  const checkMarkers = (cells: ArrayLike<number>): void => {
+    for (let column = 0; column < weekCodes.length; column += 1) {
+      const value = cells[column] as number;
+      if (value !== value) {
+        continue;
+      }
+      if (value !== 1) {
+        holdCheck.add({
+          file,
+          row,
+          column: weekCodes[column] as string,
+          reason: `a held cell is marked 1 and a cell that is left as it is is empty, found "${String(value)}"`,
+        });
+      } else if (closedWeeks[weekOfColumn[column] as number] === 1) {
+        holdCheck.add({
+          file,
+          row,
+          column: weekCodes[column] as string,
+          reason: `${weekCodes[column] as string} is in a closed period: its cells cannot be held`,
+        });
+      }
+    }
   };
 
   const resolve = (
@@ -435,6 +471,14 @@ export async function scanValuesFile(
           owner === undefined
             ? `unknown measure code "${measureCode}"`
             : `measure "${measureCode}" does not belong to cube "${cubeCode}"`,
+      });
+      ok = false;
+    } else if (holds && cubeMeasures[measure]?.editable !== true) {
+      holdCheck.add({
+        file,
+        row,
+        column: 'measure_code',
+        reason: `measure "${measureCode}" is read-only, so its cells cannot be held`,
       });
       ok = false;
     }
@@ -539,6 +583,7 @@ export async function scanValuesFile(
     [weekLog],
     [scenarioCheck, measureCheck, memberCheck],
     [intersectionCheck, duplicateCheck],
+    [holdCheck],
   ];
   const failing = groups.find((group) => group.some((check) => check.hasIssues));
   if (failing !== undefined) {

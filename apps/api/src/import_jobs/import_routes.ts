@@ -15,7 +15,7 @@ export interface ImportJobStarter {
   run(jobId: string): Promise<unknown>;
 }
 
-export const IMPORT_TYPES: readonly ImportType[] = ['members', 'intersections', 'values'];
+export const IMPORT_TYPES: readonly ImportType[] = ['members', 'intersections', 'values', 'holds'];
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}\.csv$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CUBE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;

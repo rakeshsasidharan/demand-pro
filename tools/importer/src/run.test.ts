@@ -13,6 +13,11 @@ describe('parseCommand', () => {
       command: { kind: 'values', cube: 'DEMAND', file: 'v.csv' },
       options: { user: 'ann', limit: 'none', maxIssues: 5 },
     });
+    expect(parseCommand(['holds', '--cube', 'DEMAND', 'h.csv']).command).toEqual({
+      kind: 'holds',
+      cube: 'DEMAND',
+      file: 'h.csv',
+    });
     expect(parseCommand(['intersections', '--cube', 'C', 'i.csv']).command).toEqual({
       kind: 'intersections',
       cube: 'C',

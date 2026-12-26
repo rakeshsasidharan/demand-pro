@@ -152,8 +152,10 @@ This writes two files in `./dump`:
   an empty cell has no value. For an override measure the cells are its overrides. It imports
   through the normal values import (admin Import page, or the importer CLI), so it can be
   loaded into another environment, and it is a readable backup.
-- `BASE_DEMAND_holds.csv`: the same layout with `1` in each held week. There is no import for
-  holds yet, so this file is for reading and comparing.
+- `BASE_DEMAND_holds.csv`: the same layout with `1` in each held week. It imports through the
+  holds import (the cube page of the admin, or `importer holds --cube <code> <file>`): `1` holds
+  the cell, an empty cell leaves its hold as it is, and a cell in a closed period or one that
+  does not exist is refused with its row number. Load the values first, then the holds.
 
 Query a dump with DuckDB:
 
