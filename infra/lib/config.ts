@@ -74,6 +74,11 @@ export interface EnvironmentConfig {
     readonly timeout: Duration;
     readonly reservedConcurrency: number;
   };
+  /** Deletes blobs nothing references any more, once a day (design §7.2). Outside the VPC. */
+  readonly gc: {
+    readonly memoryMb: number;
+    readonly timeout: Duration;
+  };
   /** The auth Lambda (§15.5): small and short, outside the VPC. */
   readonly auth: {
     readonly memoryMb: number;
@@ -100,6 +105,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     compaction: { memoryMb: 3008, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     projection: { memoryMb: 512, timeout: Duration.minutes(1), reservedConcurrency: 2 },
+    gc: { memoryMb: 512, timeout: Duration.minutes(15) },
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 5 },
     import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 50, burstLimit: 100 },
@@ -114,6 +120,7 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     compaction: { memoryMb: 2048, timeout: Duration.minutes(5), reservedConcurrency: 1 },
     projection: { memoryMb: 512, timeout: Duration.minutes(1), reservedConcurrency: 1 },
+    gc: { memoryMb: 512, timeout: Duration.minutes(15) },
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 2 },
     import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },

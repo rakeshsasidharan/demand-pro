@@ -23,7 +23,7 @@ function aliasVersions(template: Template): Record<string, unknown> {
 describe('pinned live aliases (#38)', () => {
   it('points the alias at the version CDK publishes when nothing is pinned', () => {
     const template = Template.fromStack(synthesise().stacks.environments.dev.app);
-    expect(Object.keys(template.findResources('AWS::Lambda::Version'))).toHaveLength(7);
+    expect(Object.keys(template.findResources('AWS::Lambda::Version'))).toHaveLength(8);
     for (const version of Object.values(aliasVersions(template))) {
       expect(version).toMatchObject({
         'Fn::GetAtt': [expect.stringContaining('CurrentVersion'), 'Version'],
@@ -40,6 +40,7 @@ describe('pinned live aliases (#38)', () => {
         migrate: '3',
         compaction: '6',
         projection: '7',
+        gc: '8',
         snapshot: '2',
       },
     });
@@ -52,6 +53,7 @@ describe('pinned live aliases (#38)', () => {
     expect(versions['migrate']).toEqual('3');
     expect(versions['compaction']).toEqual('6');
     expect(versions['projection']).toEqual('7');
+    expect(versions['gc']).toEqual('8');
     expect(versions['snapshot']).toEqual('2');
   });
 
@@ -59,7 +61,7 @@ describe('pinned live aliases (#38)', () => {
     const template = Template.fromStack(
       synthesise({ liveVersions: { api: '12' } }).stacks.environments.dev.app,
     );
-    expect(Object.keys(template.findResources('AWS::Lambda::Version'))).toHaveLength(6);
+    expect(Object.keys(template.findResources('AWS::Lambda::Version'))).toHaveLength(7);
     expect(aliasVersions(template)['api']).toEqual('12');
   });
 
@@ -78,6 +80,7 @@ describe('pinned live aliases (#38)', () => {
           migrate: '3',
           compaction: '6',
           projection: '7',
+          gc: '8',
           snapshot: '2',
         },
       }).stacks.environments.dev.app,

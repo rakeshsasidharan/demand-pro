@@ -195,7 +195,7 @@ describe('golden files: every accepted format is still readable', () => {
   });
 });
 
-describe('the app functions never delete objects', () => {
+describe('only the garbage collector deletes objects', () => {
   function sources(directory: string): string[] {
     return readdirSync(directory).flatMap((name) => {
       const path = join(directory, name);
@@ -206,10 +206,12 @@ describe('the app functions never delete objects', () => {
     });
   }
 
-  it('imports no DeleteObject command anywhere in the API sources', () => {
+  it('imports a DeleteObject command nowhere in the API sources but the collector store', () => {
     const offenders = sources(join(here, '..'))
       .filter((path) => /DeleteObjects?(Command|Input)\b/.test(readFileSync(path, 'utf8')))
       .map((path) => relative(join(here, '..'), path));
-    expect(offenders).toEqual([]);
+    // The garbage collector's store is the one place (design §7.2); its role is the only one
+    // with s3:DeleteObject (checked in the infra tests).
+    expect(offenders).toEqual(['event_log/s3_gc_store.ts']);
   });
 });
