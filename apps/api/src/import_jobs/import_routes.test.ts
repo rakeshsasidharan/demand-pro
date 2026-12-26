@@ -1,6 +1,6 @@
-import type { FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../app';
+import { importRoutes } from './import_routes';
 import { MemoryJobs, MemoryStore } from './test_support';
 import { LAMBDA_MAX_BYTES } from '../import';
 import { MAX_UPLOAD_BYTES } from './object_store';
@@ -14,21 +14,17 @@ beforeEach(async () => {
   allow = true;
   jobs = new MemoryJobs();
   store = new MemoryStore();
-  app = buildApp(
-    {},
-    {
-      imports: {
-        jobs,
-        store,
-        authorize: async (_request, reply) => {
-          if (!allow) {
-            await reply.code(403).send({ error: 'forbidden' });
-          }
-        },
-        resolveUser: () => 'planner@example.test',
-      },
+  app = Fastify();
+  void app.register(importRoutes, {
+    jobs,
+    store,
+    authorize: async (_request, reply) => {
+      if (!allow) {
+        await reply.code(403).send({ error: 'forbidden' });
+      }
     },
-  );
+    resolveUser: () => 'planner@example.test',
+  });
   await app.ready();
 });
 afterEach(() => app.close());

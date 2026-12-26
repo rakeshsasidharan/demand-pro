@@ -44,9 +44,7 @@ import { CallAwsService, LambdaInvoke } from 'aws-cdk-lib/aws-stepfunctions-task
 import { LambdaFunction } from 'aws-cdk-lib/aws-events-targets';
 import { StartingPosition } from 'aws-cdk-lib/aws-lambda';
 import { HttpOrigin, S3BucketOrigin } from 'aws-cdk-lib/aws-cloudfront-origins';
-import type { IVpc, ISecurityGroup } from 'aws-cdk-lib/aws-ec2';
 import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
-import type { IDatabaseCluster } from 'aws-cdk-lib/aws-rds';
 import { AaaaRecord, ARecord, HostedZone, RecordTarget } from 'aws-cdk-lib/aws-route53';
 import { CloudFrontTarget } from 'aws-cdk-lib/aws-route53-targets';
 import { Bucket, BucketPolicy, EventType, type IBucket } from 'aws-cdk-lib/aws-s3';
@@ -65,11 +63,8 @@ import {
 } from '../config';
 import { DemandProFunction } from '../constructs/demandpro_function';
 import { logAccessStatements, type LogResources } from '../log_access';
-import { DATABASE_NAME } from './data_stack';
 
 /** Database users the Lambdas connect as through IAM authentication (tech spec §15.8). */
-export const API_DB_USER = 'app_user';
-export const MIGRATE_DB_USER = 'migrator';
 
 /** Uploads under this prefix start the import Lambda. */
 export const IMPORTS_PREFIX = 'imports/';
@@ -83,9 +78,6 @@ export const ORIGIN_VERIFY_HEADER = 'X-Origin-Verify';
 export interface AppStackProps extends StackProps {
   readonly environment: EnvironmentConfig;
   readonly settings: InfraSettings;
-  readonly vpc: IVpc;
-  readonly lambdaSecurityGroup: ISecurityGroup;
-  readonly cluster: IDatabaseCluster;
   readonly webBucket: IBucket;
   readonly importsBucket: IBucket;
   readonly snapshotsBucket: IBucket;
@@ -135,7 +127,6 @@ export class AppStack extends Stack {
   public readonly httpApi: HttpApi;
   public readonly apiFunction: DemandProFunction;
   public readonly authFunction: DemandProFunction;
-  public readonly migrateFunction: DemandProFunction;
   public readonly importFunction: DemandProFunction;
   public readonly snapshotFunction: DemandProFunction;
   public readonly compactionFunction: DemandProFunction;
@@ -150,8 +141,6 @@ export class AppStack extends Stack {
     const { environment, settings } = props;
     const envName = environment.name;
     const retain = environment.protected;
-    const dbConnectArn = (user: string): string =>
-      `arn:${this.partition}:rds-db:${this.region}:${this.account}:dbuser:${props.cluster.clusterResourceIdentifier}/${user}`;
 
     // --- Secrets and access parameters ------------------------------------------------
     // Only the auth Lambda (#39) is granted access to anything under /access and to the
@@ -199,12 +188,6 @@ export class AppStack extends Stack {
     const appOrigin = `https://${environment.hostname}`;
 
     // --- Lambdas ------------------------------------------------------------------------
-    const databaseEnvironment = {
-      DB_HOST: props.cluster.clusterEndpoint.hostname,
-      DB_PORT: props.cluster.clusterEndpoint.port.toString(),
-      DB_NAME: DATABASE_NAME,
-    };
-    const vpcPlacement = { vpc: props.vpc, securityGroup: props.lambdaSecurityGroup };
     this.apiFunction = new DemandProFunction(this, 'Api', {
       environmentName: envName,
       functionName: 'api',
@@ -527,28 +510,6 @@ export class AppStack extends Stack {
       });
     }
 
-    this.migrateFunction = new DemandProFunction(this, 'Migrate', {
-      environmentName: envName,
-      functionName: 'migrate',
-      pinnedLiveVersion: settings.liveVersions['migrate'],
-      codeDirectory: join(settings.lambdaBundleDir, 'migrate'),
-      memoryMb: environment.migrate.memoryMb,
-      timeout: environment.migrate.timeout,
-      // One migration at a time, and no more than one extra Aurora connection set.
-      reservedConcurrency: 1,
-      logRetention: environment.logRetention,
-      retainLogs: retain,
-      vpc: vpcPlacement,
-      environment: { ...databaseEnvironment, DB_USER: MIGRATE_DB_USER },
-      policyStatements: [
-        new PolicyStatement({
-          sid: 'DatabaseConnect',
-          actions: ['rds-db:connect'],
-          resources: [dbConnectArn(MIGRATE_DB_USER)],
-        }),
-      ],
-    });
-
     // Runs the import pipeline when a file lands in imports/ (§15.2, design §5.5). One import at
     // a time: a model change takes the model fence and a values import commits per scenario.
     this.importFunction = new DemandProFunction(this, 'Import', {
@@ -728,9 +689,6 @@ export class AppStack extends Stack {
     });
     new CfnOutput(this, 'ImportFunctionName', {
       value: this.importFunction.function.functionName,
-    });
-    new CfnOutput(this, 'MigrateFunctionName', {
-      value: this.migrateFunction.function.functionName,
     });
     new CfnOutput(this, 'Hostname', { value: environment.hostname });
   }

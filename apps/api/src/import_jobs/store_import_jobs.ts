@@ -1,8 +1,8 @@
 import type { ImportJobStore } from '../import_pipeline/job_store';
-import type { ImportJob, ImportJobs } from './import_job_repository';
+import type { ImportJob, ImportJobs } from './import_job';
 
 /** What the import routes need of the jobs, over the job store of the log table (design §2). */
-export class StoreImportJobs implements Pick<ImportJobs, 'create' | 'get'> {
+export class StoreImportJobs implements ImportJobs {
   public constructor(private readonly store: ImportJobStore) {}
 
   public async create(input: Parameters<ImportJobs['create']>[0]): Promise<ImportJob> {

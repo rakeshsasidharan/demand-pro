@@ -1,6 +1,6 @@
 import type { CopyScenario, CreateScenario, UpdateScenario } from '@demandpro/domain';
 import { ModelConstraintError, NotFoundError } from '../model/errors';
-import type { CopyScenarioResult, ScenarioView } from '../model/scenarios';
+import type { CopyScenarioResult, ScenarioView } from '../model/service_types';
 import { allocateIds, type DocumentScenario, type ModelDocument } from './document';
 import { diffFields, unchanged, type DocumentChange } from './document_change';
 import type { LoadedModel } from './loaded_model';

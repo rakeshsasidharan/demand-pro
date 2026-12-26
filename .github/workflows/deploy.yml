@@ -81,7 +81,7 @@ jobs:
           hosted-zone-id: ${{ vars.HOSTED_ZONE_ID }}
           alert-email: ${{ vars.ALERT_EMAIL }}
 
-  # Runs only after dev deployed, migrated and passed its smoke check with the same artefacts.
+  # Runs only after dev deployed and passed its smoke check with the same artefacts.
   deploy-prod:
     name: Deploy prod
     needs: deploy-dev

@@ -16,7 +16,6 @@ const NAME_PROPERTIES: Record<string, string[]> = {
   'AWS::S3::Bucket': ['BucketName'],
   'AWS::Lambda::Function': ['FunctionName'],
   'AWS::IAM::Role': ['RoleName'],
-  'AWS::RDS::DBCluster': ['DBClusterIdentifier'],
   'AWS::SecretsManager::Secret': ['Name'],
   'AWS::SSM::Parameter': ['Name'],
   'AWS::SNS::Topic': ['TopicName'],
@@ -100,10 +99,10 @@ describe.each(ENVIRONMENT_NAMES)('%s resource naming and tags', (env) => {
     }
   });
 
-  it('tags the Lambda functions, the Aurora cluster, the buckets and the VPC', () => {
+  it('tags the Lambda functions, the buckets, the log table and the VPC', () => {
     const tag = Match.arrayWith([{ Key: ENVIRONMENT_TAG, Value: env }]);
     const app = templateFor(stacks, env, 'app');
-    for (const name of ['api', 'auth', 'import', 'migrate', 'snapshot']) {
+    for (const name of ['api', 'auth', 'import', 'snapshot']) {
       app.hasResourceProperties('AWS::Lambda::Function', {
         FunctionName: `demandpro-${env}-${name}`,
         Tags: tag,
@@ -114,8 +113,8 @@ describe.each(ENVIRONMENT_NAMES)('%s resource naming and tags', (env) => {
       Name: `demandpro/${env}/origin-verify`,
       Tags: tag,
     });
-    templateFor(stacks, env, 'data').hasResourceProperties('AWS::RDS::DBCluster', {
-      DBClusterIdentifier: `demandpro-${env}-aurora`,
+    templateFor(stacks, env, 'data').hasResourceProperties('AWS::DynamoDB::Table', {
+      TableName: `demandpro-${env}-log`,
       Tags: tag,
     });
     templateFor(stacks, env, 'data').allResourcesProperties('AWS::S3::Bucket', { Tags: tag });

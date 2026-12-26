@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import type { ImportReport } from '../import';
-import type { ImportJob, ImportJobs } from './import_job_repository';
+import type { ImportJob, ImportJobs } from './import_job';
 import type { ImportObjectStore, PresignedUpload } from './object_store';
 
 /** In-memory import jobs for tests that do not need a database. */

@@ -1,5 +1,5 @@
 import type { ImportReport, ImportType } from '../import';
-import type { ImportJobParams, ImportJobStatus } from '../import_jobs/import_job_repository';
+import type { ImportJobParams, ImportJobStatus } from '../import_jobs/import_job';
 
 /** What happened to one scenario of a value import (design §5.5: atomic per scenario). */
 export type ScenarioOutcomeStatus =

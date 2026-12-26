@@ -13,7 +13,7 @@ import {
 } from '../import';
 import { IssueLog } from '../import/report';
 import { ModelError } from '../model/errors';
-import type { Mutated } from '../model/transaction';
+import type { Mutated } from '../model/service_types';
 import type { DocumentChange } from '../model_document/document_change';
 import type { LoadedModel } from '../model_document/loaded_model';
 import {

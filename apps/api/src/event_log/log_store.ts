@@ -1,4 +1,3 @@
-import type { SnapshotStore } from '../snapshot/snapshot_store';
 import type { BasePointer, LogEntry, ModelHead } from './log_types';
 
 /**
@@ -57,25 +56,6 @@ export interface BlobStore {
    * an earlier try of this same write landed (an SDK retry after a lost response).
    */
   putIfAbsent(key: string, body: Uint8Array): Promise<boolean>;
-}
-
-/**
- * The blob store over the existing snapshot store: S3 with `If-None-Match: *` in AWS, a
- * directory locally. The S3 side of the protocol needs nothing the snapshot code lacks.
- */
-export function blobStoreOver(store: SnapshotStore): BlobStore {
-  return {
-    async get(key: string): Promise<Uint8Array | undefined> {
-      const object = await store.get(key);
-      return object === undefined ? undefined : new Uint8Array(object.body);
-    },
-    putIfAbsent(key: string, body: Uint8Array): Promise<boolean> {
-      return store.put(key, Buffer.from(body), {
-        ifAbsent: true,
-        contentType: 'application/octet-stream',
-      });
-    },
-  };
 }
 
 function padded(value: number): string {

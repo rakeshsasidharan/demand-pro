@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { LAMBDA_MAX_BYTES, type ImportType } from '../import';
-import type { ImportJob, ImportJobParams, ImportJobs } from './import_job_repository';
+import type { ImportJob, ImportJobParams, ImportJobs } from './import_job';
 import {
   importObjectKey,
   LocalDiskObjectStore,
@@ -23,7 +23,7 @@ const CUBE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 export type Authorize = (request: FastifyRequest, reply: FastifyReply) => Promise<void> | void;
 
 export interface ImportRoutesOptions {
-  readonly jobs: Pick<ImportJobs, 'create' | 'get'>;
+  readonly jobs: ImportJobs;
   readonly store: ImportObjectStore;
   /** Admin check (D12, #19). The routes never run without it. */
   readonly authorize: Authorize;

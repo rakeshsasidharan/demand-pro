@@ -1,7 +1,7 @@
 import { generateTimeMembers, validateTime, type TimeMember } from '@demandpro/calendar';
 import type { BlockingData, TimeConfiguration } from '@demandpro/domain';
 import type { ValueCounts } from '../event_log/value_counts';
-import type { TimeConfigurationResult } from '../model/time_configuration';
+import type { TimeConfigurationResult } from '../model/service_types';
 import { ModelConstraintError, ModelValidationError } from '../model/errors';
 import { allocateIds, type DocumentDimension, type MemberColumns } from './document';
 import { diffFields, unchanged, withDimension, type DocumentChange } from './document_change';

@@ -10,8 +10,8 @@ export const APP_REGION = 'us-west-2';
 /** CloudFront only accepts ACM certificates from this region. */
 export const CERT_REGION = 'us-east-1';
 /**
- * AWS Backup copies the daily prod Aurora backup here (tech spec §15.11). It reuses the
- * certificate region, which is already CDK-bootstrapped, so no other region is ever needed.
+ * The daily DR bundle is copied here (design §7.4). It reuses the certificate region, which is
+ * already CDK-bootstrapped, so no other region is ever needed.
  */
 export const DR_REGION = 'us-east-1';
 /** Every region the app deploys stacks to. The GitHub deploy role covers exactly these. */
@@ -46,10 +46,6 @@ export interface EnvironmentConfig {
     readonly memoryMb: number;
     readonly timeout: Duration;
     readonly reservedConcurrency: number;
-  };
-  readonly migrate: {
-    readonly memoryMb: number;
-    readonly timeout: Duration;
   };
   /** The import Lambda started by S3 uploads (§15.2). It may run for the full 15 minutes. */
   readonly import: {
@@ -91,15 +87,10 @@ export interface EnvironmentConfig {
     readonly reservedConcurrency: number;
   };
   readonly throttle: { readonly rateLimit: number; readonly burstLimit: number };
-  readonly aurora: {
-    readonly maxAcu: number;
-    readonly autoPause: Duration;
-    readonly backupRetention: Duration;
-  };
   readonly logRetention: RetentionDays;
   /** Monthly cost budget filtered by the `demandpro:environment` cost allocation tag (§15.6). */
   readonly budgetUsd: number;
-  /** Prod: termination protection, Aurora deletion protection and retained data. */
+  /** Prod: termination protection and retained data. */
   readonly protected: boolean;
 }
 
@@ -107,7 +98,6 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
   prod: {
     snapshot: { memoryMb: 3008, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 3008, timeout: Duration.seconds(29), reservedConcurrency: 10 },
-    migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     compaction: { memoryMb: 3008, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     projection: { memoryMb: 512, timeout: Duration.minutes(1), reservedConcurrency: 2 },
     gc: { memoryMb: 512, timeout: Duration.minutes(15) },
@@ -115,7 +105,6 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 5 },
     import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 50, burstLimit: 100 },
-    aurora: { maxAcu: 8, autoPause: Duration.minutes(10), backupRetention: Duration.days(14) },
     logRetention: RetentionDays.ONE_MONTH,
     budgetUsd: 30,
     protected: true,
@@ -123,7 +112,6 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
   dev: {
     snapshot: { memoryMb: 2048, timeout: Duration.minutes(5), reservedConcurrency: 2 },
     api: { memoryMb: 2048, timeout: Duration.seconds(29), reservedConcurrency: 3 },
-    migrate: { memoryMb: 1024, timeout: Duration.minutes(15) },
     compaction: { memoryMb: 2048, timeout: Duration.minutes(5), reservedConcurrency: 1 },
     projection: { memoryMb: 512, timeout: Duration.minutes(1), reservedConcurrency: 1 },
     gc: { memoryMb: 512, timeout: Duration.minutes(15) },
@@ -131,23 +119,11 @@ const ENVIRONMENT_SIZES: Record<EnvironmentName, Omit<EnvironmentConfig, 'name' 
     auth: { memoryMb: 256, timeout: Duration.seconds(10), reservedConcurrency: 2 },
     import: { memoryMb: 3008, timeout: Duration.minutes(15) },
     throttle: { rateLimit: 20, burstLimit: 40 },
-    aurora: { maxAcu: 2, autoPause: Duration.minutes(10), backupRetention: Duration.days(1) },
     logRetention: RetentionDays.ONE_WEEK,
     budgetUsd: 10,
     protected: false,
   },
 };
-
-/**
- * An Aurora cluster restored by hand (tech spec §15.11) that an environment's stacks should
- * use instead of the cluster `DataStack` normally creates.
- */
-export interface RestoredCluster {
-  readonly identifier: string;
-  readonly endpoint: string;
-  readonly resourceId: string;
-  readonly port: number;
-}
 
 /** Settings shared by every environment, read from CDK context or the process environment. */
 export interface InfraSettings {
@@ -187,8 +163,6 @@ export interface InfraSettings {
    * CloudFormation resolves only when the function changes for another reason.
    */
   readonly sessionKeyVersions: Partial<Record<EnvironmentName, string>>;
-  /** Disaster recovery: clusters restored by hand, by environment. Empty in normal operation. */
-  readonly restoredClusters: Partial<Record<EnvironmentName, RestoredCluster>>;
   /**
    * Disaster recovery: the log table to use instead of `demandpro-<env>-log`, by environment,
    * after a point-in-time restore into a new table (design/storage-consistency-protocol.md
@@ -242,7 +216,7 @@ export function parseLiveVersions(raw: unknown): Record<string, string> {
     try {
       value = JSON.parse(raw);
     } catch {
-      throw new Error('"liveVersions" must be valid JSON, e.g. {"api":"7","migrate":"3"}.');
+      throw new Error('"liveVersions" must be valid JSON, e.g. {"api":"7","import":"3"}.');
     }
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -258,8 +232,6 @@ export function parseLiveVersions(raw: unknown): Record<string, string> {
   }
   return result;
 }
-
-const CLUSTER_IDENTIFIER = /^[a-z][a-z0-9-]{0,62}$/;
 
 /** Parses the `sessionKeyVersions` context value, given as an object or as a JSON string. */
 export function parseSessionKeyVersions(raw: unknown): Partial<Record<EnvironmentName, string>> {
@@ -293,63 +265,11 @@ export function parseSessionKeyVersions(raw: unknown): Partial<Record<Environmen
   return result;
 }
 
-/** Parses the `restoredClusters` context value, given as an object or as a JSON string. */
-export function parseRestoredClusters(
-  raw: unknown,
-): Partial<Record<EnvironmentName, RestoredCluster>> {
-  if (raw === undefined || raw === '') {
-    return {};
-  }
-  let value: unknown = raw;
-  if (typeof raw === 'string') {
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      throw new Error('"restoredClusters" must be valid JSON, e.g. {"prod":{"identifier":"..."}}.');
-    }
-  }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error('"restoredClusters" must be an object keyed by environment name.');
-  }
-  const result: Partial<Record<EnvironmentName, RestoredCluster>> = {};
-  for (const [env, entry] of Object.entries(value)) {
-    if (!(ENVIRONMENT_NAMES as readonly string[]).includes(env)) {
-      throw new Error(`"restoredClusters" has unknown environment "${env}".`);
-    }
-    const cluster = entry as Record<string, unknown>;
-    const identifier = cluster['identifier'];
-    const endpoint = cluster['endpoint'];
-    const resourceId = cluster['resourceId'];
-    const port = cluster['port'] ?? 5432;
-    if (typeof identifier !== 'string' || !CLUSTER_IDENTIFIER.test(identifier)) {
-      throw new Error(`restoredClusters.${env}.identifier must be a valid cluster identifier.`);
-    }
-    // A restored cluster is only ever used by its own environment, so it must carry that
-    // environment's prefix: this stops one environment from pointing at another one's data.
-    if (!identifier.startsWith(namePrefix(env as EnvironmentName))) {
-      throw new Error(
-        `restoredClusters.${env}.identifier must start with "${namePrefix(env as EnvironmentName)}".`,
-      );
-    }
-    if (typeof endpoint !== 'string' || !endpoint.includes('.rds.amazonaws.com')) {
-      throw new Error(`restoredClusters.${env}.endpoint must be the cluster's RDS endpoint.`);
-    }
-    if (typeof resourceId !== 'string' || !/^cluster-[A-Z0-9]+$/.test(resourceId)) {
-      throw new Error(`restoredClusters.${env}.resourceId must look like cluster-ABC123.`);
-    }
-    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error(`restoredClusters.${env}.port must be a valid port.`);
-    }
-    result[env as EnvironmentName] = { identifier, endpoint, resourceId, port };
-  }
-  return result;
-}
-
 const TABLE_NAME = /^[A-Za-z0-9._-]{3,255}$/;
 
 /**
  * Parses the `restoredTables` context value, given as an object or as a JSON string:
- * `{"prod":"demandpro-prod-log-restored"}`. Like a restored cluster, a table must carry its own
+ * `{"prod":"demandpro-prod-log-restored"}`. A restored table must carry its own
  * environment's prefix, so one environment can never be pointed at another one's data.
  */
 export function parseRestoredTables(raw: unknown): Partial<Record<EnvironmentName, string>> {
@@ -470,7 +390,6 @@ export function loadSettings(node: Node, defaultBundleDir: string): InfraSetting
     alertEmail: readString(node, 'alertEmail', 'DEMANDPRO_ALERT_EMAIL'),
     liveVersions: parseLiveVersions(node.tryGetContext('liveVersions')),
     sessionKeyVersions: parseSessionKeyVersions(node.tryGetContext('sessionKeyVersions')),
-    restoredClusters: parseRestoredClusters(node.tryGetContext('restoredClusters')),
     restoredTables: parseRestoredTables(node.tryGetContext('restoredTables')),
   };
 }

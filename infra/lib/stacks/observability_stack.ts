@@ -31,7 +31,6 @@ export interface ObservabilityStackProps extends StackProps {
   readonly settings: InfraSettings;
   readonly apiFunctionName: string;
   readonly httpApiId: string;
-  readonly clusterIdentifier: string;
   /** Name of the DynamoDB log table (`demandpro-<env>-log`, or the restored table). */
   readonly logTableName: string;
 }
@@ -40,7 +39,7 @@ const FIVE_MINUTES = Duration.minutes(5);
 
 /**
  * Dashboard, prod alarms and the environment's cost budget (tech spec §15.6, §15.10).
- * Custom metrics come from the Lambdas as Embedded Metric Format log lines, so in-VPC
+ * Custom metrics come from the Lambdas as Embedded Metric Format log lines, so
  * functions never need a CloudWatch endpoint.
  */
 export class ObservabilityStack extends Stack {
@@ -90,26 +89,13 @@ export class ObservabilityStack extends Stack {
         statistic,
         period: FIVE_MINUTES,
       });
-    const auroraMetric = (metricName: string, statistic: string): Metric =>
-      new Metric({
-        namespace: 'AWS/RDS',
-        metricName,
-        dimensionsMap: { DBClusterIdentifier: props.clusterIdentifier },
-        statistic,
-        period: FIVE_MINUTES,
-      });
-
     const warmRequestDuration = (statistic: string): Metric =>
       custom(CUSTOM_METRICS.requestDuration, statistic, { Resuming: 'false' });
-    // Minimum, not Maximum: the alarm means Aurora stayed at max for the whole 15 minutes,
-    // so a brief spike to max inside each 5-minute window must not page anyone.
-    const acuFloor = auroraMetric('ServerlessDatabaseCapacity', 'Minimum');
-
     this.dashboard = this.buildDashboard(props, {
       custom,
       lambdaMetric,
       apiGatewayMetric,
-      auroraMetric,
+      dynamoOperations: (name) => this.dynamoOperations(props.logTableName, name),
       warmRequestDuration,
     });
 
@@ -119,7 +105,6 @@ export class ObservabilityStack extends Stack {
         lambdaMetric,
         apiGatewayMetric,
         warmRequestDuration,
-        acuFloor,
         dynamoOperations: (name) => this.dynamoOperations(props.logTableName, name),
       });
     }
@@ -135,7 +120,7 @@ export class ObservabilityStack extends Stack {
       custom: (name: string, statistic: string, dims?: Record<string, string>) => Metric;
       lambdaMetric: (name: string, statistic: string) => Metric;
       apiGatewayMetric: (name: string, statistic: string) => Metric;
-      auroraMetric: (name: string, statistic: string) => Metric;
+      dynamoOperations: (name: 'ThrottledRequests' | 'SystemErrors') => MathExpression;
       warmRequestDuration: (statistic: string) => Metric;
     },
   ): Dashboard {
@@ -145,7 +130,7 @@ export class ObservabilityStack extends Stack {
     const widgets: IWidget[][] = [
       [
         new TextWidget({
-          markdown: `# DemandPro ${environment.name}\nAurora pauses show as 0 ACU; a resume is the first non-zero point after a gap.`,
+          markdown: `# DemandPro ${environment.name}\nThe log table is on demand: the alarms watch throttled requests, system errors and the projection lag.`,
           width: 24,
           height: 2,
         }),
@@ -208,11 +193,9 @@ export class ObservabilityStack extends Stack {
       ],
       [
         new GraphWidget({
-          title: 'Aurora ACU utilisation',
+          title: 'Log table: throttled requests',
           width,
-          left: [m.auroraMetric('ServerlessDatabaseCapacity', 'Maximum')],
-          right: [m.auroraMetric('DatabaseConnections', 'Maximum')],
-          leftAnnotations: [{ value: environment.aurora.maxAcu, label: 'max ACU' }],
+          left: [m.dynamoOperations('ThrottledRequests')],
         }),
         new GraphWidget({
           title: 'Spread duration (ms)',
@@ -256,7 +239,6 @@ export class ObservabilityStack extends Stack {
       lambdaMetric: (name: string, statistic: string) => Metric;
       apiGatewayMetric: (name: string, statistic: string) => Metric;
       warmRequestDuration: (statistic: string) => Metric;
-      acuFloor: Metric;
       dynamoOperations: (name: 'ThrottledRequests' | 'SystemErrors') => MathExpression;
     },
   ): void {
@@ -302,7 +284,7 @@ export class ObservabilityStack extends Stack {
       }),
     );
 
-    // 3. Warm p95 latency above 1 s. Requests that waited for Aurora to resume carry
+    // 3. Warm p95 latency above 1 s. Requests that waited for a cube to load carry
     //    Resuming=true and are not part of this metric.
     add(
       new Alarm(this, 'WarmP95LatencyAlarm', {
@@ -343,21 +325,7 @@ export class ObservabilityStack extends Stack {
       }),
     );
 
-    // 6. Aurora at max ACU for 15 minutes.
-    add(
-      new Alarm(this, 'AuroraMaxAcuAlarm', {
-        alarmName: `${prefix}aurora-max-acu`,
-        alarmDescription: 'Aurora has been at its maximum ACU for 15 minutes',
-        metric: m.acuFloor,
-        threshold: props.environment.aurora.maxAcu,
-        evaluationPeriods: 3,
-        datapointsToAlarm: 3,
-        comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-        treatMissingData: TreatMissingData.NOT_BREACHING,
-      }),
-    );
-
-    // 7. DynamoDB: throttled requests and server errors on the log table. Both are reported per
+    // 6. DynamoDB: throttled requests and server errors on the log table. Both are reported per
     // operation, so the alarm sums the operations the app uses. The projection consumer's
     // IteratorAge (how far the audit trail trails the table) has its own alarm below.
     add(

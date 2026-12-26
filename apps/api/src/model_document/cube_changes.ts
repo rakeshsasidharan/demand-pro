@@ -6,7 +6,7 @@ import {
   type UpdateCube,
 } from '@demandpro/domain';
 import type { ValueCounts } from '../event_log/value_counts';
-import type { CubeView, GenerateIntersectionsResult } from '../model/cubes';
+import type { CubeView, GenerateIntersectionsResult } from '../model/service_types';
 import { ModelConstraintError, ModelValidationError, NotFoundError } from '../model/errors';
 import { allocateIds, type DocumentCube, type ModelDocument } from './document';
 import { diffFields, unchanged, type DocumentChange } from './document_change';

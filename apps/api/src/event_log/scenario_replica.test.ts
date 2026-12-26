@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compactScenario } from './compaction';
-import { blobStoreOver, deltaBlobKey } from './log_store';
+import { deltaBlobKey } from './log_store';
 import {
   CorruptLogError,
   ModelChangingError,
@@ -28,7 +28,7 @@ import {
   WrongModelError,
   type CounterState,
 } from './test_support';
-import { LocalDiskSnapshotStore } from '../snapshot/snapshot_store';
+import { LocalDiskBlobStore } from './local_disk_blob_store';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -625,11 +625,11 @@ describe('ScenarioReplica', () => {
   });
 });
 
-describe('blobStoreOver', () => {
-  it('stores blobs once through the snapshot store', async () => {
+describe('LocalDiskBlobStore', () => {
+  it('stores blobs once in a directory', async () => {
     const root = await mkdtemp(join(tmpdir(), 'demandpro-blobs-'));
     try {
-      const blobs = blobStoreOver(new LocalDiskSnapshotStore(root));
+      const blobs = new LocalDiskBlobStore(root);
       const body = new Uint8Array([1, 2, 3]);
       expect(await blobs.putIfAbsent('deltas/s1/x.bin', body)).toBe(true);
       expect(await blobs.putIfAbsent('deltas/s1/x.bin', new Uint8Array([9]))).toBe(false);

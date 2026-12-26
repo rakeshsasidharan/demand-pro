@@ -24,7 +24,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines the api, auth, compaction, dr-bundle, gc, import, migrate, projection and snapshot Lambdas, with no stub handlers', () => {
+  it('defines the api, auth, compaction, dr-bundle, gc, import, projection and snapshot Lambdas, with no stub handlers', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
@@ -36,7 +36,6 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       `demandpro-${env}-dr-bundle`,
       `demandpro-${env}-gc`,
       `demandpro-${env}-import`,
-      `demandpro-${env}-migrate`,
       `demandpro-${env}-projection`,
       `demandpro-${env}-snapshot`,
     ]);
@@ -97,17 +96,20 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       VpcConfig: Match.absent(),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(9);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(8);
   });
 
-  it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
-    app.hasResourceProperties('AWS::Lambda::Function', {
-      FunctionName: `demandpro-${env}-migrate`,
-      Timeout: 900,
-      ReservedConcurrentExecutions: 1,
-      Environment: { Variables: Match.objectLike({ DB_USER: 'migrator', DB_NAME: 'demandpro' }) },
-      VpcConfig: Match.objectLike({ SubnetIds: Match.anyValue() }),
-    });
+  it('has no migrate Lambda, and no function in a VPC', () => {
+    const functions = Object.values(app.findResources('AWS::Lambda::Function')).filter((fn) =>
+      String(fn.Properties.FunctionName).startsWith('demandpro-'),
+    );
+    expect(functions.map((fn) => fn.Properties.FunctionName)).not.toContain(
+      `demandpro-${env}-migrate`,
+    );
+    for (const fn of functions) {
+      expect(fn.Properties.VpcConfig).toBeUndefined();
+    }
+    expect(JSON.stringify(app.toJSON())).not.toContain('AWSLambdaVPCAccessExecutionRole');
   });
 
   it('points the api Lambda at the log table and the data bucket, with no database settings, and passes the origin-verify secret', () => {
@@ -512,7 +514,6 @@ describe('Lambda memory limit (#84)', () => {
     for (const env of ENVIRONMENT_NAMES) {
       const config = environmentConfig(env);
       expect(config.api.memoryMb).toBeLessThanOrEqual(LAMBDA_MAX_MEMORY_MB);
-      expect(config.migrate.memoryMb).toBeLessThanOrEqual(LAMBDA_MAX_MEMORY_MB);
     }
   });
 

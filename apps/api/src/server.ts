@@ -63,7 +63,7 @@ const app = buildApp(
   { logger: true },
   {
     stores,
-    documentImports: {
+    imports: {
       store: importStore,
       authorize: requireAdmin,
       resolveUser: (request) => request.user?.email ?? request.sessionUser?.email ?? null,

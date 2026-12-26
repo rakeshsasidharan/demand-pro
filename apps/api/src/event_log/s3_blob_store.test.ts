@@ -2,8 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { LocalDiskSnapshotStore } from '../snapshot/snapshot_store';
-import { baseBlobKey, blobStoreOver, deltaBlobKey, type BlobStore } from './log_store';
+import { LocalDiskBlobStore } from './local_disk_blob_store';
+import { baseBlobKey, deltaBlobKey, type BlobStore } from './log_store';
 import { MemoryBlobStore } from './memory_stores';
 import { modelBlobKey, S3BlobStore, type S3BlobClient } from './s3_blob_store';
 import { startTestS3, type TestS3 } from './test_s3';
@@ -38,7 +38,7 @@ const subjects: {
     create: async () => {
       const root = await mkdtemp(join(tmpdir(), 'demandpro-blobs-'));
       return {
-        blobs: blobStoreOver(new LocalDiskSnapshotStore(root)),
+        blobs: new LocalDiskBlobStore(root),
         done: () => rm(root, { recursive: true, force: true }),
       };
     },

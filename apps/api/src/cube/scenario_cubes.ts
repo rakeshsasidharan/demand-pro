@@ -2,7 +2,7 @@ import type { Aggregation } from '@demandpro/domain';
 import { buildDimensionIndex, type DimensionIndex } from '@demandpro/hierarchy';
 import { membersOf } from '../model_document/document_read_service';
 import type { LoadedModel } from '../model_document/loaded_model';
-import { normalizeAggregation, type LoadedCube } from './load_from_db';
+import { normalizeAggregation, type LoadedCube } from './loaded_cube';
 import { ScenarioCube, type CubeMeasure, type ScenarioCubeOptions } from './scenario_cube';
 import { buildCubeStructure, type CubeStructure } from './structure';
 
