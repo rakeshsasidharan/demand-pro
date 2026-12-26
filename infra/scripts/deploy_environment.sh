@@ -8,6 +8,7 @@
 #   3. publish versions, shift the live aliases
 #   4. upload web assets, invalidate /index.html
 #   5. smoke test GET /api/health through CloudFront
+#   6. delete old Lambda versions: live and the 3 before it are kept (#189)
 #
 # Usage: deploy_environment.sh <dev|prod> <git sha>
 # Environment: AWS_ACCOUNT_ID, HOSTED_ZONE_ID (CDK settings), DEMANDPRO_ALERT_EMAIL (so the
@@ -76,5 +77,9 @@ echo "::endgroup::"
 echo "::group::Smoke test"
 hostname="$(stack_output "$env_name" App Hostname)"
 "$scripts/smoke_check.sh" "$hostname"
+echo "::endgroup::"
+
+echo "::group::Prune old Lambda versions"
+"$scripts/prune_versions.sh" "$env_name"
 echo "::endgroup::"
 echo "Deployed ${sha} to ${env_name} (${hostname})"
