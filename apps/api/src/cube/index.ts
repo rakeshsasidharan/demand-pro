@@ -33,4 +33,4 @@ export {
   type ScenarioCubesState,
 } from './scenario_cubes_machine';
 export { scenarioCountSource } from './count_source';
-export { baseValueCounts } from './scenario_cubes_machine';
+export { baseCopyCounts, baseValueCounts } from './scenario_cubes_machine';

@@ -32,19 +32,20 @@ export interface ModelChangeOptions {
 }
 
 /** A scenario the model change creates (a new or copied scenario), started under the new model. */
-export interface NewScenario {
+export interface NewScenario<T = unknown> {
   readonly scenarioId: string;
   /**
-   * Base blob with its initial state, written in `prepare` under a fresh `baseBlobKey` (a copy).
-   * Empty when absent.
+   * Base blob with its initial state (a copy). Empty when absent. A function is asked once
+   * `prepare` is done, with its result, because `prepare` may choose to name an existing base
+   * instead of writing a new one (design §15.4).
    */
-  readonly blobKey?: string;
+  readonly blobKey?: string | ((result: T) => string | undefined);
 }
 
 export interface ModelChangeRequest<T> {
   /** Every existing scenario. All of them run under the model, so all are fenced. */
   readonly scenarioIds: readonly string[];
-  readonly newScenarios?: readonly NewScenario[];
+  readonly newScenarios?: readonly NewScenario<T>[];
   readonly user?: string;
   /**
    * The model document of the new version, written in `prepare` under a fresh key (design §13).
@@ -139,11 +140,15 @@ export async function changeModel<T>(
       ...marker(scenarioId, version + 1, commitId, epoch + 1, 'thaw', at, request.user),
       ...model,
     })),
-    ...newScenarios.map((scenario) => ({
-      ...marker(scenario.scenarioId, 1, commitId, epoch + 1, 'genesis', at, request.user),
-      ...(scenario.blobKey === undefined ? {} : { blobKey: scenario.blobKey }),
-      ...model,
-    })),
+    ...newScenarios.map((scenario) => {
+      const blobKey =
+        typeof scenario.blobKey === 'function' ? scenario.blobKey(result) : scenario.blobKey;
+      return {
+        ...marker(scenario.scenarioId, 1, commitId, epoch + 1, 'genesis', at, request.user),
+        ...(blobKey === undefined ? {} : { blobKey }),
+        ...model,
+      };
+    }),
   ];
   let switched: boolean;
   try {

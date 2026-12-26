@@ -265,13 +265,16 @@ export class ModelChangeService implements AdminModelService {
     return this.run(actor, (model) => scenarios.copyScenario(model, sourceId, input));
   }
 
-  /** Writes the base of a copied scenario from its source at the frozen version (§15.4). */
+  /**
+   * The base of a copied scenario, from its source at the frozen version (§15.4): the source's
+   * own base when it is at that version, which moves no data, else a fresh one under `blobKey`.
+   */
   private async copy<T>(
     created: NewDocumentScenario<T>,
     frozenAt: ReadonlyMap<string, number>,
     blobKey: string,
     fallback: { result: T; change: ChangeEntry },
-  ): Promise<{ result: T; change: ChangeEntry }> {
+  ): Promise<{ completed: { result: T; change: ChangeEntry }; blobKey: string }> {
     const { copier } = this.options;
     const sourceId = created.copyFrom as string;
     const version = frozenAt.get(sourceId);
@@ -282,8 +285,15 @@ export class ModelChangeService implements AdminModelService {
           : `scenario ${sourceId} was not frozen by this change`,
       );
     }
+    const reused = await copier.reuse?.(sourceId, version);
+    if (reused !== undefined) {
+      return {
+        completed: created.complete?.(reused.copied) ?? fallback,
+        blobKey: reused.blobKey,
+      };
+    }
     const copied = await copier.copy(sourceId, version, blobKey);
-    return created.complete?.(copied) ?? fallback;
+    return { completed: created.complete?.(copied) ?? fallback, blobKey };
   }
 
   /**
@@ -323,6 +333,11 @@ export class ModelChangeService implements AdminModelService {
       const key = modelDocumentKey(this.newId());
       const document = { ...computed.document, modelVersion: version + 1 };
       const created = computed.newScenario;
+      if (created?.copyFrom !== undefined) {
+        // Fold the source's log into a base before it is frozen, so the copy can start from that
+        // base. A failure only costs the hold the fresh base needs (design §15.4).
+        await this.options.copier?.compact?.(created.copyFrom).catch(() => undefined);
+      }
       const copyKey =
         created?.copyFrom === undefined
           ? undefined
@@ -339,7 +354,9 @@ export class ModelChangeService implements AdminModelService {
                 : [
                     {
                       scenarioId: created.scenarioId,
-                      ...(copyKey === undefined ? {} : { blobKey: copyKey }),
+                      ...(copyKey === undefined
+                        ? {}
+                        : { blobKey: (prepared: Prepared<T>) => prepared.blobKey ?? copyKey }),
                     },
                   ],
             user: actor,
@@ -359,11 +376,14 @@ export class ModelChangeService implements AdminModelService {
                 : new ValueCounts();
               validateTransition(before, after, counts);
               let completed = { result: computed.result, change: computed.change as ChangeEntry };
+              let blobKey: string | undefined;
               if (created?.copyFrom !== undefined && copyKey !== undefined) {
-                completed = await this.copy(created, frozenAt, copyKey, completed);
+                const copied = await this.copy(created, frozenAt, copyKey, completed);
+                completed = copied.completed;
+                blobKey = copied.blobKey;
               }
               await blobs.putIfAbsent(key, await encodeDocument(after.document));
-              return { model: after, ...completed };
+              return { model: after, ...completed, ...(blobKey === undefined ? {} : { blobKey }) };
             },
           },
           this.options.fence,
@@ -392,6 +412,8 @@ interface Prepared<T> {
   readonly model: LoadedModel;
   readonly result: T;
   readonly change: ChangeEntry;
+  /** The base a copied scenario starts from: the one written for it, or the source's own. */
+  readonly blobKey?: string;
 }
 
 function wait(ms: number): Promise<void> {
