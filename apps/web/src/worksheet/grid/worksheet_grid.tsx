@@ -20,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { TREE_COLUMN_KEY, type CellAddress, type RowReveal } from '../interaction_store';
 import { columnIndexOf, commandForKey, rowIndexOf, type GridCommand } from '../keyboard_navigation';
+import type { CellRange } from '../range';
 import type { Viewport, WorksheetViewModel } from '../view_model';
 import {
   COLUMN_WIDTH,
@@ -124,12 +125,20 @@ export interface WorksheetGridProps {
    * key `TREE_COLUMN_KEY`, a row's tree cell.
    */
   readonly selected?: CellAddress | undefined;
+  /** The rectangle of selected cells (tech spec §10.4), including the focused one. */
+  readonly selectedRange?: CellRange | undefined;
   /** A row to scroll to and highlight, and maybe focus: the current search match. */
   readonly revealed?: RowReveal | undefined;
   onViewportChange(viewport: Viewport): void;
   onToggleMember(path: NodePath): void;
   onTogglePeriod(path: NodePath): void;
   onSelectCell?(cell: CellAddress): void;
+  /** Shift+click: grows the selection from its anchor to this cell. */
+  onExtendSelection?(cell: CellAddress): void;
+  /** Ctrl/Cmd+C on a cell: the text to put on the clipboard, or undefined to leave it alone. */
+  onCopy?(): string | undefined;
+  /** Ctrl/Cmd+V on a cell: the clipboard text, pasted with its top-left value at the cell. */
+  onPaste?(anchor: CellAddress, text: string): void;
   /** A tree cell was clicked or took focus with Tab; without it, tree cells cannot be focused. */
   onFocusTreeCell?(rowKey: string): void;
   /**
@@ -299,6 +308,8 @@ interface ValueCellProps {
   readonly name: string;
   readonly cell: GridCell | undefined;
   readonly selected: boolean;
+  /** The cell is in the selected range but is not its focused cell. */
+  readonly inRange: boolean;
   readonly editor: CellEditorProps | undefined;
   readonly notice: GridNotice | undefined;
   readonly handlers: CellHandlers | undefined;
@@ -458,6 +469,7 @@ const ValueCell = memo(
     name,
     cell,
     selected,
+    inRange,
     editor,
     notice,
     handlers,
@@ -467,7 +479,7 @@ const ValueCell = memo(
     // A loading cell takes focus too, so the keyboard can move across cells still on their way.
     const position = {
       tabIndex: selected ? 0 : -1,
-      'aria-selected': selected,
+      'aria-selected': selected || inRange,
       'aria-label': name,
       'data-cell': '',
       'data-row-index': rowIndex,
@@ -481,7 +493,11 @@ const ValueCell = memo(
           role="gridcell"
           aria-busy="true"
           {...position}
-          className={cn(base, selected && 'border border-primary bg-accent')}
+          className={cn(
+            base,
+            inRange && 'bg-accent/60',
+            selected && 'border border-primary bg-accent',
+          )}
         >
           <Skeleton className="h-3 w-12" />
         </div>
@@ -502,6 +518,7 @@ const ValueCell = memo(
           cell.locked && 'bg-cell-locked',
           !cell.editable && 'text-muted-foreground',
           cell.isNull && 'text-muted-foreground',
+          inRange && 'bg-accent/60',
           selected && 'border border-primary bg-accent',
           cell.rejection !== undefined && 'border border-destructive',
           (editing || cell.pending) && 'ring-2 ring-cell-edited-ring ring-inset',
@@ -529,6 +546,7 @@ const ValueCell = memo(
     prev.columnKey === next.columnKey &&
     prev.name === next.name &&
     prev.selected === next.selected &&
+    prev.inRange === next.inRange &&
     prev.notice === next.notice &&
     prev.handlers === next.handlers &&
     prev.editor?.draft === next.editor?.draft &&
@@ -603,11 +621,15 @@ export function WorksheetGrid({
   labels,
   cellAt,
   selected,
+  selectedRange,
   revealed,
   onViewportChange,
   onToggleMember,
   onTogglePeriod,
   onSelectCell,
+  onExtendSelection,
+  onCopy,
+  onPaste,
   onFocusTreeCell,
   onCommand,
   editing,
@@ -685,6 +707,7 @@ export function WorksheetGrid({
 
   const handleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
+      extendingByMouse.current = false;
       const target = (event.target as HTMLElement).closest<HTMLElement>('[data-column-key]');
       const address = target === null ? undefined : addressOfElement(target);
       if (address === undefined) {
@@ -692,18 +715,52 @@ export function WorksheetGrid({
       }
       if (address.columnKey === TREE_COLUMN_KEY) {
         onFocusTreeCell?.(address.rowKey);
+      } else if (event.shiftKey && onExtendSelection !== undefined) {
+        onExtendSelection(address);
       } else {
         onSelectCell?.(address);
       }
     },
-    [onFocusTreeCell, onSelectCell],
+    [onExtendSelection, onFocusTreeCell, onSelectCell],
   );
+
+  /** The cell a clipboard event is for; none inside the editor's text box, which keeps its own copy and paste. */
+  const clipboardCell = (target: EventTarget): HTMLElement | null => {
+    const element = target as HTMLElement;
+    return element.closest('input, textarea') === null ? element.closest('[data-cell]') : null;
+  };
+
+  const handleCopy = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (onCopy === undefined || clipboardCell(event.target) === null) {
+      return;
+    }
+    const text = onCopy();
+    if (text !== undefined) {
+      event.clipboardData.setData('text/plain', text);
+      event.preventDefault();
+    }
+  };
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const cell = clipboardCell(event.target);
+    if (onPaste === undefined || cell === null) {
+      return;
+    }
+    const anchor = addressOfElement(cell);
+    if (anchor !== undefined) {
+      event.preventDefault();
+      onPaste(anchor, event.clipboardData.getData('text/plain'));
+    }
+  };
+
+  // A Shift+click grows the selection; the focus it gives the cell must not start a new one.
+  const extendingByMouse = useRef(false);
 
   // Tab into the grid lands on its tab stop, which may not be the store's focus yet.
   const handleFocus = useCallback(
     (event: React.FocusEvent<HTMLDivElement>) => {
       const target = event.target as HTMLElement;
-      if (!target.matches('[data-column-key]')) {
+      if (!target.matches('[data-column-key]') || extendingByMouse.current) {
         return;
       }
       const address = addressOfElement(target);
@@ -918,9 +975,14 @@ export function WorksheetGrid({
       aria-rowcount={model.rows.length + headerRows}
       aria-colcount={model.columns.length + 1}
       className="relative h-full min-h-0 overflow-auto bg-background"
+      onMouseDown={(event) => {
+        extendingByMouse.current = event.shiftKey && onExtendSelection !== undefined;
+      }}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
       onKeyDown={handleKeyDown}
+      onCopy={handleCopy}
+      onPaste={handlePaste}
       onFocus={handleFocus}
     >
       <div
@@ -1035,6 +1097,14 @@ export function WorksheetGrid({
                           cell={cell}
                           selected={
                             selected?.rowKey === row.key && selected.columnKey === column.key
+                          }
+                          inRange={
+                            selectedRange !== undefined &&
+                            virtualRow.index >= selectedRange.rowFrom &&
+                            virtualRow.index <= selectedRange.rowTo &&
+                            virtualColumn.index >= selectedRange.columnFrom &&
+                            virtualColumn.index <= selectedRange.columnTo &&
+                            !(selected?.rowKey === row.key && selected.columnKey === column.key)
                           }
                           editor={
                             editing?.cell?.rowKey === row.key &&

@@ -25,6 +25,9 @@ import {
   type EditSessionState,
 } from '../cell_editor';
 import { useStore } from 'zustand';
+import { toast } from 'sonner';
+import { WorksheetStatusBar } from '../../components/worksheet_status_bar';
+import { isMultiCell, rangeOf } from '../range';
 
 /** What the user is told for each reason the server gives for a read-only cell (tech spec §8.3). */
 export const NOT_EDITABLE_REASONS: Readonly<Record<NotEditableReason, string>> = {
@@ -135,6 +138,7 @@ export function WorksheetGridView({
     () => cellsVersion,
   );
   const selected = useStore(interaction, (state) => state.focus);
+  const selection = useStore(interaction, (state) => state.selection);
   const revealed = useStore(interaction, (state) => state.revealed);
   const edit = useStore(interaction, (state) => state.edit);
   const session = useSyncExternalStore(
@@ -340,22 +344,70 @@ export function WorksheetGridView({
     };
   }, [editor, edit, session, interaction, measures, measureOfRow, locale]);
 
-  return (
-    <WorksheetGrid
-      model={model}
-      labels={labels}
-      cellAt={cellAt}
-      selected={selected}
-      revealed={revealed}
-      onViewportChange={(viewport) => controller.setViewport(viewport)}
-      onToggleMember={(path) => controller.toggleMember(path)}
-      onTogglePeriod={(path) => controller.togglePeriod(path)}
-      onSelectCell={(cell: CellAddress) => interaction.getState().selectCell(cell)}
-      onFocusTreeCell={(rowKey) =>
-        interaction.getState().focusCell({ rowKey, columnKey: TREE_COLUMN_KEY })
+  const range = useMemo(() => rangeOf(model, selection), [model, selection]);
+  const stats = useMemo(() => {
+    // Recomputed when cells arrive or an edit is pending, which both change `cellAt`.
+    void cellAt;
+    return range !== undefined && isMultiCell(model, range) ? editor?.stats(selection) : undefined;
+  }, [cellAt, editor, model, range, selection]);
+  const measureRowCount = useMemo(
+    () => model.rows.filter((row) => row.kind === 'measure').length,
+    [model.rows],
+  );
+
+  const onCopy = useCallback(
+    () => (editor === undefined ? undefined : editor.copy(interaction.getState().selection)),
+    [editor, interaction],
+  );
+  const onPaste = useCallback(
+    (anchor: CellAddress, text: string) => {
+      if (editor === undefined) {
+        return;
       }
-      onCommand={(command, pageSize) => controller.runGridCommand(command, pageSize)}
-      editing={editing}
-    />
+      interaction.getState().selectCell(anchor);
+      void editor.paste(anchor, text).then((summary) => {
+        const message = `${summary.applied} applied, ${summary.skipped} skipped, ${summary.rejected} rejected`;
+        if (summary.rejected > 0) {
+          toast.error(message);
+        } else {
+          toast.success(message);
+        }
+      });
+    },
+    [editor, interaction],
+  );
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1">
+        <WorksheetGrid
+          model={model}
+          labels={labels}
+          cellAt={cellAt}
+          selected={selected}
+          selectedRange={range}
+          revealed={revealed}
+          onViewportChange={(viewport) => controller.setViewport(viewport)}
+          onToggleMember={(path) => controller.toggleMember(path)}
+          onTogglePeriod={(path) => controller.togglePeriod(path)}
+          onSelectCell={(cell: CellAddress) => interaction.getState().selectCell(cell)}
+          onExtendSelection={(cell: CellAddress) => interaction.getState().extendSelection(cell)}
+          onCopy={editor === undefined ? undefined : onCopy}
+          onPaste={editor === undefined ? undefined : onPaste}
+          onFocusTreeCell={(rowKey) =>
+            interaction.getState().focusCell({ rowKey, columnKey: TREE_COLUMN_KEY })
+          }
+          onCommand={(command, pageSize) => controller.runGridCommand(command, pageSize)}
+          editing={editing}
+        />
+      </div>
+      <WorksheetStatusBar
+        rowCount={measureRowCount}
+        stats={stats}
+        saving={Object.keys(session.pending).length}
+        failed={Object.keys(session.rejections).length}
+        locale={locale}
+      />
+    </div>
   );
 }

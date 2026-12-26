@@ -25,8 +25,11 @@ const SHA_B = 'b'.repeat(40);
 
 interface FunctionState {
   code: string;
-  versions: Array<{ code: string; description: string }>;
+  /** Version n is at index n - 1; a deleted version keeps its slot, as numbers are never reused. */
+  versions: Array<{ code: string; description: string; deleted?: boolean }>;
   alias?: string;
+  /** Aliases other than live, by name. */
+  otherAliases?: Record<string, string>;
 }
 interface FakeState {
   functions: Record<string, FunctionState>;
@@ -74,6 +77,8 @@ function freshState(): FakeState {
       'demandpro-dev-snapshot': fn(),
       'demandpro-dev-compaction': fn(),
       'demandpro-dev-projection': fn(),
+      'demandpro-dev-gc': fn(),
+      'demandpro-dev-dr-bundle': fn(),
     },
     outputs: {
       'DemandPro-dev-App/DistributionId': 'EDISTRIBUTION',
@@ -182,6 +187,8 @@ describe('live_versions.sh', () => {
       migrate: '1',
       compaction: '1',
       projection: '1',
+      gc: '1',
+      'dr-bundle': '1',
       snapshot: '1',
     });
   });
@@ -240,6 +247,8 @@ describe('release_lambdas.sh', () => {
         migrate: '2',
         compaction: '2',
         projection: '2',
+        gc: '2',
+        'dr-bundle': '2',
         snapshot: '2',
       },
     });
@@ -293,6 +302,8 @@ describe('upload_web.sh', () => {
         migrate: '2',
         compaction: '2',
         projection: '2',
+        gc: '2',
+        'dr-bundle': '2',
         snapshot: '2',
       },
     });
@@ -393,6 +404,22 @@ describe('rollback.sh', () => {
     expect(calls().some((call) => call.startsWith('lambda invoke'))).toBe(false);
   });
 
+  it('refuses a release whose versions were pruned, before moving any alias (#189)', () => {
+    const state = readState();
+    state.functions['demandpro-dev-gc']!.versions[1]!.deleted = true;
+    writeState(state);
+    writeFileSync(join(stateDir, 'calls.log'), '');
+    const result = run('rollback.sh', ['dev']);
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('is too old: version 2 of demandpro-dev-gc was deleted');
+    const after = readState();
+    for (const fn of Object.values(after.functions)) {
+      expect(fn.alias).toBe('3');
+    }
+    expect(calls().some((call) => call.includes('update-alias'))).toBe(false);
+    expect(objectText('index.html')).toBe('<html>two</html>');
+  });
+
   it('refuses the release that is already current', () => {
     const result = run('rollback.sh', ['dev', SHA_B]);
     expect(result.status).not.toBe(0);
@@ -422,6 +449,113 @@ describe('rollback.sh', () => {
     const result = run('rollback.sh', ['dev']);
     expect(result.status).not.toBe(0);
     expect(result.output).toContain('no previous release');
+  });
+});
+
+describe('prune_versions.sh', () => {
+  /** Gives every function versions 1..count, with live on `live`. */
+  const withVersions = (count: number, live: number): void => {
+    const state = readState();
+    for (const fn of Object.values(state.functions)) {
+      fn.versions = Array.from({ length: count }, (_, i) => ({
+        code: `v${i + 1}`,
+        description: `release ${i + 1}`,
+      }));
+      fn.code = `v${live}`;
+      fn.alias = String(live);
+    }
+    writeState(state);
+  };
+  const remaining = (name = 'demandpro-dev-api'): number[] =>
+    readState().functions[name]!.versions.flatMap((version, index) =>
+      version.deleted === true ? [] : [index + 1],
+    );
+
+  it('keeps the live version and the 3 before it, and deletes the rest', () => {
+    withVersions(8, 8);
+    const result = run('prune_versions.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    for (const name of Object.keys(readState().functions)) {
+      expect(remaining(name), name).toEqual([5, 6, 7, 8]);
+    }
+    expect(result.output).toContain('Pruned 36 old Lambda versions in dev');
+    expect(result.output).toContain(
+      'demandpro-dev-api: kept live 8 and 3 older; deleted 4 (4 3 2 1)',
+    );
+  });
+
+  it('only ever deletes versions, never a function', () => {
+    withVersions(6, 6);
+    run('prune_versions.sh', ['dev']);
+    const deletes = calls().filter((call) => call.startsWith('lambda delete-function'));
+    expect(deletes.length).toBeGreaterThan(0);
+    for (const call of deletes) {
+      expect(call).toMatch(/--qualifier [0-9]+/);
+    }
+  });
+
+  it('keeps any version another alias points at', () => {
+    withVersions(8, 8);
+    const state = readState();
+    state.functions['demandpro-dev-api']!.otherAliases = { canary: '2' };
+    writeState(state);
+    const result = run('prune_versions.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    expect(remaining()).toEqual([2, 5, 6, 7, 8]);
+  });
+
+  it('keeps versions newer than live, so a rolled-back release can roll forward again', () => {
+    withVersions(8, 5);
+    const result = run('prune_versions.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    expect(remaining()).toEqual([2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('deletes nothing while there are 3 or fewer older versions', () => {
+    withVersions(4, 4);
+    const result = run('prune_versions.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    expect(remaining()).toEqual([1, 2, 3, 4]);
+    expect(calls().some((call) => call.startsWith('lambda delete-function'))).toBe(false);
+  });
+
+  it('leaves a function without a live alias alone', () => {
+    withVersions(8, 8);
+    const state = readState();
+    delete state.functions['demandpro-dev-gc']!.alias;
+    writeState(state);
+    const result = run('prune_versions.sh', ['dev']);
+    expect(result.status, result.output).toBe(0);
+    expect(remaining('demandpro-dev-gc')).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(remaining()).toEqual([5, 6, 7, 8]);
+  });
+
+  it('warns and deletes nothing while the deploy role may not list versions yet', () => {
+    withVersions(8, 8);
+    const result = run('prune_versions.sh', ['dev'], { FAKE_PRUNE_DENIED: '1' });
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('::warning::');
+    expect(result.output).toContain('DemandPro-DeployAccess');
+    expect(remaining()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('stops on any other error', () => {
+    withVersions(8, 8);
+    writeFileSync(
+      join(binDir, 'aws-broken'),
+      `#!/usr/bin/env bash\nif [ "$2" = list-versions-by-function ]; then echo 'An error occurred (ServiceException) when calling the ListVersionsByFunction operation' >&2; exit 254; fi\nexec "${join(binDir, 'aws')}" "$@"\n`,
+    );
+    chmodSync(join(binDir, 'aws-broken'), 0o755);
+    const result = run('prune_versions.sh', ['dev'], { AWS: join(binDir, 'aws-broken') });
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('ServiceException');
+    expect(remaining()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('rejects an unknown environment', () => {
+    const result = run('prune_versions.sh', ['qa']);
+    expect(result.status).not.toBe(0);
+    expect(calls()).toEqual([]);
   });
 });
 
@@ -468,6 +602,11 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
       index('update-alias'),
     );
     expect(index('create-invalidation')).toBeGreaterThan(index('update-alias'));
+    // Pruning runs last: after the smoke test, so a failed deploy keeps its rollback targets.
+    expect(index('list-versions-by-function')).toBeGreaterThan(index('create-invalidation'));
+    expect(result.output.indexOf('Prune old Lambda versions')).toBeGreaterThan(
+      result.output.indexOf('Smoke test'),
+    );
     expect(result.output).toContain(`Deployed ${SHA_A} to dev`);
     expect(readState().functions['demandpro-dev-api']?.alias).toBe('2');
   });
@@ -478,7 +617,7 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(cdk).toContain('cdk deploy DemandPro-dev-*');
     expect(cdk).toContain('--require-approval never');
     expect(cdk).toContain(
-      'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1","compaction":"1","projection":"1"}',
+      'liveVersions={"api":"1","auth":"1","import":"1","migrate":"1","snapshot":"1","compaction":"1","projection":"1","gc":"1","dr-bundle":"1"}',
     );
   });
 

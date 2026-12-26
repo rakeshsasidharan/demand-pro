@@ -1,9 +1,14 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import type { BlobStore } from './log_store';
 
 /** The subset of the S3 client the store uses, so tests can supply a fake or a local server. */
 export interface S3BlobClient {
-  send(command: GetObjectCommand | PutObjectCommand): Promise<unknown>;
+  send(command: GetObjectCommand | PutObjectCommand | HeadObjectCommand): Promise<unknown>;
 }
 
 /** Blob keys: `/`-separated parts of letters, digits, dot, dash and underscore. */
@@ -40,6 +45,21 @@ export class S3BlobStore implements BlobStore {
     private readonly bucket: string,
     private readonly client: S3BlobClient = new S3Client({}),
   ) {}
+
+  /** Whether the key exists, without reading the object (a base can be hundreds of MB). */
+  public async exists(key: string): Promise<boolean> {
+    assertKey(key);
+    try {
+      await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+      return true;
+    } catch (error) {
+      const { name, status } = failure(error);
+      if (name === 'NotFound' || name === 'NoSuchKey' || status === 404) {
+        return false;
+      }
+      throw error;
+    }
+  }
 
   /** The object, or undefined when the key does not exist. */
   public async get(key: string): Promise<Uint8Array | undefined> {

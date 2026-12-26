@@ -136,13 +136,21 @@ Each environment deploy is `infra/scripts/deploy_environment.sh <env> <sha>`:
    hour. Old hashed files are never deleted, so a browser holding the previous `index.html` keeps
    working during the switch. `invalidate_cache.sh` then invalidates `/index.html`.
 6. `smoke_check.sh` requests `GET /api/health` through CloudFront.
+7. `prune_versions.sh` deletes old Lambda versions (#189). Each function keeps the version `live`
+   points at, the 3 before it, any newer ones (left by a rollback) and any version another alias
+   uses. It runs last, so a failed deploy keeps every rollback target. The version CDK publishes
+   for a new function has a `Retain` policy, so CloudFormation never tries to delete a version
+   `live` still uses (that delete fails and CloudFormation retries it for 30 minutes). The deploy
+   role's version permissions come from `DemandPro-DeployAccess`; until the owner redeploys that
+   stack, this step warns and deletes nothing.
 
 `releases/<sha>/manifest.json` holds the Lambda version numbers of that release. The whole
 `releases/` prefix is reachable through CloudFront like any other web file; it contains only SHAs
 and version numbers.
 
 Every function with a `live` alias must be listed in `DEMANDPRO_FUNCTIONS` in
-`scripts/pipeline_common.sh` (currently `api`, `auth`, `import`, `migrate` and `snapshot`). A test
+`scripts/pipeline_common.sh` (currently `api`, `auth`, `import`, `migrate`, `snapshot`, `compaction`, `projection`, `gc`
+and `dr-bundle`). A test
 fails when the list and the CDK app disagree, so a new Lambda must be added to that list.
 
 ### Rolling back
@@ -151,7 +159,8 @@ Run the **Rollback** workflow from `main`, choosing the environment and, optiona
 (empty restores the previous release). It shifts the aliases back to the versions recorded for that
 release, copies that release's web build back to the bucket root and invalidates `/index.html`; this
 takes seconds. Database migrations are **never** rolled back. To roll forward again, run it with
-the later release's SHA. Rollbacks, like deploys, run without an approval step.
+the later release's SHA. Only the last 3 releases before the current one can be restored: a release
+whose Lambda versions were pruned is refused before any alias moves. Rollbacks, like deploys, run without an approval step.
 
 ### Access control
 
@@ -307,6 +316,11 @@ when traffic moves; if it needs the alias to stay put during `cdk deploy`, chang
   first; the dependency is set in CDK). us-east-1 is already bootstrapped for the certificates and covered by the
   deploy role, so DR needs no extra region setup. The app only ever deploys to us-west-2 and us-east-1; a test
   fails if a stack is added in any other region. Disaster recovery steps are in `design/dr-runbook.md`.
+- **DR bundle (#151).** Every environment has `DemandPro-<env>-DrBucket` (us-east-1, `demandpro-<env>-dr-<account>`) and,
+  in `DemandPro-<env>-App`, the state machine `demandpro-<env>-dr-bundle` (daily 10:23 UTC): skip an idle day, export the log
+  table into the DR bucket, copy every blob the export references, write `bundles/<T>/manifest.json` last, keep the last 7.
+  The Aurora backup above stays until the database is decommissioned (#153). Restore and the reference check are in
+  `design/dr-runbook.md`.
 - **Disaster recovery context.** `-c restoredClusters='{"prod":{...}}'` points an environment at a hand-restored
   cluster (see the runbook). It is empty in normal operation.
 - **Log table and data bucket (#141).** `DataStack` also creates `demandpro-<env>-log` (DynamoDB, on demand, TTL on

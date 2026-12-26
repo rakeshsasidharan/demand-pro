@@ -7,11 +7,13 @@
 
 # Short names of every Lambda that has a `live` alias. A test fails when this list and the
 # CDK app disagree, so a function added in a later issue cannot silently skip the alias shift.
-DEMANDPRO_FUNCTIONS=(api auth import migrate snapshot compaction projection)
+DEMANDPRO_FUNCTIONS=(api auth import migrate snapshot compaction projection gc dr-bundle)
 
 AWS="${AWS:-aws}"
 APP_REGION="${AWS_REGION:-us-west-2}"
 LIVE_ALIAS="live"
+# Published versions kept below the live one, as rollback targets (#189).
+KEEP_OLDER_VERSIONS=3
 RELEASES_PREFIX="releases"
 
 fail() {

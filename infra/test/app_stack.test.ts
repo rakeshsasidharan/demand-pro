@@ -24,7 +24,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
   const app = templateFor(stacks, env, 'app');
   const size = SIZES[env];
 
-  it('defines the api, auth, compaction, import, migrate, projection and snapshot Lambdas, with no stub handlers', () => {
+  it('defines the api, auth, compaction, dr-bundle, gc, import, migrate, projection and snapshot Lambdas, with no stub handlers', () => {
     const names = Object.values(app.findResources('AWS::Lambda::Function'))
       .map((fn) => String(fn.Properties.FunctionName))
       .filter((name) => name.startsWith('demandpro-'))
@@ -33,6 +33,8 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       `demandpro-${env}-api`,
       `demandpro-${env}-auth`,
       `demandpro-${env}-compaction`,
+      `demandpro-${env}-dr-bundle`,
+      `demandpro-${env}-gc`,
       `demandpro-${env}-import`,
       `demandpro-${env}-migrate`,
       `demandpro-${env}-projection`,
@@ -98,7 +100,7 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       }),
     });
     app.hasResourceProperties('AWS::Lambda::Alias', { Name: 'live' });
-    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(7);
+    expect(Object.keys(app.findResources('AWS::Lambda::Version'))).toHaveLength(9);
   });
 
   it('runs the migrate Lambda in the VPC, one at a time, with a 15 minute timeout', () => {
@@ -219,6 +221,49 @@ describe.each(ENVIRONMENT_NAMES)('%s AppStack', (env) => {
       for (const statement of policy.Properties.PolicyDocument.Statement) {
         if (JSON.stringify(statement['Resource']).includes('compaction-requests')) {
           expect(JSON.stringify(statement['Action'])).not.toContain('s3:GetObject');
+        }
+      }
+    }
+  });
+
+  it('runs the garbage collector once a day, outside the VPC, with no retry', () => {
+    app.hasResourceProperties('AWS::Events::Rule', {
+      Name: `demandpro-${env}-gc-daily`,
+      ScheduleExpression: 'rate(1 day)',
+      Targets: [Match.objectLike({ RetryPolicy: { MaximumRetryAttempts: 0 } })],
+    });
+    app.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: `demandpro-${env}-gc`,
+      Environment: {
+        Variables: { LOG_TABLE_NAME: Match.anyValue(), DATA_BUCKET: Match.anyValue() },
+      },
+      VpcConfig: Match.absent(),
+    });
+  });
+
+  it('gives s3:DeleteObject to the garbage collector on the data bucket and to the DR job on the DR bucket only', () => {
+    const policies = Object.values(app.findResources('AWS::IAM::Policy')) as Array<{
+      Properties: {
+        Roles: unknown[];
+        PolicyDocument: { Statement: Array<Record<string, unknown>> };
+      };
+    }>;
+    const deleters = policies.filter((policy) =>
+      policy.Properties.PolicyDocument.Statement.some((statement) =>
+        JSON.stringify(statement['Action']).includes('s3:DeleteObject'),
+      ),
+    );
+    expect(deleters.map((policy) => JSON.stringify(policy.Properties.Roles)).sort()).toEqual([
+      expect.stringContaining('DrBundle'),
+      expect.stringContaining('Gc'),
+    ]);
+    for (const policy of deleters) {
+      for (const statement of policy.Properties.PolicyDocument.Statement) {
+        if (JSON.stringify(statement['Action']).includes('s3:DeleteObject')) {
+          const roles = JSON.stringify(policy.Properties.Roles);
+          expect(JSON.stringify(statement['Resource'])).toContain(
+            roles.includes('DrBundle') ? '-dr-' : 'DataBucket',
+          );
         }
       }
     }

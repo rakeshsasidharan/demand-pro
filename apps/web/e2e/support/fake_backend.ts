@@ -51,27 +51,27 @@ export const FAKE_LEAF_COUNT = 26;
 /** The value the fake backend refuses, as a closed period. */
 export const FAKE_REJECTED_VALUE = 13;
 
-/** Accepts every edit but the one of {@link FAKE_REJECTED_VALUE}; nothing is stored. */
+/** Accepts every edit but those of {@link FAKE_REJECTED_VALUE}; nothing is stored. */
 function answerEdit(request: FakeEditRequest) {
-  const value = request.edits[0]?.value;
+  const refused = (index: number): boolean => request.edits[index]?.value === FAKE_REJECTED_VALUE;
   return {
     versions: { model: 1, scenario: request.dryRun === true ? 1 : 2 },
-    applied:
-      value === FAKE_REJECTED_VALUE
+    applied: request.edits.flatMap((edit, index) =>
+      refused(index)
         ? []
         : [
             {
-              index: 0,
+              index,
               method: 'proportional',
               leafCount: FAKE_LEAF_COUNT,
               heldCount: 0,
-              resultingValue: value,
+              resultingValue: edit.value,
             },
           ],
-    rejected:
-      value === FAKE_REJECTED_VALUE
-        ? [{ index: 0, reason: 'locked_in_scope', message: 'closed period' }]
-        : [],
+    ),
+    rejected: request.edits.flatMap((_, index) =>
+      refused(index) ? [{ index, reason: 'locked_in_scope', message: 'closed period' }] : [],
+    ),
   };
 }
 

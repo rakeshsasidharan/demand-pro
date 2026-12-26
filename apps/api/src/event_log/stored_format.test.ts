@@ -195,7 +195,7 @@ describe('golden files: every accepted format is still readable', () => {
   });
 });
 
-describe('the app functions never delete objects', () => {
+describe('only two stores delete objects', () => {
   function sources(directory: string): string[] {
     return readdirSync(directory).flatMap((name) => {
       const path = join(directory, name);
@@ -206,10 +206,12 @@ describe('the app functions never delete objects', () => {
     });
   }
 
-  it('imports no DeleteObject command anywhere in the API sources', () => {
+  it('imports a DeleteObject command nowhere in the API sources but the two stores that clean up their own bucket', () => {
     const offenders = sources(join(here, '..'))
       .filter((path) => /DeleteObjects?(Command|Input)\b/.test(readFileSync(path, 'utf8')))
       .map((path) => relative(join(here, '..'), path));
-    expect(offenders).toEqual([]);
+    // The garbage collector's store (design §7.2, the data bucket) and the DR bucket's store (§7.4,
+    // pruning the bundles it wrote). The roles with s3:DeleteObject are checked in the infra tests.
+    expect(offenders.sort()).toEqual(['event_log/s3_dr_bucket.ts', 'event_log/s3_gc_store.ts']);
   });
 });

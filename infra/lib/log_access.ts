@@ -119,10 +119,17 @@ export function logAccessStatements(role: LogRole, resources: LogResources): Pol
     ];
   }
   if (role === 'drBundle') {
-    // Exports the table to the DR bucket and copies the blob prefixes; it never reads or
-    // changes an item. The export statement on the DR bucket belongs to the job that owns that
-    // bucket.
+    // Exports the table to the DR bucket and copies the blob prefixes. It reads only the scenario
+    // tails and the model head, to tell an idle day from one with changes (§7.4 step 1), and
+    // never changes an item. The export statement on the DR bucket belongs to the job that owns
+    // that bucket.
     return [
+      new PolicyStatement({
+        sid: 'drBundleReadLog',
+        actions: READ_ACTIONS,
+        resources: [tableArn],
+        conditions: leadingKeys([SCENARIOS, MODEL]),
+      }),
       new PolicyStatement({
         sid: 'drBundleExportTable',
         actions: ['dynamodb:ExportTableToPointInTime', 'dynamodb:DescribeExport'],
