@@ -17,7 +17,7 @@ interface Setup {
   readonly store: MemoryStore;
   readonly clock: { now: number };
   readonly runner: ImportJobRunner;
-  submit(text?: string, type?: 'values' | 'members' | 'intersections'): Promise<string>;
+  submit(text?: string, type?: 'values' | 'holds' | 'members' | 'intersections'): Promise<string>;
 }
 
 async function setup(): Promise<Setup> {
@@ -63,6 +63,22 @@ function baseEntries(harness: ImportHarness, code: string, jobId: string): Promi
 }
 
 describe('ImportJobRunner', () => {
+  it('runs a holds job with the holds import and records its progress', async () => {
+    const { runner, harness, submit } = await setup();
+    const id = await submit(
+      'scenario_code,measure_code,PRODUCT,LOCATION,Y2026-W02\nBASELINE,CONSENSUS,SKU-001,SIT-06,1\n',
+      'holds',
+    );
+    const outcome = await runner.run(id);
+    expect(outcome).toMatchObject({
+      kind: 'finished',
+      report: { ok: true, type: 'holds', stats: { holdsCreated: 1 } },
+    });
+    expect((await harness.jobs.get(id))?.progress.map((p) => [p.scenario, p.status])).toEqual([
+      ['BASELINE', 'committed'],
+    ]);
+  });
+
   it('claims a pending job, runs it and stores the report and the per scenario progress', async () => {
     const { runner, harness, submit } = await setup();
     const id = await submit();

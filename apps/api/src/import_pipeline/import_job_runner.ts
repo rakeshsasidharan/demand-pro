@@ -146,9 +146,13 @@ export class ImportJobRunner {
     if (cubeCode === undefined) {
       return failedReport(job.type, 'the import has no cube', name);
     }
-    return job.type === 'values'
-      ? pipeline.importValues(cubeCode, storeValuesSource(store, key, name, bytes), request)
-      : pipeline.importIntersections(cubeCode, storeSource(store, key, name, bytes), request);
+    if (job.type === 'values') {
+      return pipeline.importValues(cubeCode, storeValuesSource(store, key, name, bytes), request);
+    }
+    if (job.type === 'holds') {
+      return pipeline.importHolds(cubeCode, storeValuesSource(store, key, name, bytes), request);
+    }
+    return pipeline.importIntersections(cubeCode, storeSource(store, key, name, bytes), request);
   }
 }
 

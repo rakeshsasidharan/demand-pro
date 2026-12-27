@@ -72,6 +72,7 @@ describe('POST /api/admin/imports', () => {
     [{ type: 'members', fileName: 'a.csv', sizeBytes: 0 }, /sizeBytes must be/],
     [{ type: 'members', fileName: 'a.csv', sizeBytes: 1.5 }, /sizeBytes must be/],
     [{ type: 'values', fileName: 'a.csv', sizeBytes: 1 }, /need the code of the cube/],
+    [{ type: 'holds', fileName: 'a.csv', sizeBytes: 1 }, /need the code of the cube/],
     [
       { type: 'values', fileName: 'a.csv', sizeBytes: 1, cubeCode: 'a b' },
       /need the code of the cube/,

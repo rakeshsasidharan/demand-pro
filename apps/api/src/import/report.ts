@@ -1,4 +1,4 @@
-export type ImportType = 'members' | 'intersections' | 'values';
+export type ImportType = 'members' | 'intersections' | 'values' | 'holds';
 
 /** One problem found in a file. `row` is the file line number (the header is row 1); 0 means the file as a whole. */
 export interface ImportIssue {

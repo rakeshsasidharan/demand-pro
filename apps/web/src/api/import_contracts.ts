@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /** Body of `POST /admin/imports` (tech spec §8.1). */
 export interface CreateImportBody {
-  type: 'members' | 'intersections' | 'values';
+  type: 'members' | 'intersections' | 'values' | 'holds';
   fileName: string;
   sizeBytes: number;
   /** Required for intersection and value imports. */
@@ -26,7 +26,7 @@ export const ImportIssueSchema = z.object({
 export type ImportIssue = z.infer<typeof ImportIssueSchema>;
 
 export const ImportReportSchema = z.object({
-  type: z.enum(['members', 'intersections', 'values']),
+  type: z.enum(['members', 'intersections', 'values', 'holds']),
   ok: z.boolean(),
   issues: z.array(ImportIssueSchema),
   totalIssues: z.number().int().nonnegative(),
@@ -38,7 +38,7 @@ export type ImportReport = z.infer<typeof ImportReportSchema>;
 /** `GET /admin/imports/:id`: status plus the validation report once the job has finished. */
 export const ImportJobSchema = z.object({
   id: z.string(),
-  type: z.enum(['members', 'intersections', 'values']),
+  type: z.enum(['members', 'intersections', 'values', 'holds']),
   status: z.enum(['pending', 'running', 'succeeded', 'failed']),
   fileName: z.string().nullable().optional(),
   report: ImportReportSchema.nullable(),

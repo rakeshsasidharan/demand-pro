@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import type { ScenarioCubesMachine, ScenarioCubesState } from '../cube';
+import type { HoldChange, ScenarioCubesMachine, ScenarioCubesState } from '../cube';
 import { Bitmap } from './growable';
 import { ValueLineScanner } from './csv_scanner';
 import { forEachLine } from './line_reader';
@@ -193,4 +193,67 @@ export function mergeScenario(
   const cubes = new Map(state.cubes);
   cubes.set(plan.cubeId, { ...loaded, values });
   return { stats, base: machine.encode({ ...state, cubes }) };
+}
+
+/**
+ * Merges a holds file into the scenario (#183): every cell the file marks becomes held, every
+ * other cell keeps its hold as it is. Returns the encoded base, or none when every marked cell is
+ * already held, so a repeated import writes nothing. The cube is the replica's own, so the holds
+ * are applied only for the encode and taken back before the plan returns.
+ */
+export function mergeHolds(
+  state: ScenarioCubesState,
+  plan: ValuesPlan,
+  file: FileCells,
+  machine: ScenarioCubesMachine,
+): MergeResult {
+  const loaded = state.cubes.get(plan.cubeId);
+  const { structure } = plan;
+  const { weekCount } = structure;
+  if (
+    loaded === undefined ||
+    loaded.structure.rowCount !== structure.rowCount ||
+    loaded.structure.weekCount !== weekCount
+  ) {
+    throw new ImportModelChangedError();
+  }
+  const added: HoldChange[] = [];
+  for (const [measure, cells] of file.measures) {
+    const measureId = plan.measureIds[measure] as string;
+    if (!loaded.values.has(measureId)) {
+      throw new ImportModelChangedError();
+    }
+    const { set } = cells;
+    for (let word = 0; word < set.words.length; word += 1) {
+      const bits = set.words[word] as number;
+      if (bits === 0) {
+        continue;
+      }
+      for (let bit = 0; bit < WORD; bit += 1) {
+        if (((bits >>> bit) & 1) === 0) {
+          continue;
+        }
+        const index = word * WORD + bit;
+        const row = Math.floor(index / weekCount);
+        const week = index % weekCount;
+        if (!loaded.cube.isHeld(measureId, row, week)) {
+          added.push({ measureId, row, week, held: true });
+        }
+      }
+    }
+  }
+  const stats = {
+    cellsInFile: file.cellsInFile,
+    holdsCreated: added.length,
+    holdsUnchanged: file.cellsInFile - added.length,
+  };
+  if (added.length === 0) {
+    return { stats };
+  }
+  loaded.cube.applyHoldChanges(added);
+  try {
+    return { stats, base: machine.encode(state) };
+  } finally {
+    loaded.cube.applyHoldChanges(added.map((change) => ({ ...change, held: false })));
+  }
 }

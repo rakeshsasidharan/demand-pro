@@ -28,6 +28,11 @@ export interface Importer {
     source: ValuesFileSource,
     request: ImportRequest,
   ): Promise<ImportReport>;
+  importHolds(
+    cubeCode: string,
+    source: ValuesFileSource,
+    request: ImportRequest,
+  ): Promise<ImportReport>;
 }
 
 /** A job id for one import of the command line. */
@@ -43,6 +48,7 @@ export const USAGE = `Usage:
   importer members --members <members.csv> [--levels <levels.csv>]
   importer intersections --cube <code> <file.csv>
   importer values --cube <code> <file.csv>
+  importer holds --cube <code> <file.csv>
   importer fixture <directory>
 
 Options (all commands):
@@ -52,6 +58,7 @@ Options (all commands):
 members        Imports dimension levels and members. Members are merged by dimension and code.
 intersections  Imports the leaf-member combinations of a cube. Existing ones are left alone.
 values         Imports a weekly values matrix. Closed weeks may be written (D13) and are audited.
+holds          Imports held cells from a support dump holds file: 1 marks a held cell, empty leaves it as is.
 fixture        Imports a tools/datagen fixture: members, then each cube's intersections and values.
                The model (dimensions, scenarios, cubes, measures) must already exist: pnpm db:seed
                creates it from a fixture.
@@ -63,7 +70,11 @@ export class UsageError extends Error {}
 
 export type Command =
   | { readonly kind: 'members'; readonly members: string; readonly levels?: string }
-  | { readonly kind: 'intersections' | 'values'; readonly cube: string; readonly file: string }
+  | {
+      readonly kind: 'intersections' | 'values' | 'holds';
+      readonly cube: string;
+      readonly file: string;
+    }
   | { readonly kind: 'fixture'; readonly directory: string };
 
 export interface Parsed {
@@ -112,7 +123,8 @@ export function parseCommand(argv: readonly string[]): Parsed {
       };
     }
     case 'intersections':
-    case 'values': {
+    case 'values':
+    case 'holds': {
       const [file] = positionals;
       if (values.cube === undefined || file === undefined) {
         throw new UsageError(`${name} needs --cube <code> and a CSV file`);
@@ -193,16 +205,21 @@ export async function execute({ command, options }: Parsed, service: Importer): 
       return { ok, output };
     }
     case 'intersections':
-    case 'values': {
-      const ok = await step(`${command.kind} (${command.cube})`, async () =>
-        command.kind === 'intersections'
-          ? service.importIntersections(
-              command.cube,
-              await fileSource(command.file),
-              request(options),
-            )
-          : service.importValues(command.cube, await valuesSource(command.file), request(options)),
-      );
+    case 'values':
+    case 'holds': {
+      const ok = await step(`${command.kind} (${command.cube})`, async () => {
+        if (command.kind === 'intersections') {
+          return service.importIntersections(
+            command.cube,
+            await fileSource(command.file),
+            request(options),
+          );
+        }
+        const source = await valuesSource(command.file);
+        return command.kind === 'holds'
+          ? service.importHolds(command.cube, source, request(options))
+          : service.importValues(command.cube, source, request(options));
+      });
       return { ok, output };
     }
     case 'fixture': {

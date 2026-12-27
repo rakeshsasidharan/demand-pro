@@ -43,8 +43,7 @@ const csvLine = (cells: readonly string[]): string => cells.map(csvCell).join(',
  * §19.5): `scenario_code, measure_code`, one column per cube dimension (by code), then one
  * column per week. A cell is empty when it holds no value. The values file imports through the
  * normal values import into another environment, and DuckDB reads it directly. The holds file
- * has the same layout with `1` in each held week; there is no import for holds yet, so it is
- * for reading, comparing and support questions.
+ * has the same layout with `1` in each held week; the holds import (#183) reads it back.
  *
  * The scenario is read through the replica, as the API does, so the dump is exactly what a
  * request at the same log version would see. Stored values are written: for an override
