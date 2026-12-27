@@ -4,7 +4,7 @@ import { cellCountSource } from '../event_log/test_support';
 import { ModelError } from '../model/errors';
 import { modelDocumentKey, type ModelDocument } from './document';
 import { ModelCache } from './loaded_model';
-import { ModelChangeService, ModelNotInitialisedError } from './model_change_service';
+import { ModelChangeService } from './model_change_service';
 import {
   buildDemoDocument,
   changeHarness as harness,
@@ -134,7 +134,26 @@ describe('the model change of a mutation (design §5.3)', () => {
     expect(dimensionByCode(current.document, 'LOCATION').name).toBe('Places');
   });
 
-  it('refuses to change a model that has no document yet', async () => {
+  it('reads an environment with no document as the empty model', async () => {
+    const blobs = new MemoryBlobStore();
+    const service = new ModelChangeService({
+      log: new MemoryLogStore(),
+      blobs,
+      cache: new ModelCache(blobs),
+      countSource: cellCountSource,
+    });
+    const { document } = await service.current();
+    expect(document).toMatchObject({
+      modelVersion: 1,
+      cubes: [],
+      measures: [],
+      worksheets: [],
+      scenarios: [],
+    });
+    expect(document.dimensions.map((d) => d.kind)).toEqual(['time']);
+  });
+
+  it('writes the first document on the first change to an empty environment', async () => {
     const log = new MemoryLogStore();
     const blobs = new MemoryBlobStore();
     const service = new ModelChangeService({
@@ -142,10 +161,38 @@ describe('the model change of a mutation (design §5.3)', () => {
       blobs,
       cache: new ModelCache(blobs),
       countSource: cellCountSource,
+      retryDelayMs: 1,
     });
-    await expect(
-      service.createDimension(ACTOR, { code: 'X', name: 'X', levels: ['L'] }),
-    ).rejects.toBeInstanceOf(ModelNotInitialisedError);
+    const created = await service.createDimension(ACTOR, {
+      code: 'PRODUCT',
+      name: 'Product',
+      levels: ['Family', 'Product'],
+    });
+    expect(created).toMatchObject({ modelVersion: 2, data: { code: 'PRODUCT' } });
+    const head = await log.modelHead();
+    expect(head.version).toBe(2);
+    expect(head.modelKey).toBeDefined();
+    const current = await service.current();
+    expect(current.document.modelVersion).toBe(2);
+    expect(current.document.dimensions.map((d) => d.code)).toEqual(['TIME', 'PRODUCT']);
+  });
+
+  it('configures time on an empty environment, whatever the horizon', async () => {
+    const blobs = new MemoryBlobStore();
+    const service = new ModelChangeService({
+      log: new MemoryLogStore(),
+      blobs,
+      cache: new ModelCache(blobs),
+      countSource: cellCountSource,
+      retryDelayMs: 1,
+    });
+    const result = await service.updateTimeConfiguration(ACTOR, {
+      type: 'gregorian_iso',
+      weekStartDay: 1,
+      horizonStartYear: 2027,
+      horizonEndYear: 2028,
+    });
+    expect(result.data.addedMembers).toBeGreaterThan(0);
   });
 });
 

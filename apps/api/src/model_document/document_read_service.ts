@@ -15,7 +15,7 @@ import type { ReadModelService } from '../read/read_service';
 import { memberAttributes, type DocumentDimension } from './document';
 import { dimensionView } from './document_change';
 import type { LoadedModel, ModelCache } from './loaded_model';
-import { ModelNotInitialisedError } from './model_change_service';
+import { emptyLoadedModel } from './empty_document';
 
 export interface DocumentReadServiceOptions {
   readonly log: LogStore;
@@ -173,7 +173,7 @@ export class DocumentReadService implements ReadModelService {
     }
     const head = await this.options.log.modelHead();
     if (head.modelKey === undefined) {
-      throw new ModelNotInitialisedError(head.version);
+      return emptyLoadedModel(head.version);
     }
     this.remember(head.version, head.modelKey);
     return this.options.cache.get(head.version, head.modelKey);
