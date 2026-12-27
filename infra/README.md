@@ -11,7 +11,6 @@ Per environment (`<env>` is `dev` or `prod`). There is no staging environment (#
 | Stack                           | Region    | Contents                                                                                                                                                                                       |
 | ------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DemandPro-<env>-Cert`          | us-east-1 | ACM certificate for the hostname, DNS-validated in the existing `rpillai.dev` zone. Holds the WAF web ACL when `enableWaf=true`.                                                               |
-| `DemandPro-<env>-Network`       | us-west-2 | Unused VPC, kept for one more deploy because other stacks still import its exports; the next release removes it (design §19.3).                                                                |
 | `DemandPro-<env>-Data`          | us-west-2 | The DynamoDB log table, the `data` bucket, and the `web`, `imports` and `snapshots` buckets.                                                                                                   |
 | `DemandPro-<env>-App`           | us-west-2 | `api`, `auth`, `import`, `snapshot`, `compaction`, `projection`, `gc` and `dr-bundle` Lambdas, HTTP API, CloudFront (OAC, origin-verify header), alias records, access parameters and secrets. |
 | `DemandPro-<env>-Observability` | us-west-2 | Alert topic. #41 adds the dashboard, alarms and budgets.                                                                                                                                       |
@@ -309,11 +308,15 @@ stack output while another stack still imports it:
    app ties the old stacks any more, so the app states their order (#194): in prod the
    `DemandPro-prod-Backup` stack stays with nothing in it and is updated before Data, which drops
    its import of the cluster; Network is updated after Data, once Data no longer imports its
-   subnets and security group. The Network stack stays with no consumer.
+   subnets and security group. The Network stack stays with no consumer until deploy 2.
 2. **Clean-up**, per environment, by hand, with credentials that may delete these resources:
    `infra/scripts/decommission_cleanup.sh <dev|prod>` deletes the AWS Backup recovery points and both
    vaults (us-west-2 and us-east-1), the RDS-managed master secret if RDS left it, and the retained
    Aurora log group, then lists anything of the old backend that is left and exits 1 if there is any.
-3. **Deploy 2** (the follow-up issue): remove `NetworkStack` and the emptied prod Backup stack from
-   the app, deploy, and destroy both stacks, plus `DemandPro-prod-BackupVault` in us-east-1, which
-   left the app in deploy 1 and holds only its retained vault.
+3. **Deploy 2** (#187, this release): `NetworkStack` and the emptied prod Backup stack are no longer
+   in the app. The pipeline deploys as usual; it never touches a stack that left the app, so destroy
+   the old stacks by hand afterwards, per environment, with credentials that may delete them:
+   `cdk destroy DemandPro-<env>-Network` (both environments) and, in prod only,
+   `DemandPro-prod-Backup` (us-west-2) and `DemandPro-prod-BackupVault` (us-east-1, which left the
+   app in deploy 1 and holds only its retained vault). Then run `decommission_cleanup.sh <dev|prod>`
+   again: it also lists these stacks, and must report nothing and exit 0.

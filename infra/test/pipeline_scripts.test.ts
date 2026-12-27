@@ -760,20 +760,22 @@ describe('decommission_cleanup.sh (design §19.3)', () => {
     expect(calls().some((call) => call.includes('delete-'))).toBe(false);
   });
 
-  it('lists what it cannot remove and fails: the cluster, its snapshots and the Network stack', () => {
+  it('lists what it cannot remove and fails: the cluster, its snapshots and the old stacks', () => {
     leave({
       vaults: {},
       secrets: [],
       logGroups: [],
       clusters: ['demandpro-prod-aurora'],
       snapshots: ['demandpro-prod-aurora-final'],
-      stacks: ['DemandPro-prod-Network'],
+      stacks: ['DemandPro-prod-Network', 'DemandPro-prod-Backup', 'DemandPro-prod-BackupVault'],
     });
     const result = run('decommission_cleanup.sh', ['prod']);
     expect(result.status).toBe(1);
     expect(result.output).toContain('cluster: demandpro-prod-aurora');
     expect(result.output).toContain('cluster snapshots: demandpro-prod-aurora-final');
     expect(result.output).toContain('DemandPro-prod-Network: still there');
+    expect(result.output).toContain('DemandPro-prod-Backup: still there');
+    expect(result.output).toContain('DemandPro-prod-BackupVault: still there');
   });
 
   it('refuses an environment that is not dev or prod', () => {

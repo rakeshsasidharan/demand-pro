@@ -55,7 +55,6 @@ describe('stack names', () => {
     for (const env of ENVIRONMENT_NAMES) {
       expect(STACK_KINDS.map((kind) => stacks.environments[env][kind].stackName)).toEqual([
         `DemandPro-${env}-Cert`,
-        `DemandPro-${env}-Network`,
         `DemandPro-${env}-Data`,
         `DemandPro-${env}-App`,
         `DemandPro-${env}-Observability`,
@@ -68,7 +67,7 @@ describe('stack names', () => {
   it('deploys CertStack to us-east-1 and everything else to us-west-2', () => {
     for (const env of ENVIRONMENT_NAMES) {
       expect(stacks.environments[env].cert.region).toBe('us-east-1');
-      for (const kind of ['network', 'data', 'app', 'observability'] as const) {
+      for (const kind of ['data', 'app', 'observability'] as const) {
         expect(stacks.environments[env][kind].region).toBe('us-west-2');
       }
     }
@@ -118,7 +117,6 @@ describe.each(ENVIRONMENT_NAMES)('%s resource naming and tags', (env) => {
       Tags: tag,
     });
     templateFor(stacks, env, 'data').allResourcesProperties('AWS::S3::Bucket', { Tags: tag });
-    templateFor(stacks, env, 'network').hasResourceProperties('AWS::EC2::VPC', { Tags: tag });
     templateFor(stacks, env, 'observability').hasResourceProperties('AWS::SNS::Topic', {
       Tags: tag,
     });

@@ -160,7 +160,7 @@ describe('the table name can be swapped for a restored table (design §7.3)', ()
 
 describe.each(ENVIRONMENT_NAMES)('%s IAM for the log table and data bucket', (env) => {
   const all = (e: EnvironmentName): Statement[] =>
-    (['cert', 'network', 'data', 'app', 'observability'] as const).flatMap((kind) =>
+    (['cert', 'data', 'app', 'observability'] as const).flatMap((kind) =>
       iamStatements(templateFor(stacks, e, kind)),
     );
 

@@ -1,4 +1,3 @@
-import type { Stack } from 'aws-cdk-lib';
 import { Match } from 'aws-cdk-lib/assertions';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -247,32 +246,17 @@ describe('AWS Backup is gone with the database (design §19.3)', () => {
     }
   });
 
-  it('keeps prod’s Backup stack empty for decommission deploy 1, and none in dev', () => {
-    const retired = stacks.environments.prod.retiredBackup;
-    expect(retired?.stackName).toBe('DemandPro-prod-Backup');
-    expect(retired?.region).toBe('us-west-2');
-    const resources = Template.fromStack(retired as Stack).toJSON().Resources as Record<
-      string,
-      { Type: string }
-    >;
-    expect(Object.values(resources).map((resource) => resource.Type)).toEqual([
-      'AWS::CloudFormation::WaitConditionHandle',
-    ]);
-    expect(stacks.environments.dev.retiredBackup).toBeUndefined();
-  });
-
-  it('orders the decommission: Backup before Data, Data before Network (design §19.3)', () => {
+  it('has no Network or Backup stack: decommission deploy 2 removed them (design §19.3)', () => {
     for (const env of ENVIRONMENT_NAMES) {
-      const { network, data, retiredBackup } = stacks.environments[env];
-      // Network drops its exports only once Data no longer imports them.
-      expect(network.dependencies).toContain(data);
-      expect(data.dependencies).not.toContain(network);
-      if (retiredBackup !== undefined) {
-        // The emptied Backup stack drops its import of the cluster before Data deletes it.
-        expect(data.dependencies).toContain(retiredBackup);
-      }
+      const each = stacks.environments[env] as unknown as Record<string, unknown>;
+      expect(each['network']).toBeUndefined();
+      expect(each['retiredBackup']).toBeUndefined();
     }
-    expect(stacks.environments.prod.retiredBackup).toBeDefined();
+    const names = allTemplates(stacks).map((template) => JSON.stringify(template.toJSON()));
+    for (const template of names) {
+      expect(template).not.toContain('AWS::EC2::VPC"');
+      expect(template).not.toContain('AWS::EC2::SecurityGroup"');
+    }
   });
 
   it('adds no resource that bills while idle beyond storage, alarms and the dashboard', () => {
