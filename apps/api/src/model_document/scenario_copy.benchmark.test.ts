@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { compactScenario } from '../event_log/compaction';
 import { MemoryBlobStore, MemoryLogStore } from '../event_log/memory_stores';
 import { DEFAULT_FREEZE_LEASE_MS } from '../event_log/model_fence';
 import type { StateMachine } from '../event_log/scenario_replica';
@@ -103,10 +104,14 @@ describe.skipIf(!enabled)('scenario copy at the scale target', () => {
       blobs,
       cache: new ModelCache(blobs),
       countSource: { stateCounts: () => new ValueCounts(), deltaEffects: () => [] },
-      copier: replicaCopier(log, blobs, denseMachine, (state) => ({
-        copiedValues: filledCells(state),
-        copiedHolds: 0,
-      })),
+      // The source moved after its compaction: the copy cannot reuse a base and writes a fresh one.
+      copier: {
+        ...replicaCopier(log, blobs, denseMachine, (state) => ({
+          copiedValues: filledCells(state),
+          copiedHolds: 0,
+        })),
+        compact: () => Promise.resolve(),
+      },
     });
 
     const started = performance.now();
@@ -115,5 +120,52 @@ describe.skipIf(!enabled)('scenario copy at the scale target', () => {
 
     expect(copied.data.copiedValues).toBe(ROWS * WEEKS * MEASURES.length);
     expect(elapsed).toBeLessThan(DEFAULT_FREEZE_LEASE_MS / 3);
+  });
+  it('names the compacted source base and moves no data', { timeout: 120_000 }, async () => {
+    const document = buildDemoDocument({ products: 5000, locations: 10, years: 2 });
+    const log = new MemoryLogStore({ initialModelVersion: 0 });
+    const blobs = new MemoryBlobStore();
+    const modelKey = modelDocumentKey('v1');
+    await blobs.putIfAbsent(modelKey, await encodeDocument(document));
+    const source = denseMachine.empty(undefined);
+    for (const column of source.values) {
+      for (let cell = 0; cell < column.length; cell += 1) {
+        column[cell] = Math.random() * 1000;
+      }
+    }
+    const sourceId = document.scenarios[0]!.id;
+    await blobs.putIfAbsent('bases/source', sealBody(denseMachine.encode(source)));
+    await log.switchModel({
+      expectedHead: 0,
+      nextHead: { version: 1, modelKey },
+      entries: [{ ...genesis(sourceId, 1, 'bases/source'), modelKey }],
+    });
+    // The admin Lambda compacts the source just before freezing, outside the hold.
+    await compactScenario(log, blobs, denseMachine, sourceId);
+    const keysBefore = blobs.keys().length;
+    const copier = replicaCopier(
+      log,
+      blobs,
+      denseMachine,
+      (state) => ({ copiedValues: filledCells(state), copiedHolds: 0 }),
+      () => ({ copiedValues: ROWS * WEEKS * MEASURES.length, copiedHolds: 0 }),
+    );
+    const service = new ModelChangeService({
+      log,
+      blobs,
+      cache: new ModelCache(blobs),
+      countSource: { stateCounts: () => new ValueCounts(), deltaEffects: () => [] },
+      // Already compacted above: the timed call is the one that holds edits.
+      copier: { ...copier, compact: () => Promise.resolve() },
+    });
+
+    const started = performance.now();
+    const copied = await service.copyScenario('bench', sourceId, { code: 'COPY', name: 'Copy' });
+    const elapsed = performance.now() - started;
+
+    expect(copied.data.copiedValues).toBe(ROWS * WEEKS * MEASURES.length);
+    // Only the model document was written: no base for the copy.
+    expect(blobs.keys().length).toBe(keysBefore + 1);
+    expect(elapsed).toBeLessThan(DEFAULT_FREEZE_LEASE_MS / 10);
   });
 });

@@ -283,6 +283,25 @@ export function baseValueCounts(body: Uint8Array): ValueCounts {
   return decodeCountSection(splitBase(body).counts);
 }
 
+/**
+ * What a base carries, for a scenario copy that reuses it (design §15.4): the non-null values
+ * from its count section and the held cells from its manifest, without decoding any cube.
+ */
+export function baseCopyCounts(body: Uint8Array): { copiedValues: number; copiedHolds: number } {
+  const parts = splitBase(body);
+  let copiedValues = 0;
+  for (const total of decodeCountSection(parts.counts).totals().values()) {
+    copiedValues += total;
+  }
+  let copiedHolds = 0;
+  for (const section of parts.manifest.cubes) {
+    for (const pairs of Object.values(section.holds)) {
+      copiedHolds += pairs.length / 2;
+    }
+  }
+  return { copiedValues, copiedHolds };
+}
+
 function holdsOf(raw: Readonly<Record<string, readonly number[]>>): CubeHolds {
   const holds = new Map<string, Array<{ row: number; week: number }>>();
   for (const [measureId, pairs] of Object.entries(raw)) {
