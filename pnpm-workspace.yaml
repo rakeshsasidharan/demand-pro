@@ -3,7 +3,6 @@ packages:
   - packages/*
   - tools/*
   - infra
-  - e2e
 
 onlyBuiltDependencies:
   - esbuild

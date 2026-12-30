@@ -15,6 +15,7 @@
     "test:watch": "vitest",
     "test:bench": "DEMANDPRO_BENCH=1 vitest run benchmark --no-file-parallelism",
     "e2e": "pnpm --filter @demandpro/web e2e",
+    "e2e:acceptance": "pnpm --filter @demandpro/web e2e:acceptance",
     "build": "tsc -b && pnpm -r --if-present build",
     "dev": "pnpm -r --parallel --if-present dev",
     "db:up": "docker compose up -d --wait dynamodb",

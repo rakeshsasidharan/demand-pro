@@ -1,0 +1,98 @@
+name: Nightly acceptance
+
+# The end-to-end acceptance suite (#35) on the 50k fixture, including PS §13.3 Scenario E
+# (scale), which the 1k run on every pull request skips. It also writes the flake history: how
+# often the acceptance job on main failed over the last 14 days, and how often only a re-run
+# made it pass.
+
+on:
+  schedule:
+    - cron: '47 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # The flake history reads the CI runs and jobs on main.
+  actions: read
+
+concurrency:
+  group: nightly-acceptance
+  cancel-in-progress: false
+
+jobs:
+  acceptance:
+    name: Acceptance (50k fixture)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.1.0
+        ports:
+          - 8001:8000
+    env:
+      DEMANDPRO_DYNAMODB_URL: http://127.0.0.1:8001
+      DEMANDPRO_ACCEPTANCE_FIXTURE: 50k
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium and its system libraries
+        run: pnpm --filter @demandpro/web exec playwright install --with-deps chromium
+
+      # Deterministic: the same seed always writes the same 50,000 intersections.
+      - name: Generate the 50k fixture
+        run: pnpm --filter @demandpro/datagen generate --preset 50k --out "$RUNNER_TEMP/fixture-50k"
+
+      - name: Acceptance suite
+        run: DEMANDPRO_ACCEPTANCE_SEED_DIR="$RUNNER_TEMP/fixture-50k" pnpm e2e:acceptance
+
+      - name: Summarise the run
+        if: always() && hashFiles('apps/web/test-results/acceptance/results.json') != ''
+        run: pnpm --filter @demandpro/api exec tsx "$GITHUB_WORKSPACE/apps/web/e2e/acceptance/flake_report.ts" summary --fixture 50k --report "$GITHUB_WORKSPACE/apps/web/test-results/acceptance/results.json"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-50k
+          path: |
+            apps/web/test-results/acceptance/
+            apps/web/playwright-report/acceptance/
+          retention-days: 14
+
+  flake-history:
+    name: Flake history
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Acceptance flake history on main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm --filter @demandpro/api exec tsx "$GITHUB_WORKSPACE/apps/web/e2e/acceptance/flake_report.ts" history --days 14 --workflow ci.yml --job Acceptance

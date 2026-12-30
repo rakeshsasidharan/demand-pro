@@ -11,6 +11,8 @@ const ORIGIN = `http://127.0.0.1:${PORT}`;
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
+  // The acceptance suite runs the real API on DynamoDB Local (`playwright.acceptance.config.ts`).
+  testIgnore: 'acceptance/**',
   fullyParallel: true,
   forbidOnly: process.env['CI'] !== undefined,
   retries: process.env['CI'] === undefined ? 0 : 1,

@@ -34,11 +34,18 @@ document, the scenario logs, the audit trail) in memory and seeds the demo model
 install and nothing to migrate. The data is gone when the server stops. `DEMANDPRO_SEED=off`
 starts it empty, and `DEMANDPRO_SEED_DIR` seeds from another datagen fixture folder.
 
+To keep the data across restarts, point the API at DynamoDB Local: start it with `pnpm db:up` and
+run the API with `DEMANDPRO_DYNAMODB_URL=http://127.0.0.1:8001`. The log, audit trail, reasons and
+import jobs then live in the table `DEMANDPRO_LOG_TABLE` (default `demandpro-local-log`, created
+when missing) and the blobs on disk in `DEMANDPRO_BLOB_DIR` (default `apps/api/.local/blobs`). The
+seed runs only while the table has no model.
+
 `pnpm db:seed` seeds a deployed environment instead (dev): set `LOG_TABLE_NAME`, `DATA_BUCKET` and
 AWS credentials. It does nothing when the environment already has a model.
 
 `pnpm db:up` starts DynamoDB Local on `127.0.0.1:8001` (override with `DEMANDPRO_DYNAMODB_PORT`)
-for the log store contract tests; they start a container of their own when it is not running.
+for the log store contract tests and the acceptance suite; the contract tests start a container of
+their own when it is not running.
 
 ## Importing data
 
@@ -74,22 +81,23 @@ plus one outcome per scenario:
 
 ## Scripts
 
-| Script              | What it does                                                        |
-| ------------------- | ------------------------------------------------------------------- |
-| `pnpm typecheck`    | Type-checks every project through TypeScript project references     |
-| `pnpm lint`         | ESLint across the repo; **any warning fails**                       |
-| `pnpm format`       | Formats the repo with Prettier                                      |
-| `pnpm format:check` | Fails if any file is not formatted                                  |
-| `pnpm test`         | Runs every Vitest project once                                      |
-| `pnpm test:watch`   | Runs Vitest in watch mode                                           |
-| `pnpm test:bench`   | Runs the timing benchmarks (skipped by `pnpm test`)                 |
-| `pnpm e2e:bench`    | Runs the browser performance budgets                                |
-| `pnpm e2e`          | Builds the web app and runs the Playwright browser tests            |
-| `pnpm build`        | Type-checks, then runs each package's `build` script                |
-| `pnpm dev`          | Runs each package's `dev` script in parallel                        |
-| `pnpm db:up`        | Starts DynamoDB Local with Docker Compose                           |
-| `pnpm db:down`      | Stops DynamoDB Local; data is kept in a named volume                |
-| `pnpm db:seed`      | Seeds the demo model into the environment named by `LOG_TABLE_NAME` |
+| Script                | What it does                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| `pnpm typecheck`      | Type-checks every project through TypeScript project references                    |
+| `pnpm lint`           | ESLint across the repo; **any warning fails**                                      |
+| `pnpm format`         | Formats the repo with Prettier                                                     |
+| `pnpm format:check`   | Fails if any file is not formatted                                                 |
+| `pnpm test`           | Runs every Vitest project once                                                     |
+| `pnpm test:watch`     | Runs Vitest in watch mode                                                          |
+| `pnpm test:bench`     | Runs the timing benchmarks (skipped by `pnpm test`)                                |
+| `pnpm e2e:bench`      | Runs the browser performance budgets                                               |
+| `pnpm e2e`            | Builds the web app and runs the Playwright browser tests                           |
+| `pnpm e2e:acceptance` | Builds the web app and runs the end-to-end acceptance suite (needs DynamoDB Local) |
+| `pnpm build`          | Type-checks, then runs each package's `build` script                               |
+| `pnpm dev`            | Runs each package's `dev` script in parallel                                       |
+| `pnpm db:up`          | Starts DynamoDB Local with Docker Compose                                          |
+| `pnpm db:down`        | Stops DynamoDB Local; data is kept in a named volume                               |
+| `pnpm db:seed`        | Seeds the demo model into the environment named by `LOG_TABLE_NAME`                |
 
 ## Performance benchmarks
 
@@ -136,6 +144,33 @@ machines, so regenerate on the CI image: run the **Update visual baselines** wor
 `workflow_dispatch`) on your branch, download the `visual-baselines` artifact and commit its files
 over `apps/web/e2e/__screenshots__`. Comparisons allow 2 % of the pixels to differ to absorb
 anti-aliasing; layout changes still fail.
+
+## Acceptance tests
+
+`apps/web/e2e/acceptance` proves the product works end to end (tech spec §13, #35): PS §13.3
+Scenarios A–E, an aggregate edit with its spread and roll-up refresh, paste, a slicer change, the
+filter banner, search reveal, a failed save with Retry, and an admin who builds a dimension, cube,
+measure and worksheet that a planner then plans in. Nothing is faked: the **real API** runs on
+DynamoDB Local and local-disk blobs, seeded with a datagen fixture into a fresh table per run, under
+a production build of the app, and every test signs in through `/auth/login`.
+
+```sh
+pnpm db:up                 # DynamoDB Local on 127.0.0.1:8001
+pnpm e2e:acceptance        # the 1k fixture, as every pull request runs it
+```
+
+| Variable                        | Default                 | What it does                                                 |
+| ------------------------------- | ----------------------- | ------------------------------------------------------------ |
+| `DEMANDPRO_DYNAMODB_URL`        | `http://127.0.0.1:8001` | DynamoDB Local                                               |
+| `DEMANDPRO_ACCEPTANCE_FIXTURE`  | `1k`                    | `1k` (the committed fixture) or `50k`                        |
+| `DEMANDPRO_ACCEPTANCE_SEED_DIR` |                         | The 50k fixture: `datagen generate --preset 50k --out <dir>` |
+
+Scenario E (scale) runs only on the 50k fixture, which the **Nightly acceptance** workflow
+generates and runs. The suite runs one test at a time and **never retries**: a job that fails and
+then passes when re-run on the same commit is a flake. Each CI run writes a summary of its failures
+and measurements (`flake_report.ts summary`), and the nightly workflow writes the flake history of
+the `Acceptance` job on main over 14 days (`flake_report.ts history`). Results, HTML report and
+traces are uploaded as the `acceptance-1k` and `acceptance-50k` artifacts.
 
 ## Storage
 
@@ -191,7 +226,6 @@ Later issues add these workspaces, which the pnpm workspace already includes:
 | Path      | Contents                 | Issue        |
 | --------- | ------------------------ | ------------ |
 | `tools/*` | datagen, importer, bench | #9, #13, #36 |
-| `e2e`     | Playwright suite         | #35          |
 
 ## Conventions
 
