@@ -2,6 +2,7 @@ import type { ReadScenario } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
 import { GitBranchIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { useEndpoints } from '../api/api_context';
 import { CodeBadge } from '../components/code_badge';
@@ -52,7 +53,23 @@ const COLUMNS: readonly DataTableColumn<ReadScenario>[] = [
  */
 export function ScenariosPage() {
   const endpoints = useEndpoints();
-  const [creating, setCreating] = useState(false);
+  // `?new=1` (the sidebar's "New scenario" link) opens the New scenario dialog; closing it
+  // drops the parameter, so Back does not reopen it.
+  const [params, setParams] = useSearchParams();
+  const creating = params.has('new');
+  const setCreating = (next: boolean): void =>
+    setParams(
+      (current) => {
+        const updated = new URLSearchParams(current);
+        if (next) {
+          updated.set('new', '1');
+        } else {
+          updated.delete('new');
+        }
+        return updated;
+      },
+      { replace: !next },
+    );
   const [open, setOpen] = useState<Open>();
   const query = useQuery({ queryKey: MODEL_KEY, queryFn: ({ signal }) => endpoints.model(signal) });
   const update = useAdminMutation(

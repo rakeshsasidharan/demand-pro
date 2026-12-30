@@ -127,17 +127,35 @@ test.describe('sidebar', () => {
 });
 
 test.describe('admin group', () => {
-  test('is shown to an admin in the order of the UI spec', async ({ page }) => {
+  test('is shown to an admin above Planning, in the order of the UI spec', async ({ page }) => {
     await openShell(page);
     const admin = page.getByRole('list', { name: 'Admin' });
-    await expect(admin.getByRole('link')).toHaveText([
-      'Dimensions',
-      'Time',
-      'Cubes',
-      'Measures',
+    await expect(admin.getByRole('link')).toHaveText(['Dimensions', 'Time', 'Cubes', 'Measures']);
+    const planning = page.getByRole('list', { name: 'Planning' });
+    await expect(planning.getByRole('link')).toHaveText([
       'Worksheets',
+      'All worksheets',
+      'Manage worksheets',
       'Scenarios',
+      'All scenarios',
+      'New scenario',
     ]);
+    const adminTop = (await admin.boundingBox())?.y ?? Number.NaN;
+    const planningTop = (await planning.boundingBox())?.y ?? Number.NaN;
+    expect(adminTop).toBeLessThan(planningTop);
+  });
+
+  test('opens the New scenario dialog from the sidebar', async ({ page }) => {
+    await openShell(page);
+    await page
+      .getByRole('list', { name: 'Planning' })
+      .getByRole('link', { name: 'New scenario' })
+      .click();
+    await expect(page).toHaveURL(/\/admin\/scenarios\?new=1$/);
+    await expect(page.getByRole('dialog', { name: 'New scenario' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'New scenario' })).toBeHidden();
+    await expect(page).toHaveURL(/\/admin\/scenarios$/);
   });
 
   test.describe('as a planner', () => {
@@ -149,6 +167,10 @@ test.describe('admin group', () => {
       await openShell(page);
       await expect(page.getByRole('list', { name: 'Admin' })).toHaveCount(0);
       await expect(page.getByText('Admin', { exact: true })).toHaveCount(0);
+      await expect(page.getByRole('list', { name: 'Planning' }).getByRole('link')).toHaveText([
+        'Worksheets',
+        'All worksheets',
+      ]);
       await page.goto('/admin/cubes');
       await expect(
         page.getByRole('heading', { name: 'Administrator access required' }),

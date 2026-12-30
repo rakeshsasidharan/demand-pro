@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Diamond, Table2 } from 'lucide-react';
+import { Diamond, GitBranch, Table2 } from 'lucide-react';
 import { Link, matchPath, useLocation } from 'react-router';
 import { useEndpoints } from '../api/api_context';
 import { Badge } from '@/components/ui/badge';
@@ -21,7 +21,14 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { useIsAdmin, useSession } from '../session/session';
-import { builtAdminItems, isAdminItemActive } from '../shell/admin_nav';
+import {
+  MANAGE_WORKSHEETS_PATH,
+  NEW_SCENARIO_PATH,
+  SCENARIOS_PATH,
+  builtAdminItems,
+  isAdminItemActive,
+  isAtOrBelow,
+} from '../shell/admin_nav';
 import { useRecentWorksheetIds } from '../shell/recent_worksheets';
 import { NavUser } from './nav_user';
 
@@ -34,7 +41,7 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
   const session = useSession();
   const isAdmin = useIsAdmin();
   const endpoints = useEndpoints();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { isMobile, setOpenMobile } = useSidebar();
   const recentIds = useRecentWorksheetIds();
 
@@ -55,6 +62,9 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
     return name === undefined ? [] : [{ id, name }];
   });
   const activeWorksheetId = matchPath('/worksheets/:worksheetId', pathname)?.params.worksheetId;
+  const manageWorksheetsActive = isAtOrBelow(MANAGE_WORKSHEETS_PATH, pathname);
+  const scenariosActive = isAtOrBelow(SCENARIOS_PATH, pathname);
+  const newScenarioActive = scenariosActive && new URLSearchParams(search).has('new');
   const environmentName = environment.data;
   const closeOnNavigate = () => {
     if (isMobile) {
@@ -90,6 +100,33 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
       </SidebarHeader>
       <SidebarContent>
         <nav aria-label="Primary" className="contents">
+          {isAdmin ? (
+            <SidebarGroup>
+              <SidebarGroupLabel>Admin</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu aria-label="Admin">
+                  {builtAdminItems().map((item) => (
+                    <SidebarMenuItem key={item.to}>
+                      <SidebarMenuButton
+                        asChild
+                        tooltip={item.label}
+                        isActive={isAdminItemActive(item, pathname)}
+                      >
+                        <Link
+                          to={item.to}
+                          aria-current={isAdminItemActive(item, pathname) ? 'page' : undefined}
+                          onClick={closeOnNavigate}
+                        >
+                          <item.icon aria-hidden="true" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          ) : null}
           <SidebarGroup>
             <SidebarGroupLabel>Planning</SidebarGroupLabel>
             <SidebarGroupContent>
@@ -122,38 +159,61 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
                         </Link>
                       </SidebarMenuSubButton>
                     </SidebarMenuSubItem>
+                    {isAdmin ? (
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton asChild isActive={manageWorksheetsActive}>
+                          <Link
+                            to={MANAGE_WORKSHEETS_PATH}
+                            aria-current={manageWorksheetsActive ? 'page' : undefined}
+                            onClick={closeOnNavigate}
+                          >
+                            <span>Manage worksheets</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    ) : null}
                   </SidebarMenuSub>
                 </SidebarMenuItem>
+                {isAdmin ? (
+                  <SidebarMenuItem>
+                    <SidebarMenuButton asChild tooltip="Scenarios" isActive={scenariosActive}>
+                      <Link
+                        to={SCENARIOS_PATH}
+                        aria-current={scenariosActive && !newScenarioActive ? 'page' : undefined}
+                        onClick={closeOnNavigate}
+                      >
+                        <GitBranch aria-hidden="true" />
+                        <span>Scenarios</span>
+                      </Link>
+                    </SidebarMenuButton>
+                    <SidebarMenuSub aria-label="Scenario links">
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton
+                          asChild
+                          isActive={scenariosActive && !newScenarioActive}
+                        >
+                          <Link to={SCENARIOS_PATH} onClick={closeOnNavigate}>
+                            <span>All scenarios</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton asChild isActive={newScenarioActive}>
+                          <Link
+                            to={NEW_SCENARIO_PATH}
+                            aria-current={newScenarioActive ? 'page' : undefined}
+                            onClick={closeOnNavigate}
+                          >
+                            <span>New scenario</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    </SidebarMenuSub>
+                  </SidebarMenuItem>
+                ) : null}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
-          {isAdmin ? (
-            <SidebarGroup>
-              <SidebarGroupLabel>Admin</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu aria-label="Admin">
-                  {builtAdminItems().map((item) => (
-                    <SidebarMenuItem key={item.to}>
-                      <SidebarMenuButton
-                        asChild
-                        tooltip={item.label}
-                        isActive={isAdminItemActive(item, pathname)}
-                      >
-                        <Link
-                          to={item.to}
-                          aria-current={isAdminItemActive(item, pathname) ? 'page' : undefined}
-                          onClick={closeOnNavigate}
-                        >
-                          <item.icon aria-hidden="true" />
-                          <span>{item.label}</span>
-                        </Link>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  ))}
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          ) : null}
         </nav>
       </SidebarContent>
       <SidebarFooter>

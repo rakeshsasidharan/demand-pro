@@ -18,9 +18,21 @@ test.describe('keyboard', () => {
         }),
       );
     }
-    // Sidebar first (logo, Worksheets, All worksheets, admin items, account menu), then the top bar.
-    expect(order.slice(0, 3)).toEqual(['DemandPro dev', 'Worksheets', 'All worksheets']);
-    expect(order).toContain('Dimensions');
+    // Sidebar first (logo, the Admin group, then Planning with its sublinks, account menu), then
+    // the top bar.
+    expect(order.slice(0, 11)).toEqual([
+      'DemandPro dev',
+      'Dimensions',
+      'Time',
+      'Cubes',
+      'Measures',
+      'Worksheets',
+      'All worksheets',
+      'Manage worksheets',
+      'Scenarios',
+      'All scenarios',
+      'New scenario',
+    ]);
     expect(order).toContain('A ada@example.test Admin');
     // The trigger's screen-reader label comes from the shadcn registry.
     expect(order).toContain('Toggle Sidebar');

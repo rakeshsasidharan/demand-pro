@@ -27,18 +27,43 @@ describe('app shell navigation', () => {
     expect(nav.getByRole('link', { name: 'All worksheets' })).toHaveAttribute('href', '/');
     expect(nav.queryByText('Admin')).not.toBeInTheDocument();
     expect(nav.queryByRole('link', { name: 'Dimensions' })).not.toBeInTheDocument();
+    // The scenario and worksheet admin pages are admin-only, so planners get no links to them.
+    expect(nav.queryByRole('link', { name: 'Scenarios' })).not.toBeInTheDocument();
+    expect(nav.queryByRole('link', { name: 'Manage worksheets' })).not.toBeInTheDocument();
   });
 
-  it('shows planning and admin items to an admin, only for pages that exist, in order', async () => {
+  it('shows the Admin group above Planning to an admin, only for pages that exist', async () => {
     renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
     const admin = await screen.findByRole('list', { name: 'Admin' });
     expect(
       within(admin)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Dimensions', 'Time', 'Cubes', 'Measures', 'Worksheets', 'Scenarios']);
+    ).toEqual(['Dimensions', 'Time', 'Cubes', 'Measures']);
+    expect(
+      within(sidebar())
+        .getAllByRole('list', { name: /^(Admin|Planning)$/ })
+        .map((list) => list.getAttribute('aria-label')),
+    ).toEqual(['Admin', 'Planning']);
     expect(screen.queryByRole('link', { name: 'Reason codes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Imports' })).not.toBeInTheDocument();
+  });
+
+  it('lists Worksheets and then Scenarios, each with its sublinks, under Planning', async () => {
+    renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
+    const planning = await screen.findByRole('list', { name: 'Planning' });
+    expect(
+      within(planning)
+        .getAllByRole('link')
+        .map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toEqual([
+      ['Worksheets', '/'],
+      ['All worksheets', '/'],
+      ['Manage worksheets', '/admin/worksheets'],
+      ['Scenarios', '/admin/scenarios'],
+      ['All scenarios', '/admin/scenarios'],
+      ['New scenario', '/admin/scenarios?new=1'],
+    ]);
   });
 
   it('highlights the current admin page', async () => {
@@ -56,17 +81,43 @@ describe('app shell navigation', () => {
     );
   });
 
-  it('gives scenarios their own admin item, apart from worksheets', async () => {
+  it('highlights Scenarios on the scenarios page', async () => {
     renderApp({ route: '/admin/scenarios', routes: SESSION(ADMIN) });
-    const admin = await within(
-      await screen.findByRole('navigation', { name: 'Primary' }),
-    ).findByRole('list', { name: 'Admin' });
-    const scenarios = within(admin).getByRole('link', { name: 'Scenarios' });
-    expect(scenarios).toHaveAttribute('href', '/admin/scenarios');
-    expect(scenarios).toHaveAttribute('aria-current', 'page');
-    const worksheets = within(admin).getByRole('link', { name: 'Worksheets' });
-    expect(worksheets).toHaveAttribute('href', '/admin/worksheets');
-    expect(worksheets).not.toHaveAttribute('aria-current');
+    const planning = await screen.findByRole('list', { name: 'Planning' });
+    expect(within(planning).getByRole('link', { name: 'Scenarios' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(planning).getByRole('link', { name: 'New scenario' })).not.toHaveAttribute(
+      'aria-current',
+    );
+    expect(within(planning).getByRole('link', { name: 'Manage worksheets' })).not.toHaveAttribute(
+      'aria-current',
+    );
+  });
+
+  it('highlights New scenario, not Scenarios, while the new scenario dialog is asked for', async () => {
+    renderApp({ route: '/admin/scenarios?new=1', routes: SESSION(ADMIN) });
+    const planning = await screen.findByRole('list', { name: 'Planning' });
+    expect(within(planning).getByRole('link', { name: 'New scenario' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(planning).getByRole('link', { name: 'Scenarios' })).not.toHaveAttribute(
+      'aria-current',
+    );
+  });
+
+  it('highlights Manage worksheets on the worksheet definition pages', async () => {
+    renderApp({ route: '/admin/worksheets', routes: SESSION(ADMIN) });
+    const planning = await screen.findByRole('list', { name: 'Planning' });
+    expect(within(planning).getByRole('link', { name: 'Manage worksheets' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(planning).getByRole('link', { name: 'Scenarios' })).not.toHaveAttribute(
+      'aria-current',
+    );
   });
 
   it('shows the breadcrumb of the current route', async () => {
