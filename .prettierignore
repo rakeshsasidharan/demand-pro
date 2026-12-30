@@ -6,3 +6,4 @@ cdk.out/
 pnpm-lock.yaml
 design/
 tools/datagen/fixtures/
+tools/datagen/data/

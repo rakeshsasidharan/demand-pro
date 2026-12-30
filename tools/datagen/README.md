@@ -55,6 +55,81 @@ if it differs, so it is never stale. Regenerate it after an intentional change w
 pnpm --filter @demandpro/datagen fixtures:small
 ```
 
+## Cloud hardware demo fixture
+
+`fixtures/hardware/` is a demo dataset for cloud infrastructure planning (#210): 200 server types
+in 10 CPU families, their components with quantity per server, and two years of weekly demand.
+It is about 2.5 MB and uses the same CSV formats, so the seed loads it like any other fixture.
+
+| Dimension | Levels                        | Members                                         |
+| --------- | ----------------------------- | ----------------------------------------------- |
+| Server    | Family › Vendor › Server type | 10 families, 170 family-vendor pairs, 200 types |
+| Component | Category › Part               | 10 categories, 500 parts                        |
+| Location  | Region › Data center          | 4 regions, 9 data centers                       |
+
+| Cube              | Dimensions           | Measures                                                       |
+| ----------------- | -------------------- | -------------------------------------------------------------- |
+| Server Demand     | Server × Location    | Unconstrained Demand, Consensus Build Plan (editable), Actuals |
+| Component Demand  | Component × Location | Gross Requirement, Actual Consumption                          |
+| Bill of Materials | Server × Component   | Quantity Per Server (`last` over time)                         |
+
+Families: AMD EPYC Turin, Genoa (with Siena), Milan and Rome; Intel Xeon 6 and Xeon Scalable 5th,
+4th, 3rd and 2nd generation; Arm (Ampere, Huawei Kunpeng and AWS Graviton). The horizon is 2026 and
+2027 by ISO week, closed through 2026-12-27: 2026 has actuals, 2027 is the plan.
+
+What is real and what is derived:
+
+| Data                                   | Source                                                                       |
+| -------------------------------------- | ---------------------------------------------------------------------------- |
+| Server model, vendor, CPU, sockets     | SPEC CPU2017 integer rate results (190 types)                                |
+| DIMM count, size, speed, rank          | SPEC result memory line                                                      |
+| Boot drive                             | SPEC result storage line; a mirrored 480 GB M.2 pair when it ran from memory |
+| Data drives and network bandwidth      | The AWS bare-metal instance type of the same CPU generation                  |
+| Graviton server types (10)             | AWS bare-metal Graviton instance types; their DIMM layout is derived         |
+| Chassis, motherboard, PSU, NIC, cables | Rules in `src/hardware_fixture.ts` (rack units, power estimate, bandwidth)   |
+| Rack rails and rack space              | Rack units of the chassis                                                    |
+| Demand                                 | Synthetic, from the seed: new families ramp up, old families wind down       |
+
+AWS sells no local drives on Genoa, Milan and Rome bare-metal types, so those servers have a
+boot drive and no data drives. Component Demand is the consensus (and actual) server demand of
+each data center times the quantity per server. It is computed when the fixture is built, so an
+edit to the consensus in the app does not flow into it.
+
+The fixture is built in two steps. The catalog (`data/hardware_catalog.json`) holds the facts
+picked from the sources; the fixture is built from the catalog alone, and a test fails if the
+committed fixture differs from what the builder writes.
+
+```sh
+# 1. Pick the 200 server types (only needed to refresh the sources)
+curl -o spec.csv 'https://www.spec.org/cgi-bin/osgresults?conf=rint2017;op=dump;format=csvdump'
+aws ec2 describe-instance-types --filters Name=bare-metal,Values=true --output json > metal.json
+pnpm --filter @demandpro/datagen exec tsx src/cli.ts hardware catalog \
+  --spec spec.csv --aws metal.json --out data/hardware_catalog.json
+
+# 2. Build the fixture from the catalog
+pnpm --filter @demandpro/datagen fixtures:hardware
+
+# Load it into the local API (memory stores) or an environment
+DEMANDPRO_SEED_DIR="$PWD/tools/datagen/fixtures/hardware" pnpm dev
+pnpm --filter @demandpro/api db:seed --dir ../../tools/datagen/fixtures/hardware
+```
+
+The seed only writes into an environment without a model, and it creates the "Demand review"
+worksheet over Server Demand.
+
+### Sources and terms
+
+Neither source is open source. Both are public, and the fixture keeps a reference to each fact.
+
+- **SPEC CPU2017 results**, © Standard Performance Evaluation Corporation, published at
+  [spec.org](https://www.spec.org/cpu2017/results/). Only system configuration fields are used,
+  not benchmark scores, under SPEC's [fair use rules](https://www.spec.org/fairuse.html). Each
+  SPEC server type links to its result page in the `reference` attribute.
+- **AWS EC2 instance types**, from the public EC2 API (`DescribeInstanceTypes`) and the
+  [instance type pages](https://aws.amazon.com/ec2/instance-types/), under the AWS site terms.
+  Each server type names the bare-metal type its drive and network profile comes from in the
+  `awsProfile` attribute.
+
 ## CSV formats
 
 This is the contract for the importer (#13). Files are UTF-8, comma separated, LF terminated,

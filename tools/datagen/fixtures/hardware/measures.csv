@@ -1,0 +1,7 @@
+cube_code,code,name,display_order,aggregation,editable,spread_fallback,validation,number_format
+SERVER_DEMAND,UNCONSTRAINED,Unconstrained Demand,1,"{""default"":""sum""}",false,equal,"{""min"":0,""integer"":true}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+SERVER_DEMAND,CONSENSUS,Consensus Build Plan,2,"{""default"":""sum""}",true,equal,"{""min"":0,""integer"":true}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+SERVER_DEMAND,ACTUAL_UNITS,Actual Units Built,3,"{""default"":""sum""}",false,equal,"{""min"":0,""integer"":true}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+COMPONENT_DEMAND,GROSS_REQUIREMENT,Gross Requirement,1,"{""default"":""sum""}",false,equal,"{""min"":0,""integer"":true}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+COMPONENT_DEMAND,ACTUAL_CONSUMPTION,Actual Consumption,2,"{""default"":""sum""}",false,equal,"{""min"":0,""integer"":true}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"
+BOM,QTY_PER,Quantity Per Server,1,"{""default"":""sum"",""overrides"":[{""dimensionId"":""TIME"",""rule"":""last""}]}",false,equal,"{""min"":0,""integer"":true}","{""decimals"":0,""thousandsSeparator"":true,""negativeStyle"":""minus"",""nullDisplay"":""—""}"

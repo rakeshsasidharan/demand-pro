@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { MemoryReasonStore } from '../cells/reason_store';
 import type { DocumentStores } from '../document_app';
@@ -7,6 +10,10 @@ import { MemoryImportJobStore } from '../import_pipeline/memory_job_store';
 import { DocumentReadService } from '../model_document/document_read_service';
 import { ModelCache } from '../model_document/loaded_model';
 import { seedDemoModel } from './seed_model';
+
+const HARDWARE_DIRECTORY = fileURLToPath(
+  new URL('../../../../tools/datagen/fixtures/hardware/', import.meta.url),
+);
 
 function emptyStores(initialModelVersion: number): DocumentStores {
   return {
@@ -45,6 +52,27 @@ describe('seedDemoModel', () => {
     },
     60_000,
   );
+
+  it('seeds the cloud hardware demo fixture (#210)', async () => {
+    const stores = emptyStores(0);
+    const summary = await seedDemoModel(stores, { directory: HARDWARE_DIRECTORY });
+    const manifest = JSON.parse(
+      readFileSync(join(HARDWARE_DIRECTORY, 'manifest.json'), 'utf8'),
+    ) as { counts: { intersections: Record<string, number> } };
+    const intersections = Object.values(manifest.counts.intersections).reduce((a, b) => a + b, 0);
+    expect(summary).toMatchObject({ seeded: true, scenarios: 2, intersections });
+    expect(summary.values).toBeGreaterThan(0);
+
+    const read = new DocumentReadService({ log: stores.log, cache: new ModelCache(stores.blobs) });
+    const model = await read.getModel();
+    expect(model.cubes.map((cube) => cube.code)).toEqual([
+      'SERVER_DEMAND',
+      'COMPONENT_DEMAND',
+      'BOM',
+    ]);
+    const { worksheets } = await read.listWorksheets();
+    expect(worksheets.map((worksheet) => worksheet.name)).toEqual(['Demand review']);
+  }, 120_000);
 
   it('does nothing when the environment already has a model', async () => {
     const stores = emptyStores(0);

@@ -1,0 +1,8 @@
+dimension_code,depth,name
+SERVER,0,Family
+SERVER,1,Vendor
+SERVER,2,Server Type
+COMPONENT,0,Category
+COMPONENT,1,Part
+LOCATION,0,Region
+LOCATION,1,Data Center
