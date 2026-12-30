@@ -1895,6 +1895,10 @@ the data survives a restart. The E2E acceptance suite runs it this way.
 tests and the E2E acceptance suite (§13). They start a container of their own when it is not running,
 and skip when Docker is not available. `pnpm db:seed` seeds a deployed
 environment instead: set `LOG_TABLE_NAME`, `DATA_BUCKET` and AWS credentials.
+It writes only into an environment without a model. `--replace` puts the
+fixture in as a new model version instead: every id follows on from the old
+document's `nextId`, so the old scenarios, whose logs stay, are never reused,
+and the switch is conditional on the head version read at the start.
 DynamoDB Local matches AWS for conditional writes, 100-item transactions,
 strongly consistent queries and pagination. It has no point-in-time recovery,
 exports, IAM or throttling, and it never deletes expired items.

@@ -20,10 +20,14 @@ function rows(directory: string, file: string): Array<Record<string, string>> {
  * What `loadFixtureModel` creates for the SQL based tests, as a model document: the time
  * dimension and configuration, the standard dimensions (a root, no levels, no members), the
  * scenarios, the cubes (no intersections) and the measures. The files of the fixture then
- * import levels, members, intersections and values into it.
+ * import levels, members, intersections and values into it. `firstIds` starts every id after an
+ * earlier document's (its `nextId`), so a document that replaces it reuses none of its ids.
  */
-export function modelDocumentFromCsv(directory: string): ModelDocument {
-  const counters = new Counters();
+export function modelDocumentFromCsv(
+  directory: string,
+  firstIds?: ModelDocument['nextId'],
+): ModelDocument {
+  const counters = new Counters(firstIds);
   const [time] = rows(directory, 'time_configuration.csv');
   const configuration: TimeConfiguration = {
     type: time?.['type'] as TimeConfiguration['type'],

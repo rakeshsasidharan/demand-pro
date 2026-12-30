@@ -17,6 +17,8 @@ export interface SeedSummary {
   readonly scenarios: number;
   readonly intersections: number;
   readonly values: number;
+  /** With `replace`: the model document that was replaced. It stays in the blob store. */
+  readonly replacedModelKey?: string;
 }
 
 export interface SeedOptions {
@@ -26,6 +28,13 @@ export interface SeedOptions {
   readonly user?: string;
   /** Where interleaved value files are split. Default: the system temporary directory. */
   readonly spillDirectory?: string;
+  /**
+   * Replace the model of an environment that already has one, as a new model version. Every
+   * id of the new document follows on from the old document's, so the old scenarios, whose
+   * logs stay where they are, are never mistaken for new ones. Meant for an environment that
+   * nobody is editing: the switch fails if the model changes while the seed runs.
+   */
+  readonly replace?: boolean;
 }
 
 const SEED_WORKSHEET = 'Demand review';
@@ -43,20 +52,28 @@ function fail(what: string, issues: ReadonlyArray<{ file: string; row: number; r
  * intersections and values through the same import pipeline the admin pages use, and a
  * worksheet over the demand cube. Locally the stores are in memory; in dev they are the table
  * and the data bucket. It does nothing when the environment already has a model, so it is safe
- * to run again.
+ * to run again, unless `replace` asks it to put the fixture in as a new model version.
  */
 export async function seedDemoModel(
   stores: DocumentStores,
   options: SeedOptions,
 ): Promise<SeedSummary> {
   const head = await stores.log.modelHead();
-  if (head.modelKey !== undefined) {
+  if (head.modelKey !== undefined && options.replace !== true) {
     return { seeded: false, scenarios: 0, intersections: 0, values: 0 };
   }
+  const replaced = head.modelKey;
+  const previous =
+    replaced === undefined
+      ? undefined
+      : (await new ModelCache(stores.blobs).get(head.version, replaced)).document;
   const user = options.user ?? 'seed';
   const directory = options.directory;
   const version = head.version + 1;
-  const document = { ...modelDocumentFromCsv(directory), modelVersion: version };
+  const document = {
+    ...modelDocumentFromCsv(directory, previous?.nextId),
+    modelVersion: version,
+  };
   const modelKey = modelDocumentKey(`seed-${randomUUID()}`);
   await stores.blobs.putIfAbsent(modelKey, await encodeDocument(document));
   const switched = await stores.log.switchModel({
@@ -74,6 +91,11 @@ export async function seedDemoModel(
     })),
   });
   if (!switched) {
+    if (replaced !== undefined) {
+      throw new Error(
+        `the model changed from version ${String(head.version)} while seeding; nothing was replaced`,
+      );
+    }
     return { seeded: false, scenarios: 0, intersections: 0, values: 0 };
   }
 
@@ -156,5 +178,11 @@ export async function seedDemoModel(
       },
     });
   }
-  return { seeded: true, scenarios: document.scenarios.length, intersections, values };
+  return {
+    seeded: true,
+    scenarios: document.scenarios.length,
+    intersections,
+    values,
+    ...(replaced === undefined ? {} : { replacedModelKey: replaced }),
+  };
 }

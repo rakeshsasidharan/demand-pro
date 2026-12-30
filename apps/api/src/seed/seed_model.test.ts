@@ -8,6 +8,7 @@ import { MemoryAuditStore, MemoryBlobStore, MemoryLogStore } from '../event_log/
 import { FIXTURE_DIRECTORY } from '../import_pipeline/test_support';
 import { MemoryImportJobStore } from '../import_pipeline/memory_job_store';
 import { DocumentReadService } from '../model_document/document_read_service';
+import type { ModelDocument } from '../model_document/document';
 import { ModelCache } from '../model_document/loaded_model';
 import { seedDemoModel } from './seed_model';
 
@@ -82,4 +83,59 @@ describe('seedDemoModel', () => {
     expect(again).toEqual({ seeded: false, scenarios: 0, intersections: 0, values: 0 });
     expect(await stores.log.modelHead()).toEqual(head);
   }, 60_000);
+});
+
+describe('seedDemoModel with replace', () => {
+  async function documentOf(stores: DocumentStores): Promise<ModelDocument> {
+    const head = await stores.log.modelHead();
+    return (await new ModelCache(stores.blobs).get(head.version, head.modelKey as string)).document;
+  }
+
+  it('puts the fixture in as a new model version that reuses none of the old ids', async () => {
+    const stores = emptyStores(0);
+    await seedDemoModel(stores, { directory: FIXTURE_DIRECTORY });
+    const before = await stores.log.modelHead();
+    const old = await documentOf(stores);
+
+    const summary = await seedDemoModel(stores, { directory: FIXTURE_DIRECTORY, replace: true });
+    expect(summary).toMatchObject({ seeded: true, replacedModelKey: before.modelKey });
+    expect(summary.values).toBeGreaterThan(0);
+
+    const after = await stores.log.modelHead();
+    expect(after.version).toBeGreaterThan(before.version);
+    expect(after.modelKey).not.toBe(before.modelKey);
+    // The old document is kept.
+    expect(await stores.blobs.get(before.modelKey as string)).toBeDefined();
+
+    const fresh = await documentOf(stores);
+    const ids = (items: ReadonlyArray<{ id: string }>) => items.map((item) => Number(item.id));
+    expect(Math.min(...ids(fresh.scenarios))).toBeGreaterThanOrEqual(old.nextId.scenario);
+    expect(Math.min(...ids(fresh.cubes))).toBeGreaterThanOrEqual(old.nextId.cube);
+    expect(Math.min(...ids(fresh.measures))).toBeGreaterThanOrEqual(old.nextId.measure);
+    expect(Math.min(...ids(fresh.dimensions))).toBeGreaterThanOrEqual(old.nextId.dimension);
+    expect(fresh.cubes.map((cube) => cube.code)).toEqual(old.cubes.map((cube) => cube.code));
+
+    const read = new DocumentReadService({ log: stores.log, cache: new ModelCache(stores.blobs) });
+    const { worksheets } = await read.listWorksheets();
+    expect(worksheets.map((worksheet) => worksheet.name)).toEqual(['Demand review']);
+    const tails = await Promise.all(fresh.scenarios.map((s) => stores.log.tail(s.id)));
+    expect(tails.every((tail) => tail !== undefined)).toBe(true);
+  }, 120_000);
+
+  it('fails, replacing nothing, when the model changes while it runs', async () => {
+    const stores = emptyStores(0);
+    await seedDemoModel(stores, { directory: FIXTURE_DIRECTORY });
+    const before = await stores.log.modelHead();
+    const log = stores.log;
+    const racing: DocumentStores = {
+      ...stores,
+      log: Object.assign(Object.create(Object.getPrototypeOf(log) as object) as typeof log, log, {
+        switchModel: () => Promise.resolve(false),
+      }),
+    };
+    await expect(
+      seedDemoModel(racing, { directory: FIXTURE_DIRECTORY, replace: true }),
+    ).rejects.toThrow(/changed from version \d+ while seeding; nothing was replaced/);
+    expect(await stores.log.modelHead()).toEqual(before);
+  }, 120_000);
 });
