@@ -218,6 +218,7 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
     await expect(start).toBeInViewport();
     // Tab past the last cell of the grid leaves it.
     await page.keyboard.press('Control+End');
+    await expect(last).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.locator('[role="grid"] :focus')).toHaveCount(0);
   });

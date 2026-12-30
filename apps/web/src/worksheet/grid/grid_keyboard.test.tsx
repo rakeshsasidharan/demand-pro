@@ -124,6 +124,19 @@ describe('grid keyboard navigation', () => {
     expect(active()).toHaveAttribute('data-row-key', 'product:all');
   });
 
+  it('does not pull focus back into the grid after Tab left it', async () => {
+    const { user, interaction } = mount();
+    await user.click(screen.getByRole('button', { name: 'Before' }));
+    await user.tab();
+    await user.tab();
+    expect(active()).toHaveTextContent('After');
+    // A focus move that lands after Tab left (a jump still rendering) must not steal focus.
+    act(() => {
+      interaction.getState().setFocus({ rowKey: 'product:all', columnKey: TREE_COLUMN_KEY });
+    });
+    expect(active()).toHaveTextContent('After');
+  });
+
   it('moves through the tree column, expanding and collapsing with the arrows', async () => {
     const { user } = mount();
     await user.click(screen.getByRole('rowheader', { name: 'ALL, product, expanded' }));
