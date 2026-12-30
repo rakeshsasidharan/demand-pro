@@ -1,13 +1,19 @@
 import { recordResult } from '@demandpro/bench';
 import { describe, expect, it } from 'vitest';
 import {
+  buildAttributeDimensionIndex,
   buildDimensionIndex,
   buildIntersectionIndex,
   createExpansion,
   createRowProjector,
+  buildRowTuples,
   expandAll,
+  expandAllRows,
+  projectAttributeRows,
   projectRows,
+  resolveRowAxes,
   toggle,
+  type AttributeMembersInput,
 } from './index';
 import { compactTree, type TreeSpec } from './fixtures';
 
@@ -18,6 +24,8 @@ import { compactTree, type TreeSpec } from './fixtures';
  */
 declare const process: { env: Record<string, string | undefined> };
 declare const performance: { now(): number };
+declare const btoa: (data: string) => string;
+declare const console: { log(...values: unknown[]): void };
 const bench = process.env['DEMANDPRO_BENCH'] === '1' ? describe : describe.skip;
 
 /** Three-level tree with `leaves` leaves: root → groups of 100 → leaves. */
@@ -143,5 +151,115 @@ describe('index build scaling (always on)', () => {
     const index = buildDimensionIndex(compactTree(bigTree(5_000)));
     expect(index.leafCount).toBe(5_000);
     expect(index.leafHi[0]).toBe(5_000);
+  });
+});
+
+bench('benchmark: attribute row projection (tech spec §9.3, §12)', () => {
+  /** Best of several runs: shared runners add one-sided noise, never speed. */
+  const best = (runs: number, fn: () => void): number => {
+    let fastest = Infinity;
+    for (let i = 0; i < runs; i++) {
+      const start = performance.now();
+      fn();
+      fastest = Math.min(fastest, performance.now() - start);
+    }
+    return fastest;
+  };
+
+  /** A dimension with `items` main items and attributes of the given cardinalities. */
+  function payload(id: string, items: number, cardinalities: number[]): AttributeMembersInput {
+    const attributes = cardinalities.map((count, a) => {
+      const column = new Int32Array(items);
+      for (let item = 0; item < items; item += 1) {
+        // Coarse attributes group runs of items, the way families and vendors do.
+        column[item] = Math.floor((item * count) / items) % count;
+      }
+      const bytes = new Uint8Array(column.buffer.slice(0));
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return {
+        id: `${id}.a${a}`,
+        code: `A${a}`,
+        name: `Attribute ${a}`,
+        valueIndex: btoa(binary),
+        values: {
+          ids: Array.from({ length: count }, (_, v) => `${id}.a${a}.v${v}`),
+          codes: Array.from({ length: count }, (_, v) => `V${v}`),
+          descriptions: Array.from({ length: count }, (_, v) => `Value ${v}`),
+          sortOrder: Array.from({ length: count }, (_, v) => v),
+        },
+      };
+    });
+    return {
+      dimensionId: id,
+      mainItem: { attributeId: `${id}.main`, name: 'Item' },
+      ids: Array.from({ length: items }, (_, i) => `${id}.i${i}`),
+      codes: Array.from({ length: items }, (_, i) => `C${i}`),
+      names: Array.from({ length: items }, (_, i) => `Item ${i}`),
+      sortOrder: Array.from({ length: items }, (_, i) => i),
+      attributes,
+    };
+  }
+
+  function scenario() {
+    // 5,000 products with 7 attributes and 10 locations with 2: 50,000 intersections, and ten
+    // row attributes (7 + the product main item + 2 location attributes).
+    const dimensions = new Map([
+      ['p', buildAttributeDimensionIndex(payload('p', 5_000, [4, 12, 40, 120, 400, 1200, 2500]))],
+      ['l', buildAttributeDimensionIndex(payload('l', 10, [2, 5]))],
+    ]);
+    const axes = resolveRowAxes(
+      [
+        { dimensionId: 'p', attributeId: 'p.a0' },
+        { dimensionId: 'p', attributeId: 'p.a1' },
+        { dimensionId: 'l', attributeId: 'l.a0' },
+        { dimensionId: 'p', attributeId: 'p.a2' },
+        { dimensionId: 'p', attributeId: 'p.a3' },
+        { dimensionId: 'l', attributeId: 'l.a1' },
+        { dimensionId: 'p', attributeId: 'p.a4' },
+        { dimensionId: 'p', attributeId: 'p.a5' },
+        { dimensionId: 'p', attributeId: 'p.a6' },
+        { dimensionId: 'p', attributeId: 'p.main' },
+      ],
+      dimensions,
+    );
+    const positions = new Int32Array(100_000);
+    for (let i = 0; i < 50_000; i++) {
+      positions[i * 2] = Math.floor(i / 10);
+      positions[i * 2 + 1] = i % 10;
+    }
+    const cubes = [{ dimensionIds: ['p', 'l'], positions }];
+    const measures = Array.from({ length: 5 }, (_, i) => ({
+      id: `m${i}`,
+      displayOrder: i,
+      dimensionIds: ['p', 'l'],
+    }));
+    return { dimensions, axes, cubes, measures };
+  }
+
+  it('builds the tuples of 50k intersections with 10 row attributes in under 200 ms', () => {
+    const { dimensions, axes, cubes } = scenario();
+    buildRowTuples(cubes, axes, dimensions); // warm up
+    const elapsed = best(3, () => buildRowTuples(cubes, axes, dimensions));
+    console.log(`attribute row tuples: ${elapsed.toFixed(1)} ms`);
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it('projects a fully expanded 50k-intersection layout with 10 row attributes within 75 ms', () => {
+    const { dimensions, axes, cubes, measures } = scenario();
+    const tuples = buildRowTuples(cubes, axes, dimensions);
+    const input = { tuples, axes, expansion: expandAllRows(10), measures };
+    const rows = projectAttributeRows(input); // warm up
+    expect(rows.length).toBeGreaterThan(100_000);
+    const elapsed = best(5, () => projectAttributeRows(input));
+    recordResult(
+      'row_projection',
+      elapsed,
+      `${rows.length} attribute rows, 10 row attributes, best of 5`,
+    );
+    console.log(
+      `attribute row projection: ${String(rows.length)} rows in ${elapsed.toFixed(1)} ms`,
+    );
+    expect(elapsed).toBeLessThanOrEqual(75);
   });
 });
