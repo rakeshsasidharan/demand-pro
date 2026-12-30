@@ -40,8 +40,11 @@ import jobs then live in the table `DEMANDPRO_LOG_TABLE` (default `demandpro-loc
 when missing) and the blobs on disk in `DEMANDPRO_BLOB_DIR` (default `apps/api/.local/blobs`). The
 seed runs only while the table has no model.
 
-`pnpm db:seed` seeds a deployed environment instead (dev): set `LOG_TABLE_NAME`, `DATA_BUCKET` and
-AWS credentials. It does nothing when the environment already has a model.
+`pnpm db:seed` seeds a deployed environment instead: set `LOG_TABLE_NAME`, `DATA_BUCKET` and
+AWS credentials. `--dir <folder>` seeds another datagen fixture. It does nothing when the
+environment already has a model, unless `--replace` is given: then the fixture becomes a new model
+version, with ids that follow on from the old model's, and the old model document stays in the
+bucket. Use `--replace` only while nobody is editing; it fails if the model changes during the run.
 
 `pnpm db:up` starts DynamoDB Local on `127.0.0.1:8001` (override with `DEMANDPRO_DYNAMODB_PORT`)
 for the log store contract tests and the acceptance suite; the contract tests start a container of

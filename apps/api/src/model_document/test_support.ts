@@ -46,10 +46,15 @@ const TIME: TimeConfiguration = {
 
 /** Hands out ids from one counter per kind, in the order the demo model creates them. */
 export class Counters {
-  private readonly next = Object.fromEntries(ID_KINDS.map((kind) => [kind, 1])) as Record<
-    IdKind,
-    number
-  >;
+  private readonly next: Record<IdKind, number>;
+
+  /** Starts every kind at 1, or at `first[kind]` to follow on from an earlier document's ids. */
+  public constructor(first?: Readonly<Record<IdKind, number>>) {
+    this.next = Object.fromEntries(ID_KINDS.map((kind) => [kind, first?.[kind] ?? 1])) as Record<
+      IdKind,
+      number
+    >;
+  }
 
   public take(kind: IdKind): string {
     const id = this.next[kind];
