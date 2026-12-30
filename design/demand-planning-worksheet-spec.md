@@ -75,27 +75,37 @@ the specs put off, are assigned to release 2 or 3 in §17.
   -----------------------------------------------------------------------
   Term                                Definition
   ----------------------------------- -----------------------------------
-  Product dimension                   The hierarchical classification
-                                      used to organize products.
+  Product dimension                   The classification used to
+                                      organize products: one main item
+                                      and its attributes (§5.1).
 
-  Product hierarchy                   Ordered levels such as Product
-                                      Category → Family → Type → Product
-                                      Name.
+  Main item                           The dimension's primary key, such
+                                      as Product Name. Each main item
+                                      is unique in its dimension.
 
-  Product member / node               A specific member at any level,
-                                      such as Laptops or Product A.
+  Attribute                           A property of the main item, such
+                                      as Category, Family or Type, with
+                                      exactly one value per main item.
 
-  Selected product level              The hierarchy level used as the
+  Attribute value                     One entry of an attribute's list,
+                                      such as Laptops, with a code and
+                                      a description.
+
+  Row hierarchy                       The worksheet's chosen attributes,
+                                      in order, nested below one All
+                                      row (§5.1.1).
+
+  Selected row level                  The row attribute used as the
                                       initial or global display depth.
 
-  Local expansion                     Expanding one particular node
-                                      without expanding every node at
+  Local expansion                     Expanding one particular row
+                                      without expanding every row at
                                       that level.
 
-  Mixed-level view                    A view in which some branches are
-                                      displayed at a parent level while
-                                      other branches are expanded to
-                                      child members.
+  Mixed-level view                    A view in which some rows are
+                                      displayed collapsed while others
+                                      are expanded to the next
+                                      attribute.
 
   Time dimension                      The calendar hierarchy used to
                                       organize planning periods.
@@ -108,15 +118,15 @@ the specs put off, are assigned to release 2 or 3 in §17.
                                       Actual Orders.
 
   Cell value                          The value of one measure for one
-                                      product member and one time period.
+                                      row and one time period.
 
-  Roll-up                             Aggregating child values to a
-                                      parent member or parent time
-                                      period.
+  Roll-up                             Aggregating main-item values to a
+                                      row's group, or child periods to a
+                                      parent time period.
 
-  Row projection                      The ordered list of visible product
-                                      members and their measure rows
-                                      after applying expansion state.
+  Row projection                      The ordered list of visible rows
+                                      and their measure rows after
+                                      applying expansion state.
 
   Column projection                   The ordered list of visible time
                                       periods after applying time
@@ -125,71 +135,88 @@ the specs put off, are assigned to release 2 or 3 in §17.
 
 ## 5. Functional requirements
 
-### 5.1 Product hierarchy
+### 5.1 Dimensions, attributes and row grouping
 
-The product hierarchy must support up to 10 configurable levels. A
-representative hierarchy is:
+*Revised 2026-12-30 (#225). The tech spec decisions D27–D31 hold the full
+rules.*
 
-1.  Product Category
-2.  Product Family
-3.  Product Type
-4.  Product Name
+A dimension is **not a tree**. It has one **main item**, its primary key
+(for example Product Name, or Server Type), and any number of
+**attributes** of the main item (for example Category, Family, Type,
+Vendor). A representative product dimension:
 
-The actual hierarchy labels and number of levels must be configurable.
-Do not hard-code the four example levels.
+  Main item      Category      Family      Type       Vendor
+  -------------- ------------- ----------- ---------- -----------------
+  Product A      Electronics   Computers   Laptops    Altos Computing
+  Product B      Electronics   Computers   Laptops    Beta Systems
+  Product C      Electronics   Computers   Desktops   Altos Computing
 
-Each node must have: - Stable unique identifier. - Parent identifier,
-except for root nodes. - Level identifier or depth. - Display name. -
-Ordered children or a way to retrieve children. - Optional attributes
-and metadata. - Optional leaf/member indicator.
+The labels and the number of attributes are configurable. Do not
+hard-code the example attributes.
 
-The UI must display indentation and expand/collapse affordances for
-nodes with children.
+- Each main item has a stable code, a name, and **exactly one value per
+  attribute**. A blank value is stored and shown as `-`.
+- Each attribute is **its own list of values**, each with a code that
+  never changes and an editable description. "Altos Computing" is one
+  value, shared by every product it supplies.
+- If a main item can have several values of something (several
+  vendors), that thing is a dimension of its own in the cube.
+- A dimension has no attribute order. Attribute values have no
+  attributes of their own for now.
+- Time is different: it keeps its fixed tree, Year → Quarter → Month →
+  Week (§5.3).
 
-#### 5.1.1 Global drill-down
+#### 5.1.1 Row hierarchy
 
-Users must be able to change the default display depth for the product
-hierarchy.
+A worksheet's rows are an ordered list of **up to 10 row attributes**,
+chosen from any of its cubes' dimensions (an attribute or the main item
+itself), in **any order**. One **All** row sits at the top, and each row
+attribute is its own nested level below it. Rows show only the value
+combinations that exist in the cube's valid combinations.
 
-Example: - At Product Type level, display Laptops and Desktops as
-product members. - At Product Name level, display Product A, Product B,
-etc., beneath their Product Type.
+Example, rows Type › Vendor › Product Name:
 
-Global drill-down should affect all applicable branches, subject to any
-explicitly retained local overrides. The implementation must define and
-consistently apply precedence between global depth and local expansion
-state.
-
-#### 5.1.2 Selective drill-down
-
-Users must be able to expand or collapse an individual node.
-
-Example mixed-level state:
-
--   Electronics
-    -   Computers
-        -   Laptops
+-   All
+    -   Laptops
+        -   Altos Computing
             -   Product A
+        -   Beta Systems
             -   Product B
-        -   Desktops (remains aggregated at Product Type)
+    -   Desktops
+        -   Altos Computing
+            -   Product C
 
-The worksheet must support branches at different depths simultaneously.
-Expanding Laptops must not force Desktops or other sibling nodes to
-expand.
+The order is free: Vendor › Type is as valid as Type › Vendor, and a
+worksheet may mix attributes of several dimensions in any order, such
+as Family › Region › Vendor. Any row's values are the total over every
+main item that matches the values on its path, so the order never
+changes a total. A dimension with no row attribute is totalled over all
+of it.
+
+#### 5.1.2 Global and selective drill-down
+
+Users choose the **row depth**: which row attribute rows are shown down
+to. Rows at that attribute are collapsed and show their measures.
+Changing the depth clears rows expanded or collapsed by hand.
+
+Users can also expand or collapse an individual row. Expanding Altos
+Computing under Laptops does not expand it under Desktops. The
+worksheet supports rows at different depths simultaneously.
 
 #### 5.1.3 Expand/collapse controls
 
-Provide: - Expand all. - Collapse all. - Expand one node. - Collapse one
-node. - A global product display-depth control, if useful for the chosen
-UX. - Clear visual indication of the current hierarchy level for each
-displayed member.
+Provide: - Expand all. - Collapse all. - Expand one row. - Collapse one
+row. - The row depth control. - Clear visual indication of the
+attribute of each displayed row.
 
 Expand/collapse actions must preserve a predictable row order.
 
 ### 5.2 Measures as rows
 
-Measures are displayed as rows beneath each currently visible product
-member. Measures are not displayed as columns.
+Measures are displayed as rows beneath each deepest visible row: every
+collapsed row, and every row of the last row attribute. A collapsed
+row's measures are aggregated over all of it, with no extra All row in
+between. Measures are not displayed as columns.
 
 Example measures: - Unconstrained Forecast - P50 Forecast - Consensus
 Forecast - Actual Orders
@@ -205,7 +232,7 @@ mixed-level view, show measures for each visible node at that node's own
 aggregation level. - Do not show duplicate measure rows for hidden
 descendants. - Measures should have a consistent configured order.
 
-The visual hierarchy should distinguish product-member rows from measure
+The visual hierarchy should distinguish group rows from measure
 rows. For example:
 
 ``` text
@@ -352,9 +379,9 @@ periods.
 The first implementation should clearly distinguish editable and
 read-only measures.
 
-Each measure must define: - Whether it is editable. - Which hierarchy
-levels are editable. - Whether parent-level aggregated cells are
-editable. - Validation rules. - Numeric precision and formatting. -
+Each measure must define: - Whether it is editable. An editable
+measure is editable at every grouping it is defined over (tech spec
+D28). - Validation rules. - Numeric precision and formatting. -
 Whether edits are saved immediately or staged.
 
 **Important unresolved business rule:** Editing a parent-level
@@ -398,11 +425,11 @@ Do not bake scenario identity into product or period identifiers.
 
 ### 5.8 Filtering and sorting
 
-Recommended initial capabilities: - Filter product members by name or
-attributes. - Filter to selected categories/families/types. - Search for
-a product and reveal its location in the hierarchy. - Sort siblings by
-configured order or name. - Preserve hierarchy parent-child
-relationships when sorting.
+Recommended initial capabilities: - Filter rows by name or by
+attribute values. - Filter to selected categories/families/types. -
+Search for a value and reveal every row where it appears. - Sort
+sibling rows by configured order or name. - Preserve the row hierarchy
+when sorting.
 
 Filtering must not cause misleading parent aggregates. Define whether a
 parent value reflects all descendants or only filtered descendants.
@@ -420,7 +447,7 @@ expand/collapse action must not change product rows.
 
 The UI should provide clear affordances: - Chevron or equivalent for
 expandable nodes. - Indentation for hierarchy depth. - Separate visual
-treatment for member rows and measure rows. - Tooltips or labels where
+treatment for group rows and measure rows. - Tooltips or labels where
 the hierarchy level is not obvious.
 
 ### 6.2 Keyboard and spreadsheet interaction
@@ -462,28 +489,34 @@ representation as appropriate, but preserve the separation of concerns.
 ### 7.1 Product hierarchy
 
 ``` ts
-interface ProductNode {
+interface MainItem {
   id: string;
-  parentId?: string;
-  levelId: string;
+  code: string;          // never changes
   name: string;
-  sortOrder?: number;
-  isLeaf?: boolean;
-  attributes?: Record<string, string | number | boolean | null>;
+  sortOrder: number;
+  values: Record<string /*attributeId*/, string /*valueId*/>;  // one per attribute
 }
 ```
 
-The hierarchy may be loaded as a tree or normalized parent-child
-records. For large assortments, prefer normalized storage and indexed
-child lookups rather than repeatedly traversing a deeply nested object.
+Store main items as columns, with one value-index column per
+attribute, rather than as a nested object. The tech spec §4.2–4.3 has
+the full model.
 
-### 7.2 Product levels
+### 7.2 Attributes and values
 
 ``` ts
-interface ProductLevel {
+interface Attribute {
   id: string;
+  code: string;          // never changes
   name: string;
-  depth: number;
+}
+
+interface AttributeValue {
+  id: string;
+  attributeId: string;
+  code: string;          // never changes; '-' is the blank value
+  description: string;   // editable
+  sortOrder: number;
 }
 ```
 
@@ -504,8 +537,7 @@ interface MeasureDefinition {
   name: string;
   displayOrder: number;
   aggregation: AggregationType;
-  editable: boolean;
-  editableLevels?: string[];
+  editable: boolean;     // at every grouping
   numberFormat?: {
     decimals?: number;
     prefix?: string;
@@ -560,9 +592,9 @@ invalidation rules must be explicit.
 
 ``` ts
 interface WorksheetViewState {
-  productExpandedNodeIds: Set<string>;
+  rowOverrides: Map<string /*path*/, "expanded" | "collapsed">;
   timeExpandedNodeIds: Set<string>;
-  productGlobalDepth?: number;
+  rowGlobalDepth?: number;   // 0 (All) … number of row attributes
   timeGlobalDepth?: number;
   productSearch?: string;
   filters?: Record<string, unknown>;
@@ -578,27 +610,31 @@ persisted per user and worksheet if that is a product requirement.
 The row projection is a derived view, not the source of truth.
 
 ``` ts
+type PathStep = { attributeId: string; valueId: string };
+
 type WorksheetRow =
   | {
-      kind: "product";
+      kind: "group";
       key: string;
-      productId: string;
-      levelId: string;
-      depth: number;
+      path: PathStep[];      // [] is the All row
+      level: number;         // 0 for All, k for the k-th row attribute
+      attributeId?: string;
+      valueId?: string;
       hasChildren: boolean;
       expanded: boolean;
     }
   | {
       kind: "measure";
       key: string;
-      productId: string;
+      path: PathStep[];
       measureId: string;
-      productDepth: number;
     };
 ```
 
-Generate measure rows beneath each visible product member. The row
-projection should contain only visible members and their measure rows.
+Generate measure rows beneath each collapsed row and each row of the
+last row attribute. The row projection should contain only visible rows
+and their measure rows. A row is identified by its path of attribute
+values, never by a tree node.
 
 ### 7.8 Column projection
 
