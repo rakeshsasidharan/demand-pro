@@ -1,5 +1,6 @@
 export const PACKAGE_NAME = '@demandpro/domain';
 
+export * from './attribute_model';
 export * from './cube';
 export * from './dimension';
 export * from './limits';

@@ -26,6 +26,10 @@ inputs:
   alert-email:
     description: Alarm and budget recipient (repository variable ALERT_EMAIL)
     required: true
+  convert-attributes:
+    description: 'true to convert the environment model to attribute dimensions after the deploy (repository variable CONVERT_ATTRIBUTES)'
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -70,4 +74,5 @@ runs:
         AWS_ACCOUNT_ID: ${{ inputs.account-id }}
         HOSTED_ZONE_ID: ${{ inputs.hosted-zone-id }}
         DEMANDPRO_ALERT_EMAIL: ${{ inputs.alert-email }}
+        DEMANDPRO_CONVERT_ATTRIBUTES: ${{ inputs.convert-attributes }}
       run: infra/scripts/deploy_environment.sh "$ENVIRONMENT_NAME" "$DEPLOY_SHA"

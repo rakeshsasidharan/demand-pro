@@ -17,6 +17,7 @@
     "dev": "tsx watch src/server.ts",
     "build:lambda": "node scripts/build_lambda.mjs",
     "db:seed": "tsx src/seed/seed_cli.ts",
+    "convert:attributes": "tsx src/convert_attributes_cli.ts",
     "check:references": "tsx src/check_references_cli.ts",
     "support:dump": "tsx src/support/dump_scenario_cli.ts"
   },

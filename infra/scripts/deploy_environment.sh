@@ -94,6 +94,10 @@ hostname="$(stack_output "$env_name" App Hostname)"
 "$scripts/smoke_check.sh" "$hostname"
 echo "::endgroup::"
 
+echo "::group::Convert the model to attribute dimensions (#227)"
+"$scripts/convert_attributes.sh" "$env_name"
+echo "::endgroup::"
+
 echo "::group::Prune old Lambda versions"
 "$scripts/prune_versions.sh" "$env_name"
 echo "::endgroup::"
