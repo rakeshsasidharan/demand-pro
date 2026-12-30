@@ -506,29 +506,6 @@ describe('scenarios', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('opens the dialog from the sidebar New scenario link, and closing it clears the link', async () => {
-    const user = userEvent.setup();
-    renderApp({ route: '/admin/scenarios', routes: READS });
-    await screen.findByRole('table', { name: 'Scenarios' });
-    const planning = screen.getByRole('list', { name: 'Planning' });
-    const link = within(planning).getByRole('link', { name: 'New scenario' });
-    await user.click(link);
-    expect(await screen.findByRole('dialog', { name: 'New scenario' })).toBeInTheDocument();
-    expect(link).toHaveAttribute('aria-current', 'page');
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(link).not.toHaveAttribute('aria-current');
-    expect(within(planning).getByRole('link', { name: 'Scenarios' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-  });
-
-  it('opens the dialog when the page is loaded with ?new=1', async () => {
-    renderApp({ route: '/admin/scenarios?new=1', routes: READS });
-    expect(await screen.findByRole('dialog', { name: 'New scenario' })).toBeInTheDocument();
-  });
-
   it('validates the dialog before calling the server and names each field', async () => {
     const user = userEvent.setup();
     const { calls } = renderApp({ route: '/admin/scenarios', routes: READS });

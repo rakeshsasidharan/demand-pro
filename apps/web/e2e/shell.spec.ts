@@ -137,25 +137,20 @@ test.describe('admin group', () => {
       'All worksheets',
       'Manage worksheets',
       'Scenarios',
-      'All scenarios',
-      'New scenario',
     ]);
     const adminTop = (await admin.boundingBox())?.y ?? Number.NaN;
     const planningTop = (await planning.boundingBox())?.y ?? Number.NaN;
     expect(adminTop).toBeLessThan(planningTop);
   });
 
-  test('opens the New scenario dialog from the sidebar', async ({ page }) => {
+  test('opens the scenarios page from the sidebar', async ({ page }) => {
     await openShell(page);
     await page
       .getByRole('list', { name: 'Planning' })
-      .getByRole('link', { name: 'New scenario' })
+      .getByRole('link', { name: 'Scenarios' })
       .click();
-    await expect(page).toHaveURL(/\/admin\/scenarios\?new=1$/);
-    await expect(page.getByRole('dialog', { name: 'New scenario' })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'New scenario' })).toBeHidden();
     await expect(page).toHaveURL(/\/admin\/scenarios$/);
+    await expect(page.getByRole('heading', { name: 'Scenarios', level: 1 })).toBeVisible();
   });
 
   test.describe('as a planner', () => {

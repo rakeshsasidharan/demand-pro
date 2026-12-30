@@ -92,8 +92,6 @@ The shell is the shadcn **Sidebar** (`SidebarProvider`, `Sidebar`, `SidebarInset
 │   All …      │                                                           │
 │   Manage …   │                                                           │
 │ ⑂ Scenarios  │                                                           │
-│   All …      │                                                           │
-│   New …      │                                                           │
 │              │                                                           │
 │ ┌──────────┐ │                                                           │
 │ │ rs@… ⌄   │ │                                                           │
@@ -116,14 +114,12 @@ The shell is the shadcn **Sidebar** (`SidebarProvider`, `Sidebar`, `SidebarInset
   - **Worksheets** (`/`): its sublinks are the worksheets the user opened most recently (up to
     8, stored with the view state, D8), "All worksheets" (`/`), and for admins only "Manage
     worksheets" (`/admin/worksheets`, the worksheet definitions).
-  - **Scenarios** (`/admin/scenarios`), for admins only because the page is admin-only: its
-    sublinks are "All scenarios" (`/admin/scenarios`) and "New scenario"
-    (`/admin/scenarios?new=1`, which opens the New scenario dialog; closing the dialog drops
-    the parameter).
+  - **Scenarios** (`/admin/scenarios`), for admins only because the page is admin-only. It has
+    no sublinks: the page lists every scenario and holds "New scenario".
   - Planners see Worksheets and its first two kinds of sublinks only.
 - Each item and sublink is highlighted (`isActive`, `aria-current="page"`) only on its own
-  pages: the active worksheet, "Manage worksheets" under `/admin/worksheets`, Scenarios on
-  `/admin/scenarios`, and "New scenario" while its dialog is open.
+  pages: the active worksheet, "Manage worksheets" under `/admin/worksheets`, and Scenarios on
+  `/admin/scenarios`.
 - In icon mode every item shows a `Tooltip` with its label.
 - **Footer:** `NavUser`, a `DropdownMenu` showing the email and a role `Badge` (Admin or
   Planner), the theme choice (Light, Dark, System) and Sign out.

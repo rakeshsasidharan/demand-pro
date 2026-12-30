@@ -43,8 +43,6 @@ export function isAdminItemActive(item: AdminNavItem, pathname: string): boolean
 /** The admin pages reached from the Planning group rather than the Admin group (UI spec 3.1). */
 export const MANAGE_WORKSHEETS_PATH = '/admin/worksheets';
 export const SCENARIOS_PATH = '/admin/scenarios';
-/** Opens the New scenario dialog on the scenarios page. */
-export const NEW_SCENARIO_PATH = `${SCENARIOS_PATH}?new=1`;
 
 /** The Terms of Service and Privacy Policy routes exist (#107), so the user menu links to them. */
 export const LEGAL_ROUTES_AVAILABLE = true;

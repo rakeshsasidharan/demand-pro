@@ -22,7 +22,7 @@ test.describe('keyboard', () => {
     }
     // Sidebar first (logo, the Admin group, then Planning with its sublinks, account menu), then
     // the top bar.
-    expect(order.slice(0, 11)).toEqual([
+    expect(order.slice(0, 9)).toEqual([
       'DemandPro dev',
       'Dimensions',
       'Time',
@@ -32,8 +32,6 @@ test.describe('keyboard', () => {
       'All worksheets',
       'Manage worksheets',
       'Scenarios',
-      'All scenarios',
-      'New scenario',
     ]);
     expect(order).toContain('A ada@example.test Admin');
     // The trigger's screen-reader label comes from the shadcn registry.

@@ -23,7 +23,6 @@ import {
 import { useIsAdmin, useSession } from '../session/session';
 import {
   MANAGE_WORKSHEETS_PATH,
-  NEW_SCENARIO_PATH,
   SCENARIOS_PATH,
   builtAdminItems,
   isAdminItemActive,
@@ -41,7 +40,7 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
   const session = useSession();
   const isAdmin = useIsAdmin();
   const endpoints = useEndpoints();
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const { isMobile, setOpenMobile } = useSidebar();
   const recentIds = useRecentWorksheetIds();
 
@@ -64,7 +63,6 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
   const activeWorksheetId = matchPath('/worksheets/:worksheetId', pathname)?.params.worksheetId;
   const manageWorksheetsActive = isAtOrBelow(MANAGE_WORKSHEETS_PATH, pathname);
   const scenariosActive = isAtOrBelow(SCENARIOS_PATH, pathname);
-  const newScenarioActive = scenariosActive && new URLSearchParams(search).has('new');
   const environmentName = environment.data;
   const closeOnNavigate = () => {
     if (isMobile) {
@@ -179,36 +177,13 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
                     <SidebarMenuButton asChild tooltip="Scenarios" isActive={scenariosActive}>
                       <Link
                         to={SCENARIOS_PATH}
-                        aria-current={scenariosActive && !newScenarioActive ? 'page' : undefined}
+                        aria-current={scenariosActive ? 'page' : undefined}
                         onClick={closeOnNavigate}
                       >
                         <GitBranch aria-hidden="true" />
                         <span>Scenarios</span>
                       </Link>
                     </SidebarMenuButton>
-                    <SidebarMenuSub aria-label="Scenario links">
-                      <SidebarMenuSubItem>
-                        <SidebarMenuSubButton
-                          asChild
-                          isActive={scenariosActive && !newScenarioActive}
-                        >
-                          <Link to={SCENARIOS_PATH} onClick={closeOnNavigate}>
-                            <span>All scenarios</span>
-                          </Link>
-                        </SidebarMenuSubButton>
-                      </SidebarMenuSubItem>
-                      <SidebarMenuSubItem>
-                        <SidebarMenuSubButton asChild isActive={newScenarioActive}>
-                          <Link
-                            to={NEW_SCENARIO_PATH}
-                            aria-current={newScenarioActive ? 'page' : undefined}
-                            onClick={closeOnNavigate}
-                          >
-                            <span>New scenario</span>
-                          </Link>
-                        </SidebarMenuSubButton>
-                      </SidebarMenuSubItem>
-                    </SidebarMenuSub>
                   </SidebarMenuItem>
                 ) : null}
               </SidebarMenu>

@@ -49,7 +49,7 @@ describe('app shell navigation', () => {
     expect(screen.queryByRole('link', { name: 'Imports' })).not.toBeInTheDocument();
   });
 
-  it('lists Worksheets and then Scenarios, each with its sublinks, under Planning', async () => {
+  it('lists Worksheets with its sublinks, then Scenarios without any, under Planning', async () => {
     renderApp({ routes: { ...SESSION(ADMIN), 'GET /api/worksheets': json([]) } });
     const planning = await screen.findByRole('list', { name: 'Planning' });
     expect(
@@ -61,8 +61,6 @@ describe('app shell navigation', () => {
       ['All worksheets', '/'],
       ['Manage worksheets', '/admin/worksheets'],
       ['Scenarios', '/admin/scenarios'],
-      ['All scenarios', '/admin/scenarios'],
-      ['New scenario', '/admin/scenarios?new=1'],
     ]);
   });
 
@@ -88,22 +86,7 @@ describe('app shell navigation', () => {
       'aria-current',
       'page',
     );
-    expect(within(planning).getByRole('link', { name: 'New scenario' })).not.toHaveAttribute(
-      'aria-current',
-    );
     expect(within(planning).getByRole('link', { name: 'Manage worksheets' })).not.toHaveAttribute(
-      'aria-current',
-    );
-  });
-
-  it('highlights New scenario, not Scenarios, while the new scenario dialog is asked for', async () => {
-    renderApp({ route: '/admin/scenarios?new=1', routes: SESSION(ADMIN) });
-    const planning = await screen.findByRole('list', { name: 'Planning' });
-    expect(within(planning).getByRole('link', { name: 'New scenario' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-    expect(within(planning).getByRole('link', { name: 'Scenarios' })).not.toHaveAttribute(
       'aria-current',
     );
   });
