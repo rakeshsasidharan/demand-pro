@@ -5,6 +5,8 @@ test.describe('keyboard', () => {
     page,
   }) => {
     await openShell(page);
+    // The environment badge loads on its own; wait for it so the logo's name is complete.
+    await expect(page.getByTestId('environment-badge')).toHaveText('dev');
     const order: string[] = [];
     for (let step = 0; step < 14; step += 1) {
       await page.keyboard.press('Tab');
