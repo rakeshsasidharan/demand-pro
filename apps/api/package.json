@@ -11,7 +11,8 @@
     "./import": "./src/import/index.ts",
     "./import_pipeline": "./src/import_pipeline/index.ts",
     "./aws_stores": "./src/aws_stores.ts",
-    "./document_app": "./src/document_app.ts"
+    "./document_app": "./src/document_app.ts",
+    "./attribute_admin": "./src/model_document/attribute_admin.ts"
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",

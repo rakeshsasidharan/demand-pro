@@ -89,6 +89,27 @@ plus one outcome per scenario:
   import is atomic per scenario, not across scenarios.
 - **Members and intersections** are validated against the document and applied as one model change.
 
+### Main items file (attribute dimensions)
+
+A model in the attribute format (see `pnpm convert:attributes`) loads each dimension from one
+main items file instead of the `levels` and `members` files. `code` and `name` are the main item's;
+every other column is headed by an **attribute code** and holds **value codes**:
+
+```csv
+code,name,FAMILY,VENDOR,CPU
+TURIN-1S-64C,Turin 1S 64-core,TURIN,ALTOS-COMPUTING,EPYC-9555
+GENOA-2S-96C,Genoa 2S 96-core,GENOA,ALTOS-COMPUTING,
+```
+
+A header that names no attribute adds one; a value code the list does not have adds a value
+(description = code); a blank cell is `-`. A row whose code exists updates its name and its values
+for the columns in the file; nothing is ever deleted. Any problem aborts the import with the file
+row numbers.
+
+```sh
+pnpm --filter @demandpro/importer import items --dimension SERVER server_items.csv
+```
+
 ## Scripts
 
 | Script                | What it does                                                                       |

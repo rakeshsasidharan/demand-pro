@@ -1,6 +1,8 @@
 #!/usr/bin/env -S node --import tsx
 import { storesFromEnvironment } from '@demandpro/api/aws_stores';
+import { AttributeModelChangeService, importItemsFile } from '@demandpro/api/attribute_admin';
 import { createDocumentServices } from '@demandpro/api/document_app';
+import { scenarioCountSource } from '@demandpro/api/cube';
 import { ImportPipeline } from '@demandpro/api/import_pipeline';
 import { execute, parseCommand, UsageError, USAGE } from './run';
 
@@ -26,14 +28,25 @@ if (stores === undefined) {
 }
 const services = createDocumentServices(stores);
 try {
-  const result = await execute(
-    parsed,
-    new ImportPipeline({
-      models: services.models,
-      scenarios: services.scenarios,
-      machine: services.machine,
-    }),
-  );
+  const pipeline = new ImportPipeline({
+    models: services.models,
+    scenarios: services.scenarios,
+    machine: services.machine,
+  });
+  const attributes = new AttributeModelChangeService({
+    log: stores.log,
+    blobs: stores.blobs,
+    countSource: scenarioCountSource,
+  });
+  const result = await execute(parsed, {
+    importMembers: (files, request) => pipeline.importMembers(files, request),
+    importItems: (dimension, source, request) =>
+      importItemsFile(attributes, request.user ?? 'importer', dimension, source, request.maxIssues),
+    importIntersections: (cube, source, request) =>
+      pipeline.importIntersections(cube, source, request),
+    importValues: (cube, source, request) => pipeline.importValues(cube, source, request),
+    importHolds: (cube, source, request) => pipeline.importHolds(cube, source, request),
+  });
   process.stdout.write(`${result.output.join('\n')}\n`);
   process.exitCode = result.ok ? 0 : 1;
 } catch (error) {

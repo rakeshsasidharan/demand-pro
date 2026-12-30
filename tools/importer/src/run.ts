@@ -18,6 +18,12 @@ export interface Importer {
     files: { readonly levels?: CsvSource; readonly members: CsvSource },
     request: ImportRequest,
   ): Promise<ImportReport>;
+  /** A main items file (tech spec §5) into the dimension with this code. */
+  importItems(
+    dimensionCode: string,
+    source: CsvSource,
+    request: ImportRequest,
+  ): Promise<ImportReport>;
   importIntersections(
     cubeCode: string,
     source: CsvSource,
@@ -46,6 +52,7 @@ async function valuesSource(path: string): Promise<ValuesFileSource> {
 
 export const USAGE = `Usage:
   importer members --members <members.csv> [--levels <levels.csv>]
+  importer items --dimension <code> <items.csv>
   importer intersections --cube <code> <file.csv>
   importer values --cube <code> <file.csv>
   importer holds --cube <code> <file.csv>
@@ -56,6 +63,9 @@ Options (all commands):
   --max-issues <n>     List at most n problems per run (default: 200)
 
 members        Imports dimension levels and members. Members are merged by dimension and code.
+items          Imports a dimension's main items file: code, name, then one column per attribute code
+               with value codes. New attributes and values are added, existing main items updated,
+               nothing is deleted. Needs a model in the attribute format (pnpm convert:attributes).
 intersections  Imports the leaf-member combinations of a cube. Existing ones are left alone.
 values         Imports a weekly values matrix. Closed weeks may be written (D13) and are audited.
 holds          Imports held cells from a support dump holds file: 1 marks a held cell, empty leaves it as is.
@@ -70,6 +80,7 @@ export class UsageError extends Error {}
 
 export type Command =
   | { readonly kind: 'members'; readonly members: string; readonly levels?: string }
+  | { readonly kind: 'items'; readonly dimension: string; readonly file: string }
   | {
       readonly kind: 'intersections' | 'values' | 'holds';
       readonly cube: string;
@@ -92,6 +103,7 @@ export function parseCommand(argv: readonly string[]): Parsed {
       members: { type: 'string' },
       levels: { type: 'string' },
       cube: { type: 'string' },
+      dimension: { type: 'string' },
       user: { type: 'string', default: 'importer' },
       'max-issues': { type: 'string' },
     },
@@ -121,6 +133,13 @@ export function parseCommand(argv: readonly string[]): Parsed {
         },
         options,
       };
+    }
+    case 'items': {
+      const [file] = positionals;
+      if (values.dimension === undefined || file === undefined) {
+        throw new UsageError('items needs --dimension <code> and a CSV file');
+      }
+      return { command: { kind: 'items', dimension: values.dimension, file }, options };
     }
     case 'intersections':
     case 'values':
@@ -201,6 +220,12 @@ export async function execute({ command, options }: Parsed, service: Importer): 
           { members, ...(levels === undefined ? {} : { levels }) },
           request(options),
         ),
+      );
+      return { ok, output };
+    }
+    case 'items': {
+      const ok = await step(`items (${command.dimension})`, async () =>
+        service.importItems(command.dimension, await fileSource(command.file), request(options)),
       );
       return { ok, output };
     }
