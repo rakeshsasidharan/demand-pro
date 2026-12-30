@@ -1,0 +1,114 @@
+{
+  "generator": "@demandpro/datagen",
+  "formatVersion": 1,
+  "kind": "hardware",
+  "seed": 20261229,
+  "catalog": {
+    "servers": 200,
+    "sha256": "88e5ed37a8527ad4560fc58d60b731707a4f5a7a5fa88e99c3d9477587e751f7"
+  },
+  "counts": {
+    "weeks": 105,
+    "members": {
+      "SERVER": [
+        10,
+        170,
+        200
+      ],
+      "COMPONENT": [
+        10,
+        500
+      ],
+      "LOCATION": [
+        4,
+        9
+      ]
+    },
+    "intersections": {
+      "SERVER_DEMAND": 577,
+      "COMPONENT_DEMAND": 2068,
+      "BOM": 2254
+    },
+    "valueRows": 8121
+  },
+  "files": [
+    {
+      "name": "dimensions.csv",
+      "rows": 3,
+      "bytes": 62,
+      "sha256": "125d159008c43e35228757554e9700273c9a49a11fbdcf8021e5ec70b52ead10"
+    },
+    {
+      "name": "levels.csv",
+      "rows": 7,
+      "bytes": 158,
+      "sha256": "c4a94ba85e68716e18638d111080c525fcaa8a231a76811c869a67cb341bdd92"
+    },
+    {
+      "name": "members.csv",
+      "rows": 903,
+      "bytes": 197118,
+      "sha256": "553be4686dbb68d89a39f07ebcd3fdbdbf62fa36c1ba559a8b3308be712e4460"
+    },
+    {
+      "name": "time_configuration.csv",
+      "rows": 1,
+      "bytes": 160,
+      "sha256": "833b7d8274f69a12175dda8267da22e14ca0e6a056bf139b0ea1346b3a6750b8"
+    },
+    {
+      "name": "scenarios.csv",
+      "rows": 2,
+      "bytes": 77,
+      "sha256": "bf845ef1ac5841c8dbfa8fb5d333f754d9085fa697b5e092d1c07036ab72be57"
+    },
+    {
+      "name": "cubes.csv",
+      "rows": 3,
+      "bytes": 162,
+      "sha256": "878b1702cbd8b6eb4b4bb737c52d11202069c58ead97523a6c22861741b76cde"
+    },
+    {
+      "name": "measures.csv",
+      "rows": 6,
+      "bytes": 1444,
+      "sha256": "0a94572085367c8f0d2d9a918483e619bc31918aa61783aad4d29b220b950f8a"
+    },
+    {
+      "name": "intersections_server_demand.csv",
+      "rows": 577,
+      "bytes": 11966,
+      "sha256": "a8b47a517e8a045c1cae4332d1a89bd9825b468f4bb65c4b682f38dc29cc7850"
+    },
+    {
+      "name": "intersections_component_demand.csv",
+      "rows": 2068,
+      "bytes": 55052,
+      "sha256": "feac6ab1f5ac22345236460f1cf5f2c1958653e03506ffaf80879856ed19bd17"
+    },
+    {
+      "name": "intersections_bom.csv",
+      "rows": 2254,
+      "bytes": 66521,
+      "sha256": "d4b4812eb6165e8caffe0e590e4581059dbeb4cdf50978a4ff6147360c04656d"
+    },
+    {
+      "name": "values_server_demand.csv",
+      "rows": 1731,
+      "bytes": 466272,
+      "sha256": "b372cf2022556290dc767db802cd2a2d3a8ccc290ed59783b4a6ecc6def4ad1e"
+    },
+    {
+      "name": "values_component_demand.csv",
+      "rows": 4136,
+      "bytes": 1225262,
+      "sha256": "9f300a3728006f6b8df38e1a12b5afdc9c435deb87c213fdb94764f86646243d"
+    },
+    {
+      "name": "values_bom.csv",
+      "rows": 2254,
+      "bytes": 597736,
+      "sha256": "de236de051b3a09a5d6e9184c7e21c3c34a349a36acb81011f93936a28f50e3e"
+    }
+  ]
+}

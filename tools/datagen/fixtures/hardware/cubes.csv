@@ -1,0 +1,4 @@
+code,name,dimension_codes
+SERVER_DEMAND,Server Demand,SERVER|LOCATION
+COMPONENT_DEMAND,Component Demand,COMPONENT|LOCATION
+BOM,Bill of Materials,SERVER|COMPONENT
