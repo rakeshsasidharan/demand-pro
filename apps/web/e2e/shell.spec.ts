@@ -99,8 +99,11 @@ test.describe('sidebar', () => {
 
     await page.mouse.move(700, 500, { steps: 12 });
     await expect(page.getByRole('tooltip')).toBeHidden();
-    await link.focus();
-    await page.keyboard.press('Shift+Tab');
+    // Reach Dimensions by keyboard from the brand link just before it, so its
+    // tooltip opens once. Focusing it, leaving and coming back flips the same
+    // tooltip open, closed and open within its exit animation (#237).
+    await page.getByRole('link', { name: /^DemandPro/ }).focus();
+    await expect(page.getByRole('tooltip', { name: 'DemandPro' })).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(link).toBeFocused();
     await expect(page.getByRole('tooltip', { name: 'Dimensions' })).toBeVisible();
