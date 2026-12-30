@@ -42,7 +42,8 @@ test.describe('sidebar', () => {
     await expect(sidebarState(page)).toHaveAttribute('data-state', 'expanded');
     await expect(page.getByTestId('sidebar-logo')).toBeVisible();
     await expect(page.getByTestId('environment-badge')).toHaveText('dev');
-    const planning = page.getByRole('navigation', { name: 'Primary' });
+    // Admins also see a Worksheets item in the Admin group, so look in Planning only.
+    const planning = page.getByRole('list', { name: 'Planning' });
     await expect(planning.getByRole('link', { name: 'Worksheets', exact: true })).toBeVisible();
     await expect(planning.getByRole('link', { name: 'All worksheets' })).toBeVisible();
     await expect(page.getByTestId('user-avatar')).toHaveText('A');
@@ -126,16 +127,30 @@ test.describe('sidebar', () => {
 });
 
 test.describe('admin group', () => {
-  test('is shown to an admin in the order of the UI spec', async ({ page }) => {
+  test('is shown to an admin above Planning, in the order of the UI spec', async ({ page }) => {
     await openShell(page);
     const admin = page.getByRole('list', { name: 'Admin' });
-    await expect(admin.getByRole('link')).toHaveText([
-      'Dimensions',
-      'Time',
-      'Cubes',
-      'Measures',
-      'Worksheets & scenarios',
+    await expect(admin.getByRole('link')).toHaveText(['Dimensions', 'Time', 'Cubes', 'Measures']);
+    const planning = page.getByRole('list', { name: 'Planning' });
+    await expect(planning.getByRole('link')).toHaveText([
+      'Worksheets',
+      'All worksheets',
+      'Manage worksheets',
+      'Scenarios',
     ]);
+    const adminTop = (await admin.boundingBox())?.y ?? Number.NaN;
+    const planningTop = (await planning.boundingBox())?.y ?? Number.NaN;
+    expect(adminTop).toBeLessThan(planningTop);
+  });
+
+  test('opens the scenarios page from the sidebar', async ({ page }) => {
+    await openShell(page);
+    await page
+      .getByRole('list', { name: 'Planning' })
+      .getByRole('link', { name: 'Scenarios' })
+      .click();
+    await expect(page).toHaveURL(/\/admin\/scenarios$/);
+    await expect(page.getByRole('heading', { name: 'Scenarios', level: 1 })).toBeVisible();
   });
 
   test.describe('as a planner', () => {
@@ -147,6 +162,10 @@ test.describe('admin group', () => {
       await openShell(page);
       await expect(page.getByRole('list', { name: 'Admin' })).toHaveCount(0);
       await expect(page.getByText('Admin', { exact: true })).toHaveCount(0);
+      await expect(page.getByRole('list', { name: 'Planning' }).getByRole('link')).toHaveText([
+        'Worksheets',
+        'All worksheets',
+      ]);
       await page.goto('/admin/cubes');
       await expect(
         page.getByRole('heading', { name: 'Administrator access required' }),

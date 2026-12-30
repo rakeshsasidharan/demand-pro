@@ -5,6 +5,8 @@ test.describe('keyboard', () => {
     page,
   }) => {
     await openShell(page);
+    // The environment badge loads on its own; wait for it so the logo's name is complete.
+    await expect(page.getByTestId('environment-badge')).toHaveText('dev');
     const order: string[] = [];
     for (let step = 0; step < 14; step += 1) {
       await page.keyboard.press('Tab');
@@ -18,9 +20,19 @@ test.describe('keyboard', () => {
         }),
       );
     }
-    // Sidebar first (logo, Worksheets, All worksheets, admin items, account menu), then the top bar.
-    expect(order.slice(0, 3)).toEqual(['DemandPro dev', 'Worksheets', 'All worksheets']);
-    expect(order).toContain('Dimensions');
+    // Sidebar first (logo, the Admin group, then Planning with its sublinks, account menu), then
+    // the top bar.
+    expect(order.slice(0, 9)).toEqual([
+      'DemandPro dev',
+      'Dimensions',
+      'Time',
+      'Cubes',
+      'Measures',
+      'Worksheets',
+      'All worksheets',
+      'Manage worksheets',
+      'Scenarios',
+    ]);
     expect(order).toContain('A ada@example.test Admin');
     // The trigger's screen-reader label comes from the shadcn registry.
     expect(order).toContain('Toggle Sidebar');

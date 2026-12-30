@@ -18,8 +18,8 @@ const ADMIN_SECTIONS: Record<string, string> = {
   time: 'Time',
   cubes: 'Cubes',
   measures: 'Measures',
-  worksheets: 'Worksheets & scenarios',
-  scenarios: 'Worksheets & scenarios',
+  worksheets: 'Worksheets',
+  scenarios: 'Scenarios',
   'reason-codes': 'Reason codes',
   imports: 'Imports',
 };

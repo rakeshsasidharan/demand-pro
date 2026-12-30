@@ -77,20 +77,21 @@ The shell is the shadcn **Sidebar** (`SidebarProvider`, `Sidebar`, `SidebarInset
 │ ◆ DemandPro  │ [≡] Worksheets / Consensus Plan              [actions]    │
 │   dev        ├───────────────────────────────────────────────────────────┤
 │              │                                                           │
-│ PLANNING     │                                                           │
-│ ▣ Worksheets │                     page content                          │
-│   • Consens… │                                                           │
-│   • Weekly…  │                                                           │
-│   All …      │                                                           │
-│              │                                                           │
 │ ADMIN        │                                                           │
-│ ⌗ Dimensions │                                                           │
+│ ⌗ Dimensions │                     page content                          │
 │ ◷ Time       │                                                           │
 │ ▦ Cubes      │                                                           │
 │ ƒ Measures   │                                                           │
-│ ☰ Worksheets │                                                           │
 │ ⚑ Reason co… │                                                           │
 │ ⇪ Imports    │                                                           │
+│              │                                                           │
+│ PLANNING     │                                                           │
+│ ▣ Worksheets │                                                           │
+│   • Consens… │                                                           │
+│   • Weekly…  │                                                           │
+│   All …      │                                                           │
+│   Manage …   │                                                           │
+│ ⑂ Scenarios  │                                                           │
 │              │                                                           │
 │ ┌──────────┐ │                                                           │
 │ │ rs@… ⌄   │ │                                                           │
@@ -106,13 +107,19 @@ The shell is the shadcn **Sidebar** (`SidebarProvider`, `Sidebar`, `SidebarInset
 - **Header:** product mark and name, plus an environment badge for any non-prod environment
   (for example `dev`), so nobody confuses dev with prod. The environment comes from the
   `/api/health` response.
-- **Planning group:**
-  - **Worksheets:** expands to the worksheets the user opened most recently (up to 8, stored
-    with the view state, D8) and an "All worksheets" link to the list page (`/`).
-  - The active worksheet is highlighted (`isActive`).
-- **Admin group:** rendered only for admins (D12), in this order: Dimensions, Time, Cubes,
-  Measures, Worksheets & scenarios, Reason codes, Imports. Routes are under `/admin/*`
+- **Admin group** comes first. It is rendered only for admins (D12), in this order:
+  Dimensions, Time, Cubes, Measures, Reason codes, Imports. Routes are under `/admin/*`
   (TS §10.6). An item whose page is not built yet is not shown.
+- **Planning group** comes below it (#214):
+  - **Worksheets** (`/`): its sublinks are the worksheets the user opened most recently (up to
+    8, stored with the view state, D8), "All worksheets" (`/`), and for admins only "Manage
+    worksheets" (`/admin/worksheets`, the worksheet definitions).
+  - **Scenarios** (`/admin/scenarios`), for admins only because the page is admin-only. It has
+    no sublinks: the page lists every scenario and holds "New scenario".
+  - Planners see Worksheets and its first two kinds of sublinks only.
+- Each item and sublink is highlighted (`isActive`, `aria-current="page"`) only on its own
+  pages: the active worksheet, "Manage worksheets" under `/admin/worksheets`, and Scenarios on
+  `/admin/scenarios`.
 - In icon mode every item shows a `Tooltip` with its label.
 - **Footer:** `NavUser`, a `DropdownMenu` showing the email and a role `Badge` (Admin or
   Planner), the theme choice (Light, Dark, System) and Sign out.
@@ -133,7 +140,8 @@ The top bar sits inside `SidebarInset`, 48 px high, sticky. It holds the `Sideba
 | `/admin/time` | Time configuration |
 | `/admin/cubes`, `/admin/cubes/:id` | Cubes and intersections |
 | `/admin/measures`, `/admin/measures/:id` | Measures (#33) |
-| `/admin/worksheets` | Worksheets and scenarios (#34) |
+| `/admin/worksheets`, `/admin/worksheets/:id` | Worksheet definitions (#34) |
+| `/admin/scenarios` | Scenarios (#34) |
 | `/admin/reason-codes` | Override reason codes (D22) |
 | `/admin/imports` | Import jobs and their reports |
 | `/terms` | Terms of Service (public, §3.5) |
