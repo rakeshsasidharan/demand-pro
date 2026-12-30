@@ -42,7 +42,8 @@ test.describe('sidebar', () => {
     await expect(sidebarState(page)).toHaveAttribute('data-state', 'expanded');
     await expect(page.getByTestId('sidebar-logo')).toBeVisible();
     await expect(page.getByTestId('environment-badge')).toHaveText('dev');
-    const planning = page.getByRole('navigation', { name: 'Primary' });
+    // Admins also see a Worksheets item in the Admin group, so look in Planning only.
+    const planning = page.getByRole('list', { name: 'Planning' });
     await expect(planning.getByRole('link', { name: 'Worksheets', exact: true })).toBeVisible();
     await expect(planning.getByRole('link', { name: 'All worksheets' })).toBeVisible();
     await expect(page.getByTestId('user-avatar')).toHaveText('A');
