@@ -12,6 +12,14 @@
 > The design, its measurements and the accepted decisions are in
 > [storage-consistency-protocol.md](storage-consistency-protocol.md), referred
 > to here as *the storage protocol*. "SP §x" points to its sections.
+>
+> **Attribute dimensions (2026-12-30, #225).** Dimensions are no longer trees.
+> Each standard dimension has one **main item** and a set of **attributes**,
+> and a worksheet groups its rows by any attributes in any order (D27–D31).
+> The sections on the model, import, aggregation, spreading, the API,
+> projection and the web app describe that design. It is built by the Phase 11
+> issues (§16); until they land, the code still runs the tree model these
+> sections replace.
 
 ---
 
@@ -29,7 +37,7 @@ document disagree, **this document takes precedence**.
 
 | # | Product spec position | Revised position |
 |---|---|---|
-| S1 | Product, Category, Family, Type and Product Name read as the model. PS §3 lists "arbitrary user-defined cube modeling" as a non-goal. | Those names are **examples only**. Administrators **define dimensions** (any number, each with up to 10 levels), their members, and **measures**. Each measure is defined over a chosen set of dimensions. The system generates and manages the **time dimension** from configuration. |
+| S1 | Product, Category, Family, Type and Product Name read as the model. PS §3 lists "arbitrary user-defined cube modeling" as a non-goal. | Those names are **examples only**. Administrators **define dimensions** (any number, each with a main item and its attributes, D27), their main items, and **measures**. Each measure is defined over a chosen set of dimensions. The system generates and manages the **time dimension** from configuration. |
 | S2 | Aggregation is described as product roll-up plus time roll-up. | A measure aggregates across **every dimension it is defined over**. There is one rule by default, with optional overrides per dimension (§6). |
 | S3 | Edits to parent cells are read-only until an allocation policy is defined (PS §3, §5.6). | **Cells at any level of aggregation can be edited.** The entered value spreads down to the leaf cells **in proportion to each leaf's existing value**. The policy is in §7. |
 
@@ -134,20 +142,20 @@ one now means a spec revision plus updates to the issues that depend on it.
 | D1e | Batch / paste order | **Decided** | Edits in one batch apply in order: top to bottom, then left to right. Each edit sees the result of the edits before it. |
 | D2 | Aggregation | **Decided** | A measure aggregates across all of its dimensions. Each measure has a default rule and optional per-dimension overrides, with a defined evaluation order (§6). |
 | D3 | Time dimension | **Decided** | The system generates it from a **time configuration**. Supported types: Gregorian ISO weeks, where a week belongs to the month containing its Thursday, and fiscal 4-4-5 / 4-5-4 / 5-4-4 with a configurable start. Levels are fixed: Year → Quarter → Month → Week. Week is the base grain. |
-| D4 | Global-depth precedence | **Decided** | Changing a dimension's global depth clears the local overrides for that dimension. Expand all and Collapse all are global-depth changes. |
+| D4 | Global-depth precedence | **Decided** (rows revised 2026-12-30, #225) | Changing the global depth of an axis clears that axis's local overrides. Rows have **one** depth over the worksheet's row attributes (D28); time has its own. Expand all and Collapse all are global-depth changes. |
 | D5 | Measure-group collapse | **Decided** | Measures are always visible in v1. |
 | D6 | Filter semantics | **Decided** | Aggregates always reflect all descendants. A banner reads "Filtered view — totals include all members". |
 | D7 | Scenarios | **Decided** | Every value is scoped by scenario. Seed data has a single `baseline` scenario. The selector shows when there is more than one scenario. |
 | D8 | View-state persistence | **Decided** | View state is saved per worksheet in browser `localStorage`. |
 | D9 | Save workflow | **Decided** | Each edit or paste batch saves immediately. The UI shows the new value optimistically and rolls it back on error. Conflicts are detected by expected value (§8.4). |
-| D10 | Worksheet axes | **Decided** | **Rows** nest one or more non-time dimensions in a configured order. **Columns** are always time. Dimensions on neither axis become **slicers**, each with a selected member; the default is the dimension's root, "All". |
+| D10 | Worksheet axes | **Replaced by D28** (2026-12-30, #225) | Was: rows nest whole dimensions in a configured order, and dimensions on neither axis become slicers. Columns are still always time. |
 | D11 | Time total columns | **Decided** | An expanded period shows as a group header. A "Show period totals" toggle (default off) adds a total column for each expanded period. |
 | D12 | Authentication and roles | **Decided:** Google sign-in | An auth Lambda signs users in with **Google** (OAuth code flow with PKCE, §15.4). It issues a short-lived ES256 session JWT, which the API verifies with the public key. Locally, a dev-only identity stub is enabled by `AUTH_MODE=dev`. **Access is an explicit email allowlist** (decided). Planners on `allowed-emails` can view and edit values. Admins on `admin-emails` can also change the model. Anyone not listed is denied. |
 | D13 | Period status | **Decided** | Periods are `open` or `closed`. Admins set a "closed through" date. Leaves in closed weeks are locked against **worksheet edits** for every measure. **Admin imports may write to closed weeks**, so late-arriving actuals can still be loaded. Each such import is recorded in the scenario's log as a `base` entry with the importing user and the commit id `import:<jobId>:<scenario>`. |
 | D14 | Time on measures | **Decided** | Every measure includes time, because worksheet columns are time. Measures with no time dimension are deferred. |
-| D15 | Measure not defined over a row dimension | **Decided** | Example: Price is defined over Product × Time, and the worksheet rows nest Product > Location. Price is shown under each Location row with its **product-level value**, a "not by Location" indicator, and muted styling. Editing it edits the product-level value. A worksheet option can hide such rows instead. |
-| D16 | Model changes once data exists | **Decided** | Allowed: renaming, adding members, re-parenting members, adding levels below the leaf level, adding measures. **Blocked while values exist:** removing a dimension from a measure or cube, deleting a member that has values, and changing the time configuration type. Extending the time horizon is always allowed. |
-| D17 | Valid combinations | **Decided** | Each cube stores an explicit **intersection set**: the valid leaf member combinations, such as a product-location assortment. Only valid intersections hold values, appear in rows, and receive spread values. |
+| D15 | Measure not defined over a row dimension | **Decided** (reworded 2026-12-30, #225) | Example: Price is defined over Product × Time, and the worksheet rows group by Family › Region (Region is an attribute of Location). Price is shown under each Region row with its **value for the Product attributes on the row's path**, a "not by Location" indicator, and muted styling. Editing it edits that value. A worksheet option can hide such rows instead. |
+| D16 | Model changes once data exists | **Decided** (revised 2026-12-30, #225) | Allowed: renaming a dimension, attribute or main item, editing an attribute value's description, adding main items, attributes and attribute values, changing a main item's attribute value (D29), adding measures. **Blocked while values exist:** removing a dimension from a measure or cube, deleting a main item that has values, and changing the time configuration type. **Always blocked:** changing a code (dimension, attribute, attribute value, main item), deleting an attribute a worksheet uses, and deleting an attribute value a main item uses. Extending the time horizon is always allowed. |
+| D17 | Valid combinations | **Decided** (reworded 2026-12-30, #225) | Each cube stores an explicit **intersection set**: the valid main-item combinations, such as a product-location assortment. Only valid intersections hold values, appear in rows, and receive spread values. |
 | D18 | Hosting | **Decided** | **AWS serverless, `us-west-2` (Oregon), single region.** Nothing bills compute while idle. The region is a CDK context parameter (`region`), so no code depends on it. Two environments, `dev` and `prod`, both in **one AWS account** (decided 2026-11-29, to get CI/CD running sooner; staging dropped 2026-12-09, #83). They are separated by environment-prefixed stack and resource names and by environment-scoped IAM. Prod deploys automatically once dev succeeds; the `prod` GitHub Environment only restricts deploys to `main` (#90). Full design in §15. |
 | D19 | Frontend stack | **Decided** (2026-12-12, #101) | Tailwind CSS v4 and **shadcn/ui** (Radix), themed by a **tweakcn** export of CSS variables. One token set styles the components, the worksheet grid and charts, in light and dark mode. Details in `design/ui-design-spec.md` §2. |
 | D20 | Navigation | **Decided** (2026-12-12, #101; order changed 2026-12-30, #214) | An app shell built on the shadcn **Sidebar**: an Admin group shown to admins only (the model pages), then a Planning group (Worksheets with recent worksheets, all worksheets and, for admins, manage worksheets; then Scenarios for admins, with no sublinks), and a user menu with role, theme and sign-out. It collapses to icons (Ctrl/Cmd+B) and is off-canvas on small screens. UI spec §3. |
@@ -157,6 +165,11 @@ one now means a spec revision plus updates to the issues that depend on it.
 | D24 | Storage backend | **Decided** (2026-12-19, #133) | The source of truth is a **DynamoDB log** (one on-demand table per environment) plus **immutable S3 blobs** (model documents, bases, large deltas). The newest log entry is a scenario's version, and a conditional put on the next version is the lock. The relational database, the VPC, the migration step and AWS Backup are gone, and every Lambda runs outside any VPC (accepted 2026-12-20). §4.3, §6.4, §15. |
 | D25 | Edits during a model change | **Decided** (2026-12-19) | A model change **freezes** every scenario for its whole duration: freeze, prepare, switch (§4.5). Edits wait up to 5 s and then get a retryable `409 model_changing`. The freeze lease is 30 s. |
 | D26 | Accepted behaviour changes | **Decided** (2026-12-19 and 2026-12-20) | (1) An import into several scenarios is **atomic per scenario**, and resumable (§5). (2) History lags a commit by about a second (§8.5). (3) A **cleared cell no longer blocks** deleting a measure or member, because the guards count non-null cells. (4) **Edit history no longer blocks** deleting a measure. (5) `PATCH /cells` and `POST /holds` accept client idempotency keys (§6.4); the HTTP layer does not read them yet. |
+| D27 | Attribute dimensions | **Decided** (2026-12-30, #225) | A standard dimension is **not a tree**. It has one **main item** list, its primary key (for example Server Type), and any number of **attributes** of the main item (for example Family, Vendor, CPU). Every main item has **exactly one value** per attribute, so "Altos Computing" is one Vendor value shared by every server type it supplies. A value is never blank: a blank is stored and shown as the value `-`. Each attribute is **its own list of values**, each with a **code** that never changes and an editable **description**. Every attribute behaves the same way, including today's free-form member attributes. A dimension has **no attribute order**. Attribute values have no attributes of their own (no snowflake); the document format leaves room for them. If a main item can have several values of something, that thing is a dimension of its own in the cube. **Time keeps its fixed tree**, Year → Quarter → Month → Week (D3). §4.1, §4.2. |
+| D28 | Worksheet rows by attributes | **Decided** (2026-12-30, #225; replaces D10) | **Rows** are an ordered list of **1 to 10 row attributes**, each an attribute or the main item of one of the worksheet cubes' dimensions, in any order, with no rule inside a dimension. One **All** row sits at the top, and each row attribute is its own nested level below it. Rows cover only the values that occur in the cubes' **intersections** (D17). Measures sit under the deepest visible row: a collapsed row shows its measures, aggregated, directly under it. A dimension with no row attribute is **aggregated over all of it**; there are no slicers. **Columns** are always time. One row depth replaces the per-dimension depths (D4). Any row aggregates over every main item that matches the values on its path, so skipping an attribute never changes a total. An editable measure is editable at **every** grouping: the "editable levels" setting is gone, and an edit spreads by D1. §9.3. |
+| D29 | Changing a main item's attribute value; import | **Decided** (2026-12-30, #225) | An admin can change a main item's value for an attribute, picking from that attribute's list. The change applies to **every week at once**: the item's values move to the new group, and history on grouped rows uses today's values (D30). Dated changes with a changeover date are **Reattribution**, a later feature (PS §17.2, added by #216). Main items and attribute values are imported in **one file per dimension** (§5); a value code the attribute does not have yet is added, with the code as its description. Separate files per attribute value list come with the attribute value pages (#226). |
+| D30 | History on grouped rows | **Decided** (2026-12-30, #225) | A row's history lists every edit that changed any cell in its scope, on whatever grouping it was made. Each entry shows **the whole edit** (the row it was made on, old → new, who, when, reason) and **this row's share**: the change to this row for a `sum` measure ("+40 to this row"), otherwise the number of this row's cells it changed. Shares come from a change summary the audit projection keeps per edit (§8.5). Holds and reason codes work as before. |
+| D31 | Conversion of tree models | **Decided** (2026-12-30, #225) | Existing models are converted once (§4.6). Leaf members become main items with the same ids, so values, holds and intersections stay as they are. Each level above the leaves becomes an attribute. Members of one level with the same name merge into **one value**, whose code is made from the name (upper case, every run of characters other than A–Z and 0–9 becomes `-`, no leading or trailing `-`, for example `ALTOS-COMPUTING`) and whose description is the name. Worksheets get their row dimensions' levels in today's order. |
 
 ---
 
@@ -166,25 +179,29 @@ one now means a spec revision plus updates to the issues that depend on it.
 
 | Concept | Definition |
 |---|---|
-| **Dimension** | A configured hierarchy, for example "Product" or "Location", with 1–10 ordered **levels**. Each dimension has a system root member "All". |
-| **Member** | A node in a dimension: code, name, level, parent, sort order, and attributes. Leaf members are the base grain. |
-| **Time dimension** | A system dimension generated from the time configuration (D3). It is read-only to users, apart from horizon and period status. |
+| **Dimension** | A configured classification, for example "Product" or "Location" (D27). A standard dimension has one **main item** list and a set of **attributes**. It has no levels, no parents and no root member. |
+| **Main item** | One entry of a dimension's primary key, for example one server type: code, name, sort order, and exactly one value per attribute. Main items are unique in the dimension and are the base grain. |
+| **Attribute** | A property of the main item, for example Family or Vendor: code, name, and its own **value list**. |
+| **Attribute value** | One entry of an attribute's list: code (never changes), description (editable), sort order. Every list has the value `-`, which stands for blank. |
+| **Row attribute** | An attribute, or the main item itself, chosen as one level of a worksheet's rows (D28). |
+| **Time dimension** | A system dimension generated from the time configuration (D3). It keeps its fixed tree (Year → Quarter → Month → Week) and is read-only to users, apart from horizon and period status. |
 | **Cube** | A **dimensionality**: an ordered set of non-time dimensions plus time, and an intersection set (D17). Measures belong to exactly one cube. |
-| **Intersection** | One valid combination of leaf members, with one member from each of the cube's non-time dimensions. |
+| **Intersection** | One valid combination of main items, with one main item from each of the cube's non-time dimensions. |
 | **Measure** | A named value series on a cube. It has aggregation rules, editability, spread fallback, validation and format. |
 | **Base cell** | intersection × week × measure × scenario. This is the only level where values are stored. |
 | **Scenario** | A version of all base values, for example Baseline or Working Forecast. |
-| **Worksheet** | A saved view definition: row dimensions in nesting order, slicer dimensions, measures to show, time horizon, and default depths. |
+| **Worksheet** | A saved view definition: row attributes in nesting order, measures to show, time horizon, and default depths. |
 
 Example configuration, used as fixtures only:
 
 ```
-Dimensions:  Product (Category › Family › Type › Product)
-             Location (Region › Country › Site)
-             Customer (Segment › Account)
+Dimensions:  Product   main item Product;  attributes Category, Family, Type, Brand
+             Location  main item Site;     attributes Region, Country
+             Customer  main item Account;  attributes Segment
 Cube "Demand":  Product × Location × Time   → Unconstrained, P50, Consensus, Actual Orders
 Cube "Pricing": Product × Time              → Avg Selling Price
-Worksheet "Demand review": rows = Product › Location, slicer = none, measures = all 5
+Worksheet "Demand review": rows = Family › Region › Product, measures = all 5
+                           (Customer is not on rows, so every row totals all customers)
 ```
 
 ### 4.2 Domain types (`packages/domain`)
@@ -192,24 +209,57 @@ Worksheet "Demand review": rows = Product › Location, slicer = none, measures 
 ```ts
 interface Dimension {
   id: string;
-  code: string;                 // stable, user-facing
+  code: string;                 // never changes (D16)
   name: string;
   kind: 'standard' | 'time';
-  levels: DimensionLevel[];     // ordered top → leaf; ≤ 10 (time: fixed 4)
+  mainItem: {                   // standard only (D27)
+    attributeId: string;        // names the main item in row paths and row attributes
+    name: string;               // e.g. "Server Type"
+  };
+  attributes: Attribute[];      // standard only; ≤ 50; no order (D27)
 }
-interface DimensionLevel { id: string; name: string; depth: number }
 
-interface Member {
+interface Attribute {
+  id: string;                   // unique across the model
+  dimensionId: string;
+  code: string;                 // never changes
+  name: string;
+}
+
+interface AttributeValue {
+  id: string;
+  attributeId: string;
+  code: string;                 // never changes; '-' is the blank value every list has
+  description: string;          // editable; '-' for the blank value
+  sortOrder: number;
+  // Reserved: attributes of a value (snowflake, D27) would go here.
+}
+
+interface MainItem {
   id: string;
   dimensionId: string;
+  code: string;                 // never changes
+  name: string;
+  sortOrder: number;
+  values: Record<string /*attributeId*/, string /*valueId*/>;   // exactly one per attribute
+}
+
+interface TimeMember {          // the time dimension keeps its tree (D3)
+  id: string;
   code: string;
   name: string;
-  parentId?: string;            // undefined only for the system root "All"
-  levelId: string;
+  parentId?: string;            // undefined for years
+  level: 'year' | 'quarter' | 'month' | 'week';
   sortOrder: number;
-  isLeaf: boolean;              // server-computed
-  attributes?: Record<string, string | number | boolean | null>;
+  startDate: string;
+  endDate: string;
+  status: 'open' | 'closed';
 }
+
+// One step of a row's path: an attribute (or a dimension's main item, by its
+// mainItem.attributeId) and one of its values (a main item id for the main item).
+interface PathStep { attributeId: string; valueId: string }
+type RowPath = PathStep[];      // [] is the All row
 
 interface Cube {
   id: string;
@@ -235,8 +285,7 @@ interface MeasureDefinition {
     weightMeasureId?: string;    // weightedAverage; must be in the same cube
     customAggregator?: string;   // registry key
   };
-  editable: boolean;
-  editableLevels?: Record<string, string[]>;   // optional per-dimension restriction
+  editable: boolean;                           // at every grouping (D28); no level restriction
   spreadFallback: 'equal' | 'reject';          // D1a
   validation?: { min?: number; max?: number; integer?: boolean };
   override?: {                                 // D21: this measure overrides a baseline
@@ -265,14 +314,25 @@ interface TimeConfiguration {
 interface Worksheet {
   id: string;
   name: string;
-  rowDimensionIds: string[];          // nesting order (D10)
-  slicerDimensionIds: string[];
+  rows: { dimensionId: string; attributeId: string }[];   // 1–10, nesting order (D28);
+                                      // attributeId may be the dimension's mainItem.attributeId
   measureIds: string[];               // may span cubes
   horizon: { startPeriodId: string; endPeriodId: string };
-  defaultView: { rowDepths: Record<string, number>; timeDepth: number };
+  defaultView: { rowDepth: number; timeDepth: number };   // rowDepth 0…rows.length
   hideNonDimensionedMeasures: boolean; // D15
 }
 ```
+
+Rules the validators enforce (§4.3):
+
+- Every main item has exactly one value for every attribute of its dimension,
+  and that value is in the attribute's list. A new attribute starts with `-`
+  for every main item.
+- Codes are unique within their list: dimension codes in the model, attribute
+  codes in the dimension (and different from the main item's code `@main`),
+  value codes in the attribute, main item codes in the dimension.
+- A worksheet's row attributes are distinct, belong to dimensions of at least
+  one of the worksheet's cubes, and at least one cube has every row dimension.
 
 ### 4.3 Storage model
 
@@ -282,24 +342,33 @@ objects in the environment's data bucket (`demandpro-<env>-data-<account>`).
 The write protocol is in §6.4, and the full layout is in SP §2.
 
 **The model document.** The model of §4.2 (time configuration, dimensions with
-their levels and members, cubes with their intersections, measures,
-worksheets and scenarios) is one gzip-compressed JSON document per model
-version. It is written once under a fresh key (`models/<writeId>.json.gz`),
+their attributes, value lists and main items, cubes with their intersections,
+measures, worksheets and scenarios) is one gzip-compressed JSON document per
+model version. It is written once under a fresh key (`models/<writeId>.json.gz`),
 never changed, and named by the item `MODEL/HEAD`.
 
 - **Contents:**
   - `format`, `modelVersion` and `nextId`, the counter that allocates ids;
   - the time configuration;
-  - each dimension with its levels and its members as columns: ids, codes,
-    names, parent ids, level ids, sort orders and one column per attribute.
-    Time members also have start and end dates and a status;
-  - each cube with its dimension ids and its intersections as one member-id
-    column per dimension;
-  - measures, worksheets, and scenarios (code, name, default flag, status).
+  - each standard dimension with its main item name and attribute id, its
+    attributes, and per attribute its value list as columns (ids, codes,
+    descriptions, sort orders);
+  - each standard dimension's main items as columns: ids, codes, names, sort
+    orders, and one **value-index column per attribute** (the position of the
+    item's value in that attribute's list, an `Int32Array` in base64);
+  - the time dimension with its members as columns (ids, codes, names, parent
+    ids, levels, sort orders, start and end dates, status);
+  - each cube with its dimension ids and its intersections as one
+    main-item-id column per dimension;
+  - measures, worksheets, and scenarios (code, name, default flag, status);
+  - `legacyScopes`, written by the conversion (§4.6): each former non-leaf
+    member id with the path it became, so audit rows written before the
+    conversion still resolve.
 - **Not in it:** override reasons (they change without freezing edits), import
   jobs, and the values, holds and audit trail.
-- **Derived structures are not stored.** Leaf positions, member indexes and the
-  compact API payloads (§8.2) are computed when an instance loads the
+- **Derived structures are not stored.** Main-item positions, the value
+  postings of §6.3 and the compact API payloads (§8.2) are computed when an
+  instance loads the
   document, and cached per model version. Ids are kept exactly, so audit rows
   and bases written earlier still resolve.
 - **Size and load time** (SP §13.1, measured on Node 22; Lambda's ARM cores
@@ -310,6 +379,12 @@ never changed, and named by the item `MODEL/HEAD`.
   | Scale target: 5,000 products × 10 locations | 5,410 | 50k | 68 KB (340 KB with varied names) | ≈ 5 ms |
   | Memory ceiling: 30,000 × 10 | 30,410 | 300k | 354 KB (2 MB with varied names) | ≈ 27 ms |
   | 50,000 products × 1 location, varied names | 50,401 | 50k | 3.3 MB | ≈ 40 ms |
+
+  These were measured on the tree format. The attribute format replaces the
+  parent and level columns with one value-index column per attribute (4 bytes
+  per main item each, before compression), so 50k main items with 10
+  attributes add about 2 MB raw, much less compressed. The model-document
+  issue of Phase 11 measures it again.
 
   An S3 `GET` returned its first byte in about 25 ms. One document is enough:
   split it into content-addressed parts only if a model ever passes about
@@ -336,6 +411,7 @@ fresh `writeId`):
 | `models/<writeId>.json.gz` | The model document of one model version |
 | `bases/<scenario>/<epoch>-<version>-<writeId>.bin` | The whole scenario state at one version: a manifest plus the per-cube snapshot format (§15.2), with holds and the value-count section |
 | `deltas/<scenario>/<version>-<writeId>.bin` | Payload of a delta over 64 KiB (large spreads, pastes) |
+| `audit-changes/<scenario>/<version>-<n>.bin` | The change summary of one audit row over 64 KiB (D30, §8.5). Written by the projection consumer; kept as long as the audit trail, so `gc` never deletes it |
 
 **What a scenario stores.**
 
@@ -349,12 +425,16 @@ fresh `writeId`):
 - **The scenario version** is the version of the newest log entry. There is no
   separate counter and no lock item.
 - **The audit trail** is the log itself. A delta carries one audit row per
-  user edit, however many leaves it touches: `scope` (member per dimension
-  and period), `method` (`set`, `proportional`, `equal`, `clear`, `hold`,
+  user edit, however many leaves it touches: `scope` (the row path, D28, and
+  the period), `method` (`set`, `proportional`, `equal`, `clear`, `hold`,
   `release`), `oldAggregate`, `newAggregate`, `factor`, `leafCount`,
   `heldCount`, `source` (`ui`, `paste`, `import`), `reasonCode` (D22),
-  `note` (≤ 500 characters), `user` and `at`. The projection consumer copies
-  them into `AUDIT#` items, which serve the history endpoint (§8.5).
+  `note` (≤ 500 characters), `user` and `at`. A delta also carries each
+  changed cell's previous value, so the projection consumer can build each
+  row's **change summary** (D30): the changed cells as main-item id tuples and
+  week ids with their old and new values. The consumer copies the audit rows
+  into `AUDIT#` items, with the summary inline when it is at most 64 KiB and
+  otherwise under `audit-changes/`. They serve the history endpoint (§8.5).
 - **Override reasons** (D22) are one `CONFIG/REASONS` item. Inactive codes stay
   valid on old audit rows. Codes are unique, which is checked in code under a
   condition on `rev`.
@@ -366,19 +446,22 @@ Every rule runs in the `prepare` step of a model change (§4.5) as one of three
 checks, all in `apps/api/src/model_document` (SP §14):
 
 1. `validateDocument(next)`: shapes, uniqueness (codes, names, one
-   intersection per member tuple), references, tree structure, exactly one
-   time dimension, at most 10 levels per dimension, and leaf-only
-   intersections.
+   intersection per main-item tuple), references, exactly one time dimension
+   with a valid tree, at most 50 attributes per dimension, one value per
+   attribute for every main item (§4.2), a `-` value in every list, and the
+   worksheet row rules of §4.2.
 2. `validateTransition(current, next)`: rules that compare model N with N+1,
-   for example that the horizon only grows and that a member never changes
-   dimension.
+   for example that the horizon only grows, that a main item, attribute or
+   value never changes dimension or attribute, that **no code changes**, that
+   an attribute a worksheet uses is not deleted, and that a value a main item
+   uses is not deleted (D16).
 3. The **D16 value guards**, which need to know whether values exist. They read
    a **value-count index** that the log keeps: each base records the non-null
    count per measure and intersection, and each delta records its effect on
    them. The counts at a frozen version are the base's counts plus the effects
    of the entries after it, so no cube is loaded. Only the four guarded
    changes read it (measure delete or move, cube dimension change, calendar
-   structure change, member delete). A base recounts from the
+   structure change, main item delete). A base recounts from the
    values when it is written, never from effects, so a wrong effect cannot
    outlive the next compaction.
 
@@ -408,12 +491,13 @@ Admins (D12) manage the model in a **Model Admin** area:
 
 | Area | Capabilities |
 |---|---|
-| Dimensions | Create or rename. Add, rename and reorder levels. |
-| Members | Tree editor (add, rename, re-parent, reorder, edit attributes) and CSV import |
+| Dimensions | Create (code, name, main item name) or rename. Add, rename and delete attributes (D16). |
+| Members | A table of main items, one column per attribute: add, rename, delete (D16), and change an attribute value by picking it from that attribute's list (D29). CSV import of main items with their values (§5). |
+| Attribute values | View and edit each attribute's list (codes and descriptions): later, #226. Until then, values come from the import and the conversion. |
 | Time | Edit the time configuration, extend the horizon, set the closed-through date |
-| Cubes | Create with a dimension set. Manage intersections by CSV import or by generating all combinations of selected members. |
+| Cubes | Create with a dimension set. Manage intersections by CSV import or by generating all combinations of selected main items. |
 | Measures | Create or edit the definition (§4.2), with live validation of the rules |
-| Worksheets | Choose row dimensions and their order, slicers, measures, horizon, and default depths |
+| Worksheets | Choose the row attributes and their order, measures, horizon, and default depths |
 | Scenarios | Create, copy from another scenario, archive |
 
 Every model change runs in three steps (SP §5.3, §13.4):
@@ -463,6 +547,59 @@ Consequences:
     be deleted. The audit rows keep its id and code, and history keeps
     showing the code.
 
+### 4.6 Converting a tree model (D31)
+
+A model written in the tree format is converted once, by the model change
+`convert-attributes`. The release that adds attribute dimensions reads both
+formats (the two-step release of §15.2). Its deploy runs the conversion once
+per environment, after the API is live; the change is a no-op when the head is
+already in the attribute format. Seeds and datagen write the attribute format
+directly.
+
+For each standard dimension:
+
+1. **Main items.** Every leaf member becomes a main item with the **same id**,
+   code and name, in depth-first order. The main item's name (for example
+   "Server Type") is the deepest level's name. The root "All" is dropped.
+2. **Attributes from levels.** Every level above the deepest becomes an
+   attribute, with its name and a code made by the code rule below.
+3. **Values.** In each level, members with the **same name** become one value
+   (D31): its code is made from the name, its description is the name, and its
+   sort order is where the name first appears in depth-first order. Two names
+   that give the same code get `-2`, `-3`… in that order.
+4. **A main item's values** are its ancestors at each level. A leaf above the
+   deepest level gets its own name at its own level and `-` below it.
+5. **Free-form attributes** of leaf members become attributes too (D27): each
+   key is an attribute named after the key, each distinct value (numbers and
+   booleans as text) is a value, and a missing or null value is `-`. A key
+   whose code is taken by a level attribute gets the suffix `-ATTR`.
+   Attributes of non-leaf members are dropped, since values have no
+   attributes (D27).
+6. **Old audit scopes.** Each former member id is recorded in `legacyScopes`
+   with the path it became (its ancestors-or-self, as attribute values; "All"
+   becomes the All row), so history written before the conversion resolves.
+
+**The code rule:** upper case; every run of characters other than A–Z and 0–9
+becomes `-`; no leading or trailing `-`. "Altos Computing" becomes
+`ALTOS-COMPUTING`.
+
+Then:
+
+- **Cubes, values and holds** do not change: intersections already name leaf
+  members, which are now main items with the same ids.
+- **Worksheets** get, for each former row dimension in order, its level
+  attributes top to bottom and then its main item. A worksheet past 10 row
+  attributes keeps the first 10. The row depth becomes the old first
+  dimension's depth if it was not fully expanded, otherwise the number of its
+  levels plus the next dimension's depth, and so on. Slicers are dropped, so
+  those dimensions total over all of their main items.
+- **Measures** lose `editableLevels`.
+- **Browser view state** (D8) saved for a worksheet is dropped when its row
+  attributes change, since its paths no longer match.
+- The change's `summary` lists everything that was dropped or cut: worksheets
+  cut to 10 row attributes, slicers that were not "All", measures that had
+  editable levels, and attributes of non-leaf members.
+
 ---
 
 ## 5. Data import and synthetic data
@@ -476,11 +613,11 @@ Consequences:
   lease (`pending`, or `running` with an expired lease) and renews the lease
   while it works. A redelivered S3 event is therefore skipped, and a crashed
   run resumes.
-  1. **Validate in memory** against the cached model document: orphan
-     parents, cycles, level/depth consistency, intersections that point to
-     non-leaf members, unknown codes. If any row is invalid, the job reports
-     it with file row numbers and writes nothing.
-  2. **Members and intersections** are applied as one model change (§4.5).
+  1. **Validate in memory** against the cached model document: the file
+     format below, duplicate codes, code patterns, unknown main-item codes in
+     intersections and values, and the document rules of §4.3. If any row is
+     invalid, the job reports it with file row numbers and writes nothing.
+  2. **Main items and intersections** are applied as one model change (§4.5).
   3. **Values** are read in two passes (SP §15.3). Pass 1 streams the file once
      and records where each scenario's lines lie. Pass 2 takes one scenario
      at a time, merges it one measure at a time (empty cells keep the current
@@ -496,8 +633,31 @@ Consequences:
   than lost. If an edit lands while a scenario is merged, the import re-reads
   only the entries after the version it merged from, and the file's cells win,
   as if the import had come after the edit.
+- **Main items file** (D29), one per dimension, import type `items` with the
+  dimension in the job's `params`. It replaces the `levels` and `members`
+  files of the tree model:
+
+  ```csv
+  code,name,FAMILY,VENDOR,CPU
+  TURIN-1S-64C,Turin 1S 64-core,TURIN,ALTOS-COMPUTING,EPYC-9555
+  GENOA-2S-96C,Genoa 2S 96-core,GENOA,ALTOS-COMPUTING,
+  ```
+
+  - `code` and `name` are the main item's. Every other column is headed by an
+    **attribute code**. A header that names no attribute of the dimension adds
+    one, with the header as its code and name.
+  - Each cell holds a **value code**. A code the attribute's list does not
+    have yet is added, with the code as its description. A blank cell is `-`.
+  - A row whose code is a new main item adds it. A row whose code exists
+    updates its name and its values for the columns in the file; that is a
+    D29 change and moves its values to the new groups.
+  - Attributes left out of the file, and main items left out of it, keep
+    what they have. The import never deletes.
+  - Separate files per attribute value list, which would reject an unknown
+    code, come with the attribute value pages (#226).
 - **`tools/datagen`** is a deterministic, seeded generator for a configurable
-  model. Default fixture: Product (4 levels) × Location (3 levels), with
+  model. Default fixture: Product (main item and 4 attributes) × Location
+  (main item and 2 attributes), with
   1k, 10k or 50k intersections (the product spec's scale target, PS §10),
   2 years of weeks, and 5 measures across 2 cubes.
 
@@ -507,12 +667,14 @@ Consequences:
 
 ### 6.1 Rules
 
-1. **Scope of a displayed cell.** A cell is one member per cube dimension,
-   at any level, plus a period at any level. For each dimension, the
-   worksheet row supplies the member if the dimension is on rows, otherwise
-   the slicer does, otherwise it is "All". The cell's **leaf scope** is every
-   intersection whose members are descendants-or-self of those members,
-   crossed with every week in the period.
+1. **Scope of a displayed cell.** A cell is a row path (D28: a list of
+   attribute values, `[]` for All) plus a period at any level. The cell's
+   **leaf scope** is every intersection whose main items match **every**
+   value on the path (each main item has the path's value for each of its
+   dimension's attributes on the path), crossed with every week in the
+   period. A dimension with nothing on the path is not restricted, so the
+   cell totals all of it (D28). Path steps on a dimension the measure's cube
+   lacks are ignored for that measure (D15).
 2. **Aggregation across all dimensions.** The measure's `default` rule
    applies to every dimension in the cube, including time. Overrides replace
    it for individual dimensions. Example: inventory uses `sum` by default
@@ -527,9 +689,12 @@ Consequences:
    `average` ignore nulls. If every input is null, the result is null.
    `weightedAverage` ignores pairs where the value or the weight is null, and
    a weight total of 0 gives null. `first` and `last` take the first or last
-   non-null value in dimension order. Zero is a real value.
-5. **Ragged hierarchies** are allowed. A leaf can sit above the deepest
-   level.
+   non-null value in dimension order (main-item sort order; period order for
+   time). Zero is a real value.
+5. **Grouping order does not change totals.** A row's scope depends only on
+   the set of values on its path, so Family › Vendor and Vendor › Family give
+   the same cell for Turin and Altos, and skipping an attribute never changes
+   a total.
 6. **No double counting.** Every result is derived from base cells.
 7. **Partial periods.** A period that extends past the horizon shows a
    "partial" header marker.
@@ -566,12 +731,16 @@ scenarios, with a configurable size.
 
 **Indexes:**
 
-- **Members:** for each dimension, members are numbered in depth-first order
-  using `sortOrder`. Each member stores the contiguous range `[leafLo, leafHi)`
-  of the leaf positions under it.
-- **Intersections:** stored as an `Int32Array` of leaf positions, row-major,
-  sorted by those positions with the cube's dimension order as the sort key.
-  The first dimension therefore always selects a contiguous slice.
+- **Main items:** for each dimension, main items are numbered by
+  `sortOrder`. Each attribute has an `Int32Array` from main-item position to
+  value position (the model document's value-index column).
+- **Intersections:** stored as an `Int32Array` of main-item positions,
+  row-major, sorted with the cube's dimension order as the sort key.
+- **Value postings:** for every attribute value of every cube dimension, and
+  for every main item, the sorted `Int32Array` of the intersections that
+  have it. They are built at load with one counting pass per attribute:
+  O(intersections × attributes), and 4 bytes per intersection per attribute
+  (about 3 MB for 50k intersections and 15 attributes).
 - **Weeks:** weeks in the horizon get a dense index, and each period stores
   its contiguous `[weekLo, weekHi)`.
 - **Values:** one `Float64Array(intersectionCount × weekCount)` per measure,
@@ -579,10 +748,13 @@ scenarios, with a configurable size.
 
 **Computing cells:**
 
-1. **Scope resolution.** For a member tuple, binary-search the first
-   dimension's range to get a slice, then filter the slice by the other
-   dimensions' ranges. The result is an `Int32Array` of intersection
-   indexes, cached in an LRU keyed by the tuple.
+1. **Scope resolution.** For a row path, keep the steps on the cube's
+   dimensions. With none, the scope is every intersection. Otherwise take the
+   **shortest posting list** among the steps and keep the intersections whose
+   main items have the other steps' values (one array lookup per step). The
+   cost is O(shortest list × steps). The result is an `Int32Array` of
+   intersection indexes, cached in an LRU keyed by the path's steps sorted by
+   attribute id, so the order of the path never matters (§6.1 rule 5).
 2. **Weekly vector, fast path** (one mergeable rule). For each week, merge
    the partials of the scoped intersections. Cache the vector per
    `(scenario, measure, scopeKey)`.
@@ -601,9 +773,15 @@ Cached scopes cost under 1 µs per cell.
 212 MB per scenario, which fits the 3 GB `api` Lambda (§15.5). Each cube
 logs its footprint at load, and the Phase 6 benchmark confirms the numbers.
 
-**Invalidation:** an edit marks its leaf scope as dirty. A cached weekly
-vector or scope list is dropped when its scope overlaps the dirty scope on
-every dimension, which is an O(dimensions) range check per cache entry.
+**Invalidation:** an edit marks its scope (path and weeks) as dirty. A cached
+weekly vector is **kept only when the two scopes cannot overlap**: some
+attribute is on both paths with different values (a main item has one value
+per attribute, so no cell is in both), or their weeks do not meet. Otherwise
+it is dropped. The test is O(path length) per cache entry. It may drop an
+entry that did not overlap (for example Family = Turin against Vendor = Beta
+when no Turin is Beta), which costs a recompute, but it never keeps a stale
+one. A D29 change is a model change, so it rebuilds the postings and drops
+the caches on rebase (§6.4).
 Dropping a `weightedAverage` measure's weight measure also drops the
 dependent measure's cached vectors.
 
@@ -692,8 +870,9 @@ scenario. A replica applies it by **rebasing**: it remaps its values by id
 onto the new document. Rows, weeks and measures are kept by id, new ones start
 empty, and dropped ones must hold no values (D16 guarantees it; a violation
 fails as `CorruptLogError`). Most changes need no remap, since values are
-indexed by intersection and week: renames, attribute changes, member moves,
-worksheet changes and period status changes only rebuild the structure. A
+indexed by intersection and week: renames, description edits, new attributes
+and values, a main item's new attribute value (D29), worksheet changes and
+period status changes only rebuild the structure and the postings. A
 remap took 33 ms at the scale target (50k rows × 106 weeks × 5 measures, 1% of
 rows inserted) and 200 ms at the 300k ceiling. Clients see the new version in
 their next response and reload their metadata.
@@ -722,8 +901,7 @@ Input: a cell scope S (§6.1), a measure M, a target value T, and
 `expectedValue` (the aggregate the user saw).
 
 1. **Eligibility.**
-   - M is `editable`.
-   - Every level in S is allowed by `editableLevels`.
+   - M is `editable`. It is then editable at every grouping (D28).
    - Every aggregator in M's rules is `homogeneous`. If not, the edit is
      rejected with `not_spreadable`.
 2. **Concurrency.** Compute the current aggregate A of S. If
@@ -821,16 +999,17 @@ Errors look like `{ error: { code, message, details? } }`.
 |---|---|
 | `GET /health` | `200` when `MODEL/HEAD` can be read and the cube is loaded; `503 { status: "resuming" }` only while a cube loads (§15.3). It never waits for a database, because there is none to wake. |
 | `GET /me` | `200 { email, role }` for the signed-in user (`role` is `planner` or `admin`, from the verified session). `401` without a valid session; the SPA then calls `POST /auth/refresh` and retries once. With `AUTH_MODE=dev` it answers the fixed dev user (refused when `NODE_ENV=production`). |
-| `GET /model` | Dimensions, levels, cubes, measures, time configuration, scenarios, and the model version |
-| `GET /dimensions/:id/members` | Members in compact columnar format (§8.2), with ETag |
+| `GET /model` | Dimensions with their attributes, cubes, measures, time configuration, scenarios, and the model version |
+| `GET /dimensions/:id/members` | Main items with their attribute values, and every attribute's value list, in compact columnar format (§8.2), with ETag. For the time dimension, its members. |
 | `GET /cubes/:id/intersections` | Intersections as compact leaf-position arrays, with ETag |
 | `GET /worksheets` · `GET /worksheets/:id` | Worksheet definitions |
 | `POST /cells/query` | Aggregated values (§8.3) |
 | `PATCH /cells` | Batch of edits at any level (§8.4) |
 | `GET /versions?scenarioId=` | `{ model, scenario }` versions, for staleness checks |
 | **Admin** (D12) | |
-| `POST/PATCH/DELETE /admin/dimensions[/:id]`, `…/levels` | Dimension and level management |
-| `POST/PATCH/DELETE /admin/dimensions/:id/members[/:mid]` | Member tree editing |
+| `POST/PATCH/DELETE /admin/dimensions[/:id]` | Dimension management (code, name, main item name) |
+| `POST/PATCH/DELETE /admin/dimensions/:id/attributes[/:aid]` | Add (code, name), rename, delete an attribute (D16: `409 model_constraint` naming the worksheets that use it) |
+| `POST/PATCH/DELETE /admin/dimensions/:id/members[/:mid]` | Main items: add (`code`, `name`, `values`), rename, change values (`values: { [attributeId]: valueId }`, each from that attribute's list, D29), delete (D16) |
 | `POST /admin/imports` (`{ type, fileName }`) | Creates an import job (`JOB#<id>`) and returns `{ importId, uploadUrl }`, a presigned S3 PUT (15-minute expiry, 500 MB max). The upload itself starts the import. Locally, `uploadUrl` is a local API endpoint. |
 | `GET /admin/imports/:id` | Import status and validation report |
 | `PUT /admin/time-configuration` | Time configuration, horizon, closed-through date |
@@ -851,11 +1030,13 @@ model_constraint` and lists the blocking data, for example "measure X has
 
 ### 8.2 Compact payloads
 
-Members are sent as parallel arrays: `ids`, `codes`, `names`, `parentIndex`
-(−1 for the root), `levelIndex`, `sortOrder`, `isLeaf`, and the attribute
-columns. Intersections are sent as a flat `Int32Array` (base64) of leaf
-positions, `stride = cube dimension count`. The budget for the 50k fixture is
-≤ 2 MB compressed in total.
+Main items are sent as parallel arrays: `ids`, `codes`, `names`,
+`sortOrder`, and per attribute a `valueIndex` `Int32Array` (base64). Each
+attribute comes with its value list as parallel arrays: `ids`, `codes`,
+`descriptions`, `sortOrder`. Time members keep the tree columns (`parentIndex`,
+`level`, dates, status). Intersections are sent as a flat `Int32Array`
+(base64) of main-item positions, `stride = cube dimension count`. The budget
+for the 50k fixture is ≤ 2 MB compressed in total.
 
 ### 8.3 Cell query
 
@@ -863,8 +1044,7 @@ positions, `stride = cube dimension count`. The budget for the 50k fixture is
 interface CellQuery {
   scenarioId: string;
   worksheetId: string;
-  rows: { members: Record<string /*dimensionId*/, string /*memberId*/> }[];  // ≤ 500
-  slicers: Record<string, string>;
+  rows: { path: RowPath }[];  // ≤ 500; §4.2, [] is the All row
   measureIds: string[];      // ≤ 30
   periodIds: string[];       // ≤ 400, any level
 }
@@ -873,8 +1053,8 @@ interface CellQueryResult {
   values: (number | null)[][][];               // [row][measure][period]
   meta: {                                       // per [row][measure]
     editable: boolean;
-    reason?: 'read_only_measure' | 'level_not_editable' | 'not_spreadable';
-    nonDimensioned?: string[];                  // row dimensions M ignores (D15)
+    reason?: 'read_only_measure' | 'not_spreadable';
+    nonDimensioned?: string[];                  // row dimensions M's cube lacks (D15)
   }[][];
   lockedPeriods: string[];                      // periods fully closed
   cellFlags: number[][][];                      // [row][measure][period], bit set below
@@ -885,6 +1065,16 @@ interface CellQueryResult {
 // A leaf cell sets 1|2 or 4|8 together. Measures that are not overrides never set 1 or 2.
 ```
 
+**Row identity** (#225). A row is named by its **path**, never by a member
+id: the attribute values from the All row down to it, as `{ attributeId,
+valueId }` steps, where a main-item step uses the dimension's
+`mainItem.attributeId` and the main item's id. Every step must name one of the
+worksheet's row attributes, at most once, with a value from that attribute's
+list (`400 invalid_path` otherwise). The server sorts the steps by attribute id
+before it resolves or caches a scope, so the same set of values in any order
+is the same cell. Cell cache keys (§10.3), audit scopes (§4.3) and history
+queries use the same canonical form.
+
 ### 8.4 Cell edit
 
 ```ts
@@ -892,7 +1082,7 @@ interface CellEditRequest {
   scenarioId: string;
   worksheetId: string;
   edits: {                                       // ≤ 5,000, applied in order (D1e)
-    members: Record<string, string>;             // row + slicer members
+    path: RowPath;                               // the row's path (§4.2)
     measureId: string;
     periodId: string;
     value: number | null;                        // null only on a single leaf
@@ -925,21 +1115,31 @@ between reading it and committing; if that keeps happening the request fails wit
 `409 model_changed`. While a model change holds the scenario, an edit waits
 and then fails with the retryable `409 model_changing`. Lost races on the log
 are retried internally, and give up after 25 attempts with `409 scenario_busy`
-(§6.4). Unknown scenarios, worksheets, measures, dimensions or
+(§6.4). Unknown scenarios, worksheets, measures, attributes, values or
 periods fail the whole request with `404` or `400`.
 
 ### 8.5 Holds, history and reason codes (D21–D23)
 
 | Method & path | Purpose |
 |---|---|
-| `POST /holds` | `{ scenarioId, worksheetId, cells: { members, measureId, periodId }[] (≤ 500), held: boolean }`. Holds or releases every open leaf in each cell's scope. Returns `{ versions, results: { index, leafCount }[] }`. Same size cap as spreads (`scope_too_large`). Audited as `hold` / `release`. Bumps the scenario version, so other clients refetch `cellFlags`. |
-| `GET /cells/history` | `?scenarioId&measureId&periodId&members=<json>&limit≤100`. The audit rows whose scope overlaps the cell's scope, newest first: `{ at, user, method, oldAggregate, newAggregate, leafCount, reasonCode, reasonName, note, scope }`. |
+| `POST /holds` | `{ scenarioId, worksheetId, cells: { path, measureId, periodId }[] (≤ 500), held: boolean }`. Holds or releases every open leaf in each cell's scope. Returns `{ versions, results: { index, leafCount }[] }`. Same size cap as spreads (`scope_too_large`). Audited as `hold` / `release`. Bumps the scenario version, so other clients refetch `cellFlags`. |
+| `GET /cells/history` | `?scenarioId&measureId&periodId&path=<json>&limit≤100&cursor`. The edits that changed any cell in the cell's scope, on any grouping (D30), newest first: `{ at, user, method, oldAggregate, newAggregate, leafCount, reasonCode, reasonName, note, scope, share }`. `scope` is the path and period the edit was made on, with value descriptions. `share` is this row's part: `{ change }` for a `sum` measure (new minus old over the changed cells in the cell's scope, nulls as 0, null when every one was null), otherwise `{ changedCells }`. |
 | `GET /override-reasons` | Active reason codes, for the reason picker. |
 | `POST/PATCH /admin/override-reasons[/:id]` | Admin management of reason codes. Codes are deactivated, never deleted, so old audit rows stay readable. |
 
 History is read from the audit projection: a query on
 `AUDIT#<scenario>#<measure>`, newest first, with the sort key as the cursor,
-and reason names from `CONFIG/REASONS`. Because a stream consumer writes the
+and reason names from `CONFIG/REASONS`. For each audit row, the endpoint first
+applies the cheap overlap test of §6.3 (an attribute on both paths with
+different values, or periods that do not meet, rules the row out). For the
+rest, it reads the row's change summary (§4.3) and keeps the row only if some
+changed cell lies in the cell's scope **under today's attribute values**
+(D29), summing that row's `share` on the way. A page scans at most 500 audit
+rows and returns a cursor when it stops early, so a long history of
+unrelated edits never makes one request slow. Audit rows written before the
+conversion (§4.6), and any other row without a change summary, resolve their
+scope through `legacyScopes`, are kept when that scope passes the overlap
+test, and show the whole edit with no share. Because a stream consumer writes the
 projection, **history lags a commit by about a second** (accepted, SP §11,
 decision 3). The grid shows a user's own edit at once, and the log remains the
 complete audit trail. Reason codes are one `CONFIG/REASONS` item. An update is
@@ -958,62 +1158,87 @@ These are pure functions shared by the web app and the server.
 
 ### 9.1 Indexes
 
-- `buildDimensionIndex(payload)` builds children lists sorted by sort order
-  and then name, depth, ancestors, `idToIndex`, and leaf ranges.
-- `buildIntersectionIndex(cubes, rowDims, slicers)` projects each cube's
-  intersections onto the worksheet's row dimensions, keeping only those
-  inside the slicer members. It then takes the **union across the
-  worksheet's cubes**, so that only member combinations that actually exist
-  produce rows (D17).
+- `buildDimensionIndex(payload)` builds, for a standard dimension, the main
+  items by position, `idToIndex`, and per attribute the value list and the
+  value-index column (§8.2). For the time dimension it builds the tree:
+  children lists by sort order, depth, ancestors and week ranges.
+- `buildRowTuples(cubes, worksheet, filter)` turns every intersection of each
+  worksheet cube that has **all** the row dimensions into the tuple of its
+  values for the row attributes, in row order (a main-item row attribute
+  gives the main item itself). Intersections that fail the row filter (§9.5)
+  are skipped. It takes the **union across those cubes** and removes
+  duplicates, so only value combinations that actually occur produce rows
+  (D17, D28). The tuples are sorted level by level, each level by the value's
+  sort order and then its description, into one `Int32Array` (50k tuples × 10
+  attributes is 2 MB). Every row at level k is then a contiguous run of the
+  tuples that share its first k values, so the row tree needs no other
+  structure.
 
 ### 9.2 Expansion state
 
 ```ts
 interface AxisExpansion {
-  globalDepth: Record<string /*dimensionId*/, number>;
+  globalDepth: number;            // rows: 0…rows.length (D4, D28); time: 0…3
   overrides: Map<string /*pathKey*/, 'expanded' | 'collapsed'>;
 }
-// pathKey = outer tuple prefix + node, e.g. "prod:123/loc:45"
-isExpanded(path) = overrides.get(path.key) ?? (path.node.depth < globalDepth[path.dim])
+// rows: pathKey = the path's steps in row order, e.g. "a12:v301/a7:v44"; level = path length
+// time: pathKey = the period id;                                           level = period depth
+isExpanded(node) = overrides.get(node.key) ?? (node.level < globalDepth)
 ```
 
-Overrides are keyed by **path**. Expanding Site X under Laptops therefore
-does not expand Site X under Desktops, which keeps selective drill-down
-working in nested layouts.
+Overrides are keyed by **path**. Expanding Vendor = Altos under Family = Turin
+therefore does not expand Altos under Genoa, which keeps selective drill-down
+working at every level.
 
 | Operation | Effect |
 |---|---|
-| `setGlobalDepth(dim, d)` | Sets the depth and clears that dimension's overrides (D4) |
-| `expandAll()` / `collapseAll()` | Per dimension, or all dimensions |
+| `setGlobalDepth(d)` | Sets the depth and clears the axis's overrides (D4) |
+| `expandAll()` / `collapseAll()` | Depth to the last level, or to 0 |
 | `toggle(path)` | Stores an override, or removes it if it equals the default |
-| `reveal(path)` | Expands every ancestor on the path |
+| `reveal(path)` | Expands every row above the path |
 
-Time uses the same structure with a single dimension.
+Time uses the same structure on its own axis.
 
-### 9.3 Row projection (nested dimensions)
+### 9.3 Row projection (attribute grouping, D28)
 
-`projectRows(indexes, expansion, worksheet, filter, sort)`:
+`projectRows(tuples, expansion, worksheet, filter, sort)`:
 
-- Run a DFS over row dimension D1, starting at its roots. The root "All" is
-  shown when `globalDepth = 0`.
-- A D1 node is **terminal** when it is collapsed or a leaf. At a terminal
-  node with more row dimensions to come, nest D2's tree, restricted to the
-  D2 members that co-occur with that D1 node in the intersection index.
-  Continue the same way through Dk.
-- At a terminal node of the last row dimension, emit one measure row per
-  worksheet measure, in `displayOrder`. With
-  `hideNonDimensionedMeasures`, skip measures that do not use one of the
-  row dimensions (D15).
-- An expanded node emits its child rows and **no measure rows** (PS §5.2).
+- The first row is **All** (path `[]`, level 0), always shown.
+- A row at level k < n (n = number of row attributes) has one child per
+  distinct value at position k among its run of tuples, in tuple order. A row
+  at level n has no children.
+- An **expanded** row emits its child rows and **no measure rows** (PS §5.2).
+- A **collapsed** row, or a row at level n, emits one measure row per
+  worksheet measure directly under it, in `displayOrder`, with the
+  measure aggregated over the row's scope (§6.1). There is no extra All row
+  between a collapsed row and its measures. With `hideNonDimensionedMeasures`,
+  measures whose cube lacks one of the row dimensions are skipped (D15).
 - Row types:
-  - `{ kind: 'member', key, dimensionId, memberId, path, depth, levelName, hasChildren, expanded }`
+  - `{ kind: 'group', key, path, level, dimensionId, attributeId, valueId, label, attributeName, hasChildren, expanded }`
+    (the All row has `level` 0 and no attribute; `label` is the value's
+    description, or the main item's name)
   - `{ kind: 'measure', key, path, measureId }`
 - Keys are stable path strings.
-- Sorting reorders siblings only. Filtering keeps a node if it or a
-  descendant matches.
-- Memoized on input identity.
-- Budget: ≤ 75 ms for a fully expanded 50k-intersection, two-dimension
-  layout. If the benchmark misses it, fall back to incremental splicing.
+- Sorting reorders siblings only: by sort order (default) or by label.
+- Memoized on input identity. The cost is O(tuples × levels) when fully
+  expanded and O(visible rows) otherwise, since a collapsed row skips its run.
+- Budget: ≤ 75 ms for a fully expanded layout over 50k intersections with up
+  to 10 row attributes (§12). If the benchmark misses it, fall back to
+  incremental splicing.
+
+Example, rows Family › Vendor › Server Type, Altos collapsed under Turin:
+
+```
+All
+  Turin                [Family]
+    Altos Computing    [Vendor]      (collapsed)
+      Consensus Forecast             ← total of every Turin server type from Altos
+    Beta Systems       [Vendor]
+      T-1S-64C         [Server Type]
+        Consensus Forecast
+  Genoa                [Family]      (collapsed)
+    Consensus Forecast
+```
 
 ### 9.4 Column projection
 
@@ -1028,15 +1253,18 @@ the grid adapter renders.
 
 ### 9.5 Search
 
-Search is a substring match over members of the row dimensions. It returns
-every *path* where the member appears ("3 matches"), within the slicers and
-the row filters, so every match is a row the view can show. Next/previous calls
+Search is a substring match over the descriptions and codes of the row
+attributes' values (and the names and codes of main items on rows). It
+returns every *path* where a matching value appears ("3 matches"), within the
+row filter, so every match is a row the view can show. Next/previous calls
 `reveal(path)`, scrolls to the row, and focuses it (UI spec §4.1).
 
-A row filter (`MemberFilter`) combines text, attribute equality and **level
-membership** (`memberIds`: chosen members keep their whole subtrees, and the
-text and attribute conditions apply inside them). Filters choose rows only;
-aggregates still include every descendant (D6).
+A row filter (`RowFilter`) combines text with **attribute values**: for any
+attribute of a row dimension (on rows or not), a set of chosen values. An
+intersection passes when its main items have one of the chosen values for
+every such attribute, and only passing intersections make row tuples (§9.1).
+Text keeps a row if its label or a descendant's label matches. Filters choose
+rows only; aggregates still include every main item in the row's scope (D6).
 
 ---
 
@@ -1046,9 +1274,9 @@ aggregates still include every descendant (D6).
 
 | State | Owner |
 |---|---|
-| Model, members, intersections, worksheet | TanStack Query (ETag, invalidated when the model version changes) |
+| Model, main items and attribute values, intersections, worksheet | TanStack Query (ETag, invalidated when the model version changes) |
 | Cell values | `CellCache` (§10.3) |
-| Expansion, depths, slicers, filter, sort, scenario, totals toggle | Zustand `worksheet_store`, persisted (D8) |
+| Expansion, row depth, time depth, filter, sort, scenario, totals toggle | Zustand `worksheet_store`, persisted (D8), keyed by the worksheet and a hash of its row attributes (§4.6) |
 | Selection, focus, edit in progress | Zustand `interaction_store` |
 | Admin forms | Local form state (react-hook-form + Zod resolvers) |
 
@@ -1065,15 +1293,15 @@ aggregates still include every descendant (D6).
 
 ### 10.3 Cell cache
 
-- **Key:** `scenario|slicerKey|rowPathKey|measure|period`, holding
-  `{ value, meta }`. Keys are by member, so expanding and collapsing never
-  invalidates entries.
+- **Key:** `scenario|pathKey|measure|period`, holding `{ value, meta }`, where
+  `pathKey` is the canonical path of §8.3. Keys are by path, so expanding and
+  collapsing never invalidates entries.
 - **After an edit:** a spread can change any cell whose scope overlaps the
   edited scope, so the client invalidates every cached entry for that measure
-  (and for any dependent weighted measure) whose row-path members and period
-  are ancestors-or-self **or descendants** of the edited cell's members and
-  period. It then refetches the visible cells. Overlap is checked with the
-  client-side leaf ranges (§9.1).
+  (and for any dependent weighted measure) that may overlap it, by the test of
+  §6.3: an entry is kept only if some attribute is on both paths with
+  different values, or its period does not meet the edited one. It then
+  refetches the visible cells.
 - **Staleness:** the client polls `/versions` on focus and every 60 s. A new
   scenario version clears that scenario's entries. A new model version
   reloads metadata, then clears the cache.
@@ -1113,15 +1341,14 @@ spec §4.
 
 ```
 ┌ Toolbar ──────────────────────────────────────────────────────────────────┐
-│ Worksheet ▾ │ Scenario ▾ │ Slicers: Customer [All ▾]                      │
-│ Rows: Product depth ▾ · Location depth ▾ [Expand all][Collapse all]       │
+│ Worksheet ▾ │ Scenario ▾ │ Rows: depth ▾ [Expand all][Collapse all]       │
 │ Time depth ▾ [Expand all][Collapse all] │ ☐ Period totals │ 🔍 │ Filter ▾ │
 ├ Filter banner (D6) ───────────────────────────────────────────────────────┤
 │ Rows (frozen)                     │ 2026 ▸ │ 2027 ▾                       │
 │                                   │        │ Q1 ▸ │ Q2 ▾ …                │
-│ ▾ Electronics      [Category]     │        │      │ Apr ▸ │ May ▾ …       │
-│   ▸ Laptops        [Type]         │        │                              │
-│     ▾ EMEA         [Region]       │        │                              │
+│ ▾ All                             │        │      │ Apr ▸ │ May ▾ …       │
+│   ▾ Laptops        [Type]         │        │                              │
+│     ▸ EMEA         [Region]       │        │                              │
 │        Consensus Forecast         │ 12,400 │ …                            │
 │        Avg Selling Price ⓘ        │ 899.00 │   (not by Location, D15)     │
 ├ Status: rows · selection Σ / count · save state ──────────────────────────┤
@@ -1129,9 +1356,10 @@ spec §4.
 
 - **Frozen tree column:**
   - Indentation shows nesting.
-  - A dimension-colored left rule plus the dimension name in the level badge
-    marks which dimension a member row belongs to.
-  - Member rows have chevrons. Measure rows are a distinct, lighter style.
+  - A dimension-colored left rule at the row's depth plus the attribute name
+    in the badge marks which dimension and attribute a row belongs to (D28).
+  - Group rows have chevrons, except at the last row attribute. Measure rows
+    are a distinct, lighter style.
 - Formatting goes through `format_value(value, numberFormat)`, built on a
   cached `Intl.NumberFormat`. Null renders as `nullDisplay` in muted text,
   so it is never shown as 0.
@@ -1146,9 +1374,12 @@ spec §4.
 
 These are routes under `/admin`, shown only to admins:
 
-- **Dimensions:** list and detail pages. The level editor uses drag reorder.
-  A virtualized member tree editor supports inline rename, a drag-to-reparent
-  confirmation, an attribute grid, and CSV import with a validation report.
+- **Dimensions:** list and detail pages. The Attributes tab adds, renames and
+  deletes attributes (no order, D27). The Members tab is a virtualized
+  **table** of main items, one column per attribute, where each value is
+  picked from that attribute's list (a searchable `Command` in a `Popover`),
+  never typed (D29). It has add, rename and delete, and CSV import (§5) with
+  a validation report. There is no tree and no drag.
 - **Time:** the configuration form, a preview of the generated calendar
   (first and last weeks, 53-week years highlighted), horizon extension, and
   the closed-through date.
@@ -1156,9 +1387,10 @@ These are routes under `/admin`, shown only to admins:
   combinations of selected members", and the intersection count.
 - **Measures:** a definition form. It includes a rule builder (default rule,
   per-dimension overrides, drag order), the spread fallback, validation,
-  format with a live preview, and editable levels.
-- **Worksheets:** row-dimension ordering, slicers, measure picker, horizon,
-  and defaults.
+  and format with a live preview. There are no editable levels (D28).
+- **Worksheets:** the row attribute list (up to 10, from the chosen
+  measures' cubes, grouped by dimension, in any order), measure picker,
+  horizon, and the default row and time depths. No slicers.
 - **Measures (override):** the measure form lets an editable measure name its
   baseline measure and the reason threshold (D21, D22), with the validation of
   §8.5.
@@ -1169,7 +1401,7 @@ These are routes under `/admin`, shown only to admins:
 
 | Focus | Key | Action |
 |---|---|---|
-| Value cell | Arrow keys | Navigate; ↑/↓ skip member rows, ← from the first column goes to the tree column |
+| Value cell | Arrow keys | Navigate; ↑/↓ skip group rows, ← from the first column goes to the tree column |
 | Value cell | Tab / Shift+Tab | Next / previous cell, wrapping to the next / previous row; past the first or last cell, focus leaves the grid |
 | Value cell | Home / End | First / last cell of the row |
 | Value cell, tree column | Ctrl/Cmd+Home / End | First / last cell (tree column: first / last row) |
@@ -1177,7 +1409,7 @@ These are routes under `/admin`, shown only to admins:
 | Value cell | Enter / F2 / digit | Edit, if editable |
 | Value cell | Esc | Cancel |
 | Value cell | Alt+→ / Alt+← | Expand the focused period / collapse it (a total column) or the period it sits in; the first visible level does not collapse |
-| Value cell | Alt+↓ / Alt+↑ | Expand the innermost member of the focused row / collapse the nearest expanded member above it |
+| Value cell | Alt+↓ / Alt+↑ | Expand the focused row's group row / collapse the nearest expanded row above it |
 | Tree column | ↑ / ↓ | Previous / next row, member and measure rows alike |
 | Tree column | → / ← | Expand / collapse, or move to child / parent (a measure label moves into its first cell / to its member) |
 | Tree column | Enter / Space | Toggle |
@@ -1213,10 +1445,8 @@ The adapter never calls the API and contains no business rules.
 
 **Accessibility:**
 - Accessible names:
-  - Member row: "{member}, {dimension} {level}, expanded". The level is the
-    member's own (`levelIndex` `i` is the model's level `i - 1`); the root
-    "All" belongs to no level, so it reads "{member}, {dimension}, expanded"
-    and shows no level badge.
+  - Group row: "{label}, {dimension} {attribute}, expanded". The All row
+    belongs to no attribute, so it reads "All, expanded" and shows no badge.
   - Cell: "{measure} for {path}, {period}: {value}, editable/read-only"
 - A visible focus ring with contrast of at least 3:1 against every cell
   background, in light and dark mode (checked by a unit test on the theme).
@@ -1265,8 +1495,10 @@ signs off** on the choice, and the proof-of-concept code is then discarded.
 
 ## 12. Performance budgets
 
-Measured with the 50k-intersection fixture: 2 dimensions on rows, a 2-year
-horizon, 5 measures, a mid-range laptop running Chrome.
+Measured with the 50k-intersection fixture (50k main items): rows grouped by
+up to 10 row attributes from 2 dimensions, a 2-year horizon, 5 measures, a
+mid-range laptop running Chrome. The budgets did not change with attribute
+grouping (#225).
 
 | Interaction | Budget |
 |---|---|
@@ -1293,17 +1525,17 @@ The results go in `design/benchmark-report.md`.
 
 | Layer | Scope | Tooling |
 |---|---|---|
-| `hierarchy` | Projection at each depth, selective and mixed depth, nested dimensions, path-keyed overrides, D4, intersection restriction, D15 hide/show, header bands, search paths | Vitest |
+| `hierarchy` | Row tuples from intersections across cubes, projection at each row depth, selective and mixed depth, collapsed rows showing measures, any attribute order (the same totals for Family › Vendor and Vendor › Family), path-keyed overrides, D4, D15 hide/show, filters on attributes not on rows, header bands, search paths | Vitest + fast-check |
 | `aggregation` | Every rule, nulls and zeros, merge = single pass, homogeneity, evaluation order with mixed overrides, weighted dependency | Vitest + fast-check |
 | `calendar` | ISO Thursday rule, 53-week years (2026 has 53 ISO weeks), fiscal patterns, additive regeneration, validator failures | Vitest |
-| Cube | Scope resolution, fast path = general path when the rules are uniform, incremental edits = full rebuild (randomized), base round-trip, two instances converge after interleaved edits through log catch-up | Vitest + fast-check |
+| Cube | Scope resolution by value postings against a brute-force filter over the main items (randomized paths, any step order), the overlap test never keeping a stale entry, fast path = general path when the rules are uniform, incremental edits = full rebuild (randomized), base round-trip, two instances converge after interleaved edits through log catch-up | Vitest + fast-check |
 | Event log | The invariants of SP §4 (contiguity, exactly-once commits, no lost updates, convergence, the freeze fence, exact bases, no dangling blobs, the tail carrying the model version). A scheduler picks the order of every store request and reply across 2–3 instances running edits, reads, compactions, model changes and point-in-time restores, with random store faults (`fail_before`, `fail_after`, `lost_ack`). The test asserts that every path was reached, so a run that never reaches a path cannot pass. Replay of every accepted `format` (golden files). | Vitest + fast-check |
-| Model document | `validateDocument` and `validateTransition` (every rule of SP §14.1, with the errors the API returns), the value-count index against a recount of the values, model changes and scenario copy, rebase | Vitest + fast-check |
-| Spread | Proportional, equal fallback, reject fallback, locked leaves (sum vs non-sum), mixed sign, rounding sums exactly, validation, size cap, ordered batches, conflict | Vitest + fast-check |
+| Model document | `validateDocument` and `validateTransition` (every rule of SP §14.1 and §4.3, including one value per attribute, `-` values and fixed codes, with the errors the API returns), the tree-to-attribute conversion (§4.6: merged names, the code rule and its collisions, ragged leaves, free-form attributes, worksheets and depths, `legacyScopes`, values and holds unchanged), the value-count index against a recount of the values, model changes and scenario copy, rebase | Vitest + fast-check |
+| Spread | Edits on grouped rows (any attribute, any depth) spreading only to the main items in the group, proportional, equal fallback, reject fallback, locked leaves (sum vs non-sum), mixed sign, rounding sums exactly, validation, size cap, ordered batches, conflict | Vitest + fast-check |
 | Component | Toolbar, tree cell, formatting, states, edit popover, admin forms, controller with fake adapter | Vitest + RTL |
-| API integration | Every endpoint on the **in-memory stores**. Aggregates are checked against a brute-force sum over the leaf values. Spreads commit exactly. D16 blocks. Import and model-version flow. | Vitest |
+| API integration | Every endpoint on the **in-memory stores**. Aggregates are checked against a brute-force sum over the leaf values. Spreads commit exactly. D16 blocks. Import of the main items file (new values and attributes, `-` for blanks, D29 moves). History on grouped rows with the whole edit and the row's share (D30). Model-version flow. | Vitest |
 | Store contract | One suite per interface (`LogStore`, the audit and job stores, `BlobStore`) runs against the in-memory implementation, which is the model in the property tests, and against the DynamoDB adapter on DynamoDB Local. The same suite ties the memory stores to the real ones. | Vitest + Testcontainers |
-| E2E | PS Scenarios A–E with the generic model, aggregate edit with spread and roll-up refresh, paste, slicer change, filter banner, search reveal, admin creates a dimension, cube, measure and worksheet and then plans in it, error/retry. The real API runs on DynamoDB Local and local-disk blobs, seeded with a datagen fixture into a table of its own per run, under a production build of the app (`apps/web/e2e/acceptance`). | Playwright |
+| E2E | PS Scenarios A–E with the generic model, rows grouped by attributes of two and three dimensions (expanded, partly collapsed and fully collapsed), aggregate edit with spread and roll-up refresh on a grouped row, paste, filter banner, search reveal, admin creates a dimension, cube, measure and worksheet and then plans in it, error/retry. The real API runs on DynamoDB Local and local-disk blobs, seeded with a datagen fixture into a table of its own per run, under a production build of the app (`apps/web/e2e/acceptance`). | Playwright |
 
 **Docker is needed only for the store contract tests and the E2E acceptance
 suite**, which both use DynamoDB Local. A service test must use the memory
@@ -2089,16 +2321,28 @@ a DynamoDB log plus immutable S3 blobs (see Phase 10 below):
 154. `[FEATURE]` Support tooling: scenario dump to CSV and DuckDB queries over the export
 155. `[FEATURE]` Update the tech spec for the S3 + DynamoDB backend
 
+**Phase 11 — Attribute dimensions** (added 2026-12-30, #225; D27–D31)
+225. `[FEATURE]` Attribute dimensions and worksheet rows grouped by any attributes (this spec work)
+227. `[FEATURE]` Attribute dimensions: domain types, model document format and tree conversion
+228. `[FEATURE]` Cube, spread, cell query, edit and holds on attribute row paths
+229. `[FEATURE]` Admin API for attributes and main items, and the main items import file
+230. `[FEATURE]` Row projection grouped by attributes with one row depth, search and filters
+231. `[FEATURE]` History on grouped rows with the whole edit and the row's share
+232. `[FEATURE]` Worksheet page with rows grouped by attributes
+233. `[FEATURE]` Admin pages for attribute dimensions, main items and worksheet rows
+234. `[FEATURE]` Acceptance suite and benchmarks for attribute dimensions
+226. `[FEATURE]` Attribute value lists: view and edit each attribute's codes and descriptions, with separate value files (later)
+
 **Priorities.** Issues carry a `priority: P0`–`priority: P3` label. The issue
 routine works in priority order, then by issue number, and only on issues whose
 "blocked by" links are all closed or have an open PR to stack on.
 
 | Priority | Issues |
 |---|---|
-| P0 | #101, #102, #103, #115, #116 |
-| P1 | #10, #23, #104, #105, #107, #112, #114, #117, #118, #119 |
-| P2 | #24–#29, #33, #34, #106 |
-| P3 | #35, #36, #92, #96 |
+| P0 | #101, #102, #103, #115, #116, #225, #227, #228, #230 |
+| P1 | #10, #23, #104, #105, #107, #112, #114, #117, #118, #119, #229, #231, #232, #233 |
+| P2 | #24–#29, #33, #34, #106, #234 |
+| P3 | #35, #36, #92, #96, #226 |
 
 **Dependencies.** This table matches the "Depends on" section of each GitHub issue.
 
@@ -2134,11 +2378,17 @@ routine works in priority order, then by issue number, and only on issues whose
 | #114 | #103, #107, #112 | | #115 | none |
 | #116 | #115 | | #117 | #114, #116 |
 | #118 | #114, #116 | | #119 | #114, #116 |
+| #225 | none | | #227 | #225 |
+| #228 | #227 | | #229 | #227 |
+| #230 | #227 | | #231 | #228 |
+| #232 | #228, #230 | | #233 | #229 |
+| #234 | #231, #232, #233 | | #226 | #225, #229 |
 
 **Critical path:**
 - **Backend:** #1 → #2 → #4 → #8 → #11 → #14 → #15 / #43 → #18 → #27
 - **Frontend:** #101 → #102 → #10 (needs product-owner sign-off) → #23 (also needs #103) → #27 → #106
 - **Overrides:** #101 → #104 → #105 → #106
+- **Attribute dimensions:** #225 → #227 → #228 / #230 → #232 → #234
 
 #37 (infrastructure) can start in parallel right after #1. It must be done
 before anything is deployed to prod.
@@ -2153,7 +2403,9 @@ before anything is deployed to prod.
 | Users find proportional spread surprising on sparse or zero data | Explicit fallbacks (D1a), a confirmation that shows the leaf count, and an audit row on every edit |
 | Model changes invalidate live data | D16 guards (against the value-count index), additive time regeneration, and a rebase of every cube onto the new model document |
 | Mixed-rule aggregation is slow | Fast path for uniform rules, caching of the general path, benchmark gate |
-| Nested row projection is slow with large intersection sets | Intersections restricted per terminal node, memoization, incremental-splice fallback |
+| Row projection over 10 row attributes is slow with large intersection sets | Sorted row tuples with contiguous runs per row (§9.1), memoization, incremental-splice fallback |
+| Attribute scopes are not contiguous, so scope resolution and invalidation are slower than the old leaf ranges | Value postings with the shortest list first, a scope cache keyed by sorted steps, and a conservative O(path) overlap test (§6.3), all measured by the Phase 11 benchmark |
+| The conversion of an existing model (§4.6) loses something an admin relied on | It keeps every value and hold, and its change summary lists everything it dropped or cut; it is tested on the hardware demo model before it runs in prod |
 | No grid handles multi-band headers or a nested tree well | Bands and tree are computed outside the grid, with a fallback custom header strip |
 | Canvas grid accessibility | Scored in the proof of concept, with RevoGrid as the alternate |
 | About 2 s wait for the first request after idle (Lambda init, model document and one base) | "Loading" screen with automatic retry. Nothing pauses, so there is no resume to wait for. |

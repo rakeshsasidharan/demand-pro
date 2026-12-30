@@ -52,7 +52,7 @@ the look, the components and the interaction details.
 
 | App token | Default | Used for |
 |---|---|---|
-| `--dim-1` … `--dim-5` | `var(--chart-1)` … `var(--chart-5)` | Dimension colour: left rule of member rows, level badge, slicer chip (by cube dimension position) |
+| `--dim-1` … `--dim-5` | `var(--chart-1)` … `var(--chart-5)` | Dimension colour: left rule of group rows and the attribute badge (by cube dimension position) |
 | `--cell-override` | `var(--chart-2)` | Override marker triangle and the override legend |
 | `--cell-hold` | `var(--chart-4)` | Hold glyph |
 | `--cell-locked-bg` | `color-mix(in oklch, var(--muted) 60%, transparent)` | Closed-period cells (D13) |
@@ -185,7 +185,7 @@ remembers.
 ```
 ┌ top bar: [≡] Worksheets / Consensus Plan        [Scenario ▾] [⋯]          ┐
 ├ toolbar ──────────────────────────────────────────────────────────────────┤
-│ Customer: [All ▾]  │ Product depth ▾ Location depth ▾ [⊞][⊟] │ Time ▾ [⊞][⊟]│
+│ Rows: depth ▾ [⊞][⊟] │ Time ▾ [⊞][⊟]                                       │
 │ ☐ Period totals │ [🔍 Search ⌘F] │ [Filter ▾] [⌨] │ Legend ⓘ                  │
 ├ filter banner (when filtered) ────────────────────────────────────────────┤
 ├ grid ─────────────────────────────────────────────────────────────────────┤
@@ -196,18 +196,20 @@ remembers.
 
 - **Toolbar:** shadcn `Select` (depths), `Button` variant `outline` size `sm` (Expand all,
   Collapse all, with `Tooltip`), `Checkbox` (Period totals), and `ToggleGroup` where a choice
-  has two or three options. Slicers, search and filters search members, so each is a `Command`
-  in a `Popover` that renders only the first 100 matches and counts the rest; a `Select` lists
-  every member and is too slow for large dimensions (#25):
-  - **Slicer:** searches member names and codes, shows each match with its parent path, and keeps
-    the dimension's "All" as the first choice (D10).
-  - **Search** (Ctrl/Cmd+F, TS §10.7): lists every row where a matching member appears, within the
-    slicers and filters, with "n of N" and Previous / Next (also F3 / Shift+F3). Stepping reveals
+  has two or three options. There are **no slicers** (D28): a dimension with no row attribute
+  totals over all of it. The **row depth** `Select` lists "All" and then each row attribute in
+  order ("Family", "Vendor", "Server Type"); choosing one shows every row down to that
+  attribute, collapsed there, and clears the rows opened or closed by hand (D4). Search and
+  filters search attribute values, so each is a `Command` in a `Popover` that renders only the
+  first 100 matches and counts the rest; a `Select` lists every value and is too slow for large
+  lists (#25):
+  - **Search** (Ctrl/Cmd+F, TS §10.7): lists every row where a matching value appears, within the
+    filters, with "n of N" and Previous / Next (also F3 / Shift+F3). Stepping reveals
     the match, scrolls to it and highlights its row while the search stays open; choosing a match,
     or closing the search after stepping, also moves the keyboard focus to the row.
-  - **Filter:** a `Tabs` per row dimension, each with a level `Select` and that level's members
-    (level membership: a chosen member keeps its whole subtree), plus a `Select` per attribute
-    ("Any" by default). Changes apply at once. The filter banner (`Alert`) reads "Filtered view —
+  - **Filter:** a `Tabs` per row dimension, each with one searchable value picker (`Command`,
+    several values allowed) per attribute of that dimension, on rows or not ("Any" by default,
+    TS §9.5). Changes apply at once. The filter banner (`Alert`) reads "Filtered view —
     totals include all members" (D6); when no row is left, `Empty` takes the grid's place. Both
     offer to clear the filters.
   - **Keyboard shortcuts** (`Keyboard` icon button with a `Tooltip`, #28): a `Popover` listing the
@@ -219,15 +221,76 @@ remembers.
 
 ### 4.2 Rows
 
-- **Member rows:** chevron button (`ChevronRight`, rotated when expanded), indentation of 16 px
-  per depth, member name, and a level `Badge` (variant `outline`, text-xs) coloured by the
-  dimension token. A 3 px left rule in the dimension colour marks which dimension the row
-  belongs to (TS §10.5). The member's own level names the badge; the root "All" has no level
-  and no badge (#163).
-- **Measure rows:** no chevron, label in `--row-measure-fg`, indented one step below their
-  member. D15 rows (not by this dimension) show an `Info` icon with a `Tooltip` and muted
+Rows group by the worksheet's **row attributes** (TS D28): one **All** row at the top, then one
+nested level per row attribute, in the worksheet's order, from any of its dimensions.
+
+- **Group rows:** chevron button (`ChevronRight`, rotated when expanded; none at the last row
+  attribute), indentation of 16 px per level, the value's description (or the main item's
+  name), and an attribute `Badge` (variant `outline`, text-xs) naming the attribute ("Vendor"),
+  coloured by its dimension's token. A 3 px left rule in the dimension colour sits at the row's
+  own depth, so the rules show which dimension each level comes from. The All row has no badge
+  and no rule.
+- **Measure rows** sit directly under the deepest visible row: under every collapsed row, and
+  under every row of the last attribute. A collapsed row's measures are aggregated over all of
+  it; no extra "All" row appears between them. Measure rows have no chevron, a label in
+  `--row-measure-fg`, and are indented one step below their row. D15 rows (the measure's cube
+  lacks a dimension on rows) show an `Info` icon with a `Tooltip` ("not by Location") and muted
   values.
-- **Aggregate cells** (any cell above the leaf in either axis) use `--cell-aggregate-bg`.
+- **Aggregate cells** (any cell above a single main item and week) use `--cell-aggregate-bg`.
+
+Mock-ups (CF = Consensus Forecast; the bars stand for the dimension rules):
+
+Two dimensions, rows Vendor (Product) › Region (Location), fully expanded:
+
+```
+All
+▌ Altos Computing   [Vendor]
+▌ ▐ Americas        [Region]
+▌ ▐   CF                        1,200
+▌ ▐ EMEA            [Region]
+▌ ▐   CF                          800
+▌ Beta Systems      [Vendor]
+▌ ▐ Americas        [Region]
+▌ ▐   CF                          450
+```
+
+Same rows, partly collapsed (Altos collapsed):
+
+```
+All
+▌ Altos Computing   [Vendor]      ▸
+▌   CF                          2,000   ← Americas + EMEA, no "All" row
+▌ Beta Systems      [Vendor]      ▾
+▌ ▐ Americas        [Region]
+▌ ▐   CF                          450
+```
+
+Fully collapsed (row depth "All"):
+
+```
+All                               ▸
+  CF                            2,450
+```
+
+Three dimensions, rows Family (Product) › Region (Location) › Segment (Customer), Turin expanded,
+Turin › EMEA collapsed, Genoa collapsed:
+
+```
+All
+▌ Turin             [Family]      ▾
+▌ ▐ Americas        [Region]      ▾
+▌ ▐ ▕ Enterprise    [Segment]
+▌ ▐ ▕   CF                        700
+▌ ▐ ▕ Public sector [Segment]
+▌ ▐ ▕   CF                        300
+▌ ▐ EMEA            [Region]      ▸
+▌ ▐   CF                          650
+▌ Genoa             [Family]      ▸
+▌   CF                            800
+```
+
+Attributes of one dimension need not be next to each other: Family › Region › Vendor is valid,
+with Vendor's rule in the Product colour again at the third level.
 
 ### 4.3 Column headers
 
@@ -294,9 +357,14 @@ shadcn `ContextMenu` on any value cell (also Shift+F10 and the Menu key):
 
 ### 5.4 History sheet
 
-A right-side `Sheet` (480 px) lists the edits that touched the cell's scope, newest first, from
-`GET /cells/history` (TS §8.5): date, user, method (set, spread, clear, import), old → new value,
-reason and note. Each entry links to the scope it changed when that differs from the cell.
+A right-side `Sheet` (480 px) lists the edits that changed any cell in the row's scope, on
+whatever grouping they were made (TS D30), newest first, from `GET /cells/history` (TS §8.5).
+Each entry shows **the whole edit** (date, user, method (set, spread, clear, import), the row
+and period it was made on, old → new value, reason and note) and **this row's share** under it:
+"+40 to this row" for a sum measure, otherwise "12 of this row's cells changed". When the edit
+was made on this very row, the share line is left out. Example: 100 typed on Family = Turin shows
+in the Vendor = Altos history as "Turin, Q1: 60 → 100" with "+40 to this row". The sheet loads
+more entries as it scrolls (the endpoint's cursor).
 
 ## 6. Component mapping
 
@@ -321,7 +389,7 @@ the cell meta; the renderer contains no business rules (TS §10.8).
 |---|---|
 | Navigation | `Sidebar`, `Breadcrumb`, `Tooltip` |
 | Toolbar choices | `Select`, `DropdownMenu`, `ToggleGroup`, `Checkbox`, `Button` |
-| Search, slicers, filters | `Command` in a `Popover` |
+| Search, filters, attribute value pickers | `Command` in a `Popover` |
 | Spread confirmation, override reason | `Popover`, `Select`, `Textarea` |
 | Destructive confirmations (clear many overrides, delete) | `AlertDialog` |
 | Cell actions | `ContextMenu` |
@@ -329,11 +397,11 @@ the cell meta; the renderer contains no business rules (TS §10.8).
 | Paste summary, save errors | `Sonner` toast |
 | Page structure | `PageHeader`, `PageContainer` (§10.2), `Card`, `Tabs`, `Separator` |
 | Admin tables | `DataTable` (§10.4): `Table` + TanStack Table, `Badge`, `RowActions` |
-| Short lists with actions (levels, dimensions of a cube) | `ItemGroup`, `Item`, `ItemActions`, `RowActions` |
+| Short lists with actions (attributes, dimensions of a cube, row attributes) | `ItemGroup`, `Item`, `ItemActions`, `RowActions` |
 | Row actions | `RowActions` (§10.4): `Button` size `icon-sm` + `DropdownMenu`, `Tooltip` |
 | Admin forms | `FieldSet`, `FieldLegend`, `FieldGroup`, `Field`, `FieldLabel`, `FieldDescription`, `FieldError`; `Input`, `InputGroup`, `Textarea`, `NativeSelect`, `Select`, `Checkbox`, `RadioGroup`, `Switch` |
 | Create and rename | `Dialog` with `Field`s and a `DialogFooter` (§10.5, §10.6) |
-| Member tree editor | `Button`, `Badge` and `Collapsible` rows inside a virtualised list (TanStack Virtual) |
+| Members table | `DataTable` virtualised with TanStack Virtual, one value picker (`Command` in a `Popover`) per attribute cell |
 | Import upload | file `Input` in a `Field`, `Progress`, report in a `DataTable` |
 | Loading | `Skeleton`; `Spinner` in pending buttons |
 | Errors | `Alert` (page and form level), `FieldError` (field level) |
@@ -412,8 +480,8 @@ one scale, and nothing overlaps or wraps by accident.
 - **No hand-built look-alikes.** If shadcn has a component for a job, use it. Hand-rolled
   `role="dialog"` panels, `<fieldset>` wrappers, styled `<select>`s and home-made menus are
   rejected (§11).
-- **When shadcn has no component**, compose one from shadcn components. The member tree is
-  rows of `Button`, `Badge` and `Collapsible`. Data tables are `Table` with TanStack Table.
+- **When shadcn has no component**, compose one from shadcn components. The worksheet's tree
+  column is rows of `Button` and `Badge`. Data tables are `Table` with TanStack Table.
   Compositions live in `apps/web/src/components/` (not `ui/`), add no colours or spacing of
   their own beyond layout classes, and have tests.
 - **App-level building blocks** (#116), all composed from shadcn components:
@@ -443,7 +511,7 @@ one scale, and nothing overlaps or wraps by accident.
 │  PageContainer (px-6 py-6, max width by page type, sections gap-6)           │
 │  ┌ PageHeader ───────────────────────────────────────────────────────────┐  │
 │  │ Product  [PRODUCT]                               [Secondary] [Primary]│  │
-│  │ 3 levels · 1,240 members                                              │  │
+│  │ 4 attributes · 1,240 main items                                       │  │
 │  └───────────────────────────────────────────────────────────────────────┘  │
 │  ┌ Card ─────────────────────────────────────────────────────────────────┐  │
 │  │ CardTitle                                            CardAction [btn] │  │
@@ -501,7 +569,6 @@ Spacing uses Tailwind's 4 px scale and only these steps:
 - **Row heights**
   - `Item` size `sm` is about 48 px, and `default` is about 64 px.
   - Admin `Table` rows are 40 px, set by `TableCell` padding.
-  - Member tree rows are 32 px.
   - Worksheet rows are 28 px (§2.1).
   - Rows have a fixed height. Content inside a row never wraps onto a second line of
     controls.
@@ -537,9 +604,8 @@ Spacing uses Tailwind's 4 px scale and only these steps:
 
   | Data | Pattern |
   |---|---|
-  | A short, ordered set of named things with one or two facts each (levels, the dimensions of a cube, reason codes) | `ItemGroup` of `Item` (`variant="outline"`, `size="sm"`) |
-  | Records with several attributes, or more than about 10 rows (dimensions, cubes, measures, worksheets, scenarios, import jobs, generated years, validation reports) | `DataTable` |
-  | Hierarchies (members) | The member tree composition (§10.10) |
+  | A short set of named things with one or two facts each (attributes of a dimension, the dimensions of a cube, a worksheet's row attributes, reason codes) | `ItemGroup` of `Item` (`variant="outline"`, `size="sm"`) |
+  | Records with several attributes, or more than about 10 rows (dimensions, main items, cubes, measures, worksheets, scenarios, import jobs, generated years, validation reports) | `DataTable` |
   | Navigation to many objects (worksheet list, admin overview) | A grid of `Card`s |
 
 - **An `Item` row** is laid out as:
@@ -564,7 +630,8 @@ Spacing uses Tailwind's 4 px scale and only these steps:
   - A row may show **one** extra visible icon button for its most frequent action, with a
     `Tooltip` and an accessible name such as "Rename Category".
   - Visible button text never repeats the row name. The accessible name carries it.
-- **Ordering**: rows with a meaningful order (levels) show the ordinal in `ItemMedia`.
+- **Ordering**: rows with a meaningful order (a worksheet's row attributes) show the ordinal in
+  `ItemMedia`.
   Reordering, once built (#92), uses a drag handle in `ItemMedia` plus Move up and Move down in
   `RowActions`.
 
@@ -627,12 +694,12 @@ Spacing uses Tailwind's 4 px scale and only these steps:
 ### 10.7 Dialogs and confirmations
 
 - **`ConfirmDialog` (`AlertDialog`)** is used for every destructive, irreversible or
-  wide-reaching action: delete, delete with cascade, re-parent, clear many overrides,
-  regenerate time.
-  - The title names the action and the object: "Delete level Category?".
-  - The description gives the consequence with numbers: "1,240 members at this level and their
-    values will be deleted. This cannot be undone."
-  - The confirm button repeats the verb ("Delete level") and uses `variant="destructive"` for
+  wide-reaching action: delete, delete with cascade, changing a main item's attribute value,
+  clear many overrides, regenerate time.
+  - The title names the action and the object: "Delete attribute Category?".
+  - The description gives the consequence with numbers: "1,240 main items lose their Category
+    value. This cannot be undone."
+  - The confirm button repeats the verb ("Delete attribute") and uses `variant="destructive"` for
     destructive actions.
 - **Blocking data refused by the server** (D16) shows inside the same dialog as an `Alert`
   with a list. The confirm button is then disabled, with a note on what to remove first.
@@ -685,15 +752,15 @@ Spacing uses Tailwind's 4 px scale and only these steps:
 |---|---|---|
 | Worksheet list `/` | `default` | `PageHeader` "Worksheets" with a search `InputGroup` in the actions. A grid of `Card`s (`grid gap-4 sm:grid-cols-2 xl:grid-cols-3`): the title links to the worksheet; the description gives the cube and the number of measures, and the footer the last opened time. `Empty` when there are none: admins get a "Create worksheet" action, planners a note to ask an admin. |
 | Admin overview `/admin` | `default` | `PageHeader` "Administration". A grid of area `Card`s with an icon, title, one-line description and count `Badge`; the whole card is a link. |
-| Dimensions `/admin/dimensions` | `default` | `PageHeader` with "New dimension" (`Dialog`: code, name, first levels). `DataTable` columns: Name, Code, Levels (count, with the names in a `Tooltip`), Members, Kind (`Badge` for Time), `RowActions` (Open, Rename, Delete). |
-| Dimension detail `/admin/dimensions/:id` | `wide` | `PageHeader` with the name, code `Badge` and level and member counts, plus `RowActions` (Rename, Delete). `Tabs`: Levels, Members, Import. The time dimension shows an info `Alert` ("Generated from the time configuration") and read-only tabs. |
-| Levels tab | `wide`, one column `max-w-3xl` | One `Card` "Levels" (description: "Top to leaf. The root member All sits above the first level."). An `ItemGroup` with one `Item` per level: the ordinal in `ItemMedia`, the name, a `Badge` "Leaf" on the last level, the member count in `ItemDescription`, and `RowActions` (Rename inline, Delete). The `CardFooter` holds the add-level `InputGroup` with "Add level", disabled with a `FieldDescription` at the maximum. The reorder notice is an info `Alert` above the list until #92. |
-| Members tab | `wide` | `grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]`. Left, a `Card` "Members" whose `CardAction` is "Add member". Its toolbar row holds a search `InputGroup`, Expand all and Collapse all (`ButtonGroup` of `outline` `sm` buttons), and the tree. Tree rows are 32 px: indent, chevron `Button` (`icon-sm`, ghost), name (truncate), code (`font-mono text-xs` muted), level `Badge`, then `RowActions` on hover and focus (Add child, Rename, Move…, Delete). Right, a `Card` "Attributes of <member>" with `Field`s, an add-attribute row and a `FormFooter`, or `Empty` "Select a member". Below `lg` the attributes card stacks under the tree. |
-| Import tab | `wide`, `max-w-3xl` | `Card` "Import members from CSV": a `FieldDescription` on the format with a link to a sample, the file `Field`, the type `RadioGroup`, and "Upload and validate" with a `Spinner`. During the job, a `Progress` with a status line. A report `Card`: a summary `Alert` (success or destructive) and a `DataTable` of row, column and message. |
+| Dimensions `/admin/dimensions` | `default` | `PageHeader` with "New dimension" (`Dialog`: code, name, main item name). `DataTable` columns: Name, Code, Attributes (count, with the names in a `Tooltip`), Main items, Kind (`Badge` for Time), `RowActions` (Open, Rename, Delete). |
+| Dimension detail `/admin/dimensions/:id` | `wide` | `PageHeader` with the name, code `Badge` and attribute and main item counts, plus `RowActions` (Rename, Delete). `Tabs`: Attributes, Members, Import. The time dimension shows an info `Alert` ("Generated from the time configuration") and its read-only Year → Quarter → Month → Week tree instead (TS D3). |
+| Attributes tab | `wide`, one column `max-w-3xl` | One `Card` "Attributes" (description: "Properties of each <main item name>. Worksheets group rows by them in any order."). An `ItemGroup` with one `Item` for the main item first (its name, `Badge` "Main item", the count in `ItemDescription`, `RowActions`: Rename) and then one per attribute, by name (no ordinal: attributes have no order, TS D27): the name, code (`font-mono text-xs` muted), the number of values in `ItemDescription`, and `RowActions` (Rename inline, Delete with a `ConfirmDialog`; refused with the server's list of worksheets that use it). The `CardFooter` holds the add-attribute `InputGroup` (code, name) with "Add attribute", disabled with a `FieldDescription` at 50. Viewing and editing each attribute's value list comes later (#226). |
+| Members tab | `wide` | One `Card` "Members" whose `CardAction` is "Add <main item name>" (`Dialog`: code, name, and a value picker per attribute, each defaulting to `-`). Its toolbar row holds a search `InputGroup` (code and name). Below it a virtualised `DataTable`: one 40 px row per main item, columns Code (`font-mono text-xs`), Name, then one column per attribute by name, and `RowActions` (Rename, Delete). Each attribute cell is a value picker: a `Button` (ghost, `sm`) showing the value's description (`-` in muted text) that opens a `Command` in a `Popover` listing that attribute's values by description with the code muted (first 100 matches, then a count). Values are only **picked**, never typed (TS D29); new values come from the import until #226. Picking a value opens a `ConfirmDialog`: "Move T-1S-64C from Altos Computing to Beta Systems? Its values in every week move with it." The table scrolls horizontally inside its card when there are many attributes. |
+| Import tab | `wide`, `max-w-3xl` | `Card` "Import <main item name>s from CSV": a `FieldDescription` on the format (TS §5: one row per main item, `code`, `name`, then one column per attribute code holding value codes; new codes are added, blanks become `-`) with a link to a sample, the file `Field`, and "Upload and validate" with a `Spinner`. During the job, a `Progress` with a status line. A report `Card`: a summary `Alert` (success or destructive, with counts of main items added and changed, attributes and values added) and a `DataTable` of row, column and message. |
 | Time `/admin/time` | `default` | `PageHeader` "Time". `Card` "Calendar" (`responsive` fields: week start, fiscal year start, pattern, horizon, all `NativeSelect` and `Input` with a `FormFooter`). `Card` "Generated years" with a `DataTable` (Year, Starts, Ends, Weeks with a `Badge` "53 weeks"). `Card` "Closed through" with a date `Field` and Save. |
 | Cubes `/admin/cubes` and `/admin/cubes/:id` | `default` | List: `PageHeader` with "New cube" (`Dialog`) and a `DataTable` (Name, Dimensions as `Badge`s, Intersections count, `RowActions`). Detail: `PageHeader`, then `Card` "Dimensions" (`ItemGroup`), then `Card` "Intersections" (`DataTable`, with "Add intersections" opening the member picker in a `Dialog`), then `Card` "Danger zone" with a `destructive` outline button that opens a `ConfirmDialog`. |
-| Measures `/admin/measures`, `/admin/measures/:id` | list `default`, form `narrow` | List: `DataTable` (Name, Code, Cube, Rule `Badge`, Editable `Badge`, `RowActions`). Form: `PageHeader`, then `Card`s per `FieldSet`: General; Aggregation (default rule, per-dimension overrides as an `ItemGroup` with `RowActions`, evaluation order); Editing (editable `Switch`, editable levels `Checkbox` list, spread fallback `RadioGroup`); Validation; Number format (fields with a live preview in a muted box). Sticky `FormFooter`. |
-| Worksheets and scenarios `/admin/worksheets`, `/admin/scenarios` | list `default`, form `narrow` | Worksheets: `DataTable` and form pages as for measures (`Card`s: General, Rows and slicers, Measures, Horizon, Default view). Scenarios: `DataTable` (Name, Based on, Created, `RowActions`: Rename, Copy, Delete), with "New scenario" in a `Dialog`. |
+| Measures `/admin/measures`, `/admin/measures/:id` | list `default`, form `narrow` | List: `DataTable` (Name, Code, Cube, Rule `Badge`, Editable `Badge`, `RowActions`). Form: `PageHeader`, then `Card`s per `FieldSet`: General; Aggregation (default rule, per-dimension overrides as an `ItemGroup` with `RowActions`, evaluation order); Editing (editable `Switch`, spread fallback `RadioGroup`; an editable measure is editable at every grouping, TS D28); Validation; Number format (fields with a live preview in a muted box). Sticky `FormFooter`. |
+| Worksheets and scenarios `/admin/worksheets`, `/admin/scenarios` | list `default`, form `narrow` | Worksheets: `DataTable` and form pages as for measures (`Card`s: General, Measures, Rows, Horizon, Default view). **Rows** is an `ItemGroup` of the row attributes in order (ordinal in `ItemMedia`, attribute name, a dimension `Badge` in its colour, `RowActions`: Move up, Move down, Remove), with "Add row attribute" opening a `Command` in a `Popover` grouped by dimension (the main item first, then its attributes), offering only the dimensions of the chosen measures' cubes and hiding attributes already on the list; it is disabled with a `FieldDescription` at 10. **Default view** has the row depth `Select` ("All", then each row attribute) and the time depth. Scenarios: `DataTable` (Name, Based on, Created, `RowActions`: Rename, Copy, Delete), with "New scenario" in a `Dialog`. |
 | Reason codes `/admin/reason-codes` (#106) | `default` | `DataTable` (Code, Name, Active `Badge`, order) with `RowActions` (Rename, Move up, Move down, Deactivate or Activate). "New reason code" opens a `Dialog`. |
 | Sign-in, not found, error | centred, `max-w-sm` | A `Card` with the product mark, title, one sentence and the action (Google sign-in `Button`, Back to worksheets, Retry). The legal links sit under the card (`text-xs text-muted-foreground`). |
 | Health gate (waking up) | centred, `max-w-sm` | A `Card` with a `Spinner`, "Waking up DemandPro…" and a muted line on why. It becomes an error `Alert` with Retry after the timeout. |
