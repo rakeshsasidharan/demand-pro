@@ -946,7 +946,21 @@ export function WorksheetGrid({
   }, [selectedRow, selectedColumn, revealSeq]);
   useEffect(() => {
     const address = pendingFocus.current;
-    if (address !== undefined && focusElement(address)) {
+    if (address === undefined) {
+      return;
+    }
+    // Focus that already left the grid (Tab past the last cell while a jump was still rendering)
+    // must not be pulled back in.
+    const active = document.activeElement;
+    if (
+      active !== null &&
+      active !== document.body &&
+      scrollRef.current?.contains(active) !== true
+    ) {
+      pendingFocus.current = undefined;
+      return;
+    }
+    if (focusElement(address)) {
       pendingFocus.current = undefined;
     }
   });
