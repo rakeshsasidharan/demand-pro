@@ -47,6 +47,8 @@ function build(): { app: FastifyInstance; logs: Array<Record<string, unknown>> }
   instance.get('/api/admin/dimensions', async (request) => ({ user: request.user ?? null }));
   instance.post('/api/admin/measures', async () => ({ created: true }));
   instance.delete('/api/admin/measures/:id', async () => ({ deleted: true }));
+  instance.get('/auth/login', async () => ({ signIn: true }));
+  instance.get('/API/things', async () => ({ shouted: true }));
   app = instance;
   return { app: instance, logs };
 }
@@ -109,6 +111,23 @@ describe('role-based access', () => {
       expect(response.json()).toMatchObject({ error: { code: 'unauthenticated' } });
     }
     expect((await instance.inject({ method: 'GET', url: '/api/health' })).statusCode).toBe(200);
+  });
+
+  it('leaves routes outside /api/ to their own checks, such as the sign-in routes', async () => {
+    const { app: instance } = build();
+    const response = await instance.inject({ method: 'GET', url: '/auth/login' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ signIn: true });
+  });
+
+  it('fails closed on an API path spelled in another case, which no session covers', async () => {
+    const { app: instance } = build();
+    const response = await instance.inject({
+      method: 'GET',
+      url: '/API/things',
+      headers: { cookie: cookieFor('pat@example.com', 'planner') },
+    });
+    expect(response.statusCode).toBe(401);
   });
 
   it('only gates names below /api/admin, not ones that merely start with it', async () => {
