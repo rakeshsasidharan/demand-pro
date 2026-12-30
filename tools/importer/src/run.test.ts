@@ -23,6 +23,11 @@ describe('parseCommand', () => {
       cube: 'C',
       file: 'i.csv',
     });
+    expect(parseCommand(['items', '--dimension', 'SERVER', 'items.csv']).command).toEqual({
+      kind: 'items',
+      dimension: 'SERVER',
+      file: 'items.csv',
+    });
     expect(parseCommand(['fixture', 'dir']).command).toEqual({ kind: 'fixture', directory: 'dir' });
   });
 
@@ -31,6 +36,7 @@ describe('parseCommand', () => {
     expect(() => parseCommand(['nope'])).toThrow('unknown command "nope"');
     expect(() => parseCommand(['members'])).toThrow('members needs --members');
     expect(() => parseCommand(['values', 'v.csv'])).toThrow('values needs --cube');
+    expect(() => parseCommand(['items', 'f.csv'])).toThrow('items needs --dimension');
     expect(() => parseCommand(['fixture'])).toThrow('fixture needs a directory');
     expect(() => parseCommand(['fixture', 'd', '--max-issues', '0'])).toThrow(
       'positive whole number',
