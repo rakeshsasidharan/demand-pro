@@ -181,12 +181,17 @@ describe('deploy-environment action', () => {
     expect(Object.keys(deployAction.inputs).sort()).toEqual([
       'account-id',
       'alert-email',
+      'convert-attributes',
       'environment',
       'hosted-zone-id',
       'region',
       'role-arn',
       'sha',
     ]);
+    expect(deployAction.inputs['convert-attributes']).toMatchObject({
+      required: false,
+      default: 'false',
+    });
   });
 });
 

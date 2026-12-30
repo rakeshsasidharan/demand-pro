@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { convertToAttributeModel } from '../model_document/convert_attributes_service';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -35,6 +36,12 @@ export interface SeedOptions {
    * nobody is editing: the switch fails if the model changes while the seed runs.
    */
   readonly replace?: boolean;
+  /**
+   * Convert the seeded model to attribute dimensions once it is loaded (tech spec §4.6), so the
+   * seeded environment is in the attribute format. Off by default until the API reads that
+   * format everywhere (#228 and the issues after it).
+   */
+  readonly attributes?: boolean;
 }
 
 const SEED_WORKSHEET = 'Demand review';
@@ -177,6 +184,9 @@ export async function seedDemoModel(
         timeDepth: 2,
       },
     });
+  }
+  if (options.attributes === true) {
+    await convertToAttributeModel(user, stores);
   }
   return {
     seeded: true,

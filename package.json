@@ -20,7 +20,8 @@
     "dev": "pnpm -r --parallel --if-present dev",
     "db:up": "docker compose up -d --wait dynamodb",
     "db:down": "docker compose down",
-    "db:seed": "pnpm --filter @demandpro/api db:seed"
+    "db:seed": "pnpm --filter @demandpro/api db:seed",
+    "convert:attributes": "pnpm --filter @demandpro/api convert:attributes"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

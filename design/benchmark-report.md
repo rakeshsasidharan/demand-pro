@@ -28,6 +28,16 @@ These budgets cannot be measured by the CI benchmarks. The product owner records
 
 - **First request after idle, including Aurora resume**: The Aurora Serverless v2 resume from zero ACUs only exists in a deployed environment, and the scheduled run may not deploy. The waking-up screen that covers it is tested in #44. Measure it once after the first prod deploy.
 
+## Model document size and load time (attribute format)
+
+Measured by `apps/api/src/model_document/model_document.benchmark.test.ts` (`pnpm test:bench`) on Node 22 with 50 values per attribute and varied main item names. The load time covers gunzip, JSON parse, schema check and decoding the value-index columns; Lambda's ARM cores are 2-3 times slower. The tree format of tech spec 4.3 stays readable until a model is converted.
+
+| Main items | Attributes | gzip | Raw | Load |
+|---|---|---|---|---|
+| 5,000 | 10 | 79 KB | 629 KB | 8 ms |
+| 30,000 | 10 | 427 KB | 3.7 MB | 49 ms |
+| 50,000 | 10 | 703 KB | 6.1 MB | 80 ms |
+
 ## How the numbers are produced
 
 - Server budgets run against PostgreSQL with a 50k-intersection, 2-year weekly cube (`apps/api/src/cells/server_budgets.benchmark.test.ts`, `cell_edit.benchmark.test.ts`, `snapshot.benchmark.test.ts`).

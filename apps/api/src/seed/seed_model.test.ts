@@ -10,6 +10,8 @@ import { MemoryImportJobStore } from '../import_pipeline/memory_job_store';
 import { DocumentReadService } from '../model_document/document_read_service';
 import type { ModelDocument } from '../model_document/document';
 import { ModelCache } from '../model_document/loaded_model';
+import { decodeAnyDocument, isAttributeDocument } from '../model_document/attribute_document';
+import { validateAttributeDocument } from '../model_document/validate_attribute_document';
 import { seedDemoModel } from './seed_model';
 
 const HARDWARE_DIRECTORY = fileURLToPath(
@@ -73,6 +75,38 @@ describe('seedDemoModel', () => {
     ]);
     const { worksheets } = await read.listWorksheets();
     expect(worksheets.map((worksheet) => worksheet.name)).toEqual(['Demand review']);
+  }, 120_000);
+
+  it('converts the seeded hardware model to attribute dimensions: one ALTOS-COMPUTING vendor value', async () => {
+    const stores = emptyStores(0);
+    await seedDemoModel(stores, { directory: HARDWARE_DIRECTORY, attributes: true });
+    const head = await stores.log.modelHead();
+    const document = await decodeAnyDocument(
+      'head',
+      (await stores.blobs.get(head.modelKey as string)) as Uint8Array,
+    );
+    if (!isAttributeDocument(document)) {
+      throw new Error('the seeded model is not in the attribute format');
+    }
+    expect(() => validateAttributeDocument(document)).not.toThrow();
+    const server = document.dimensions.find((d) => d.kind === 'standard' && d.code === 'SERVER');
+    if (server?.kind !== 'standard') {
+      throw new Error('no server dimension');
+    }
+    expect(server.mainItem.name).toBe('Server Type');
+    const vendor = server.attributes.find((a) => a.code === 'VENDOR');
+    expect(vendor?.values.codes.filter((code) => code === 'ALTOS-COMPUTING')).toHaveLength(1);
+    const altos = vendor?.values.codes.indexOf('ALTOS-COMPUTING') as number;
+    const column = server.mainItems.valueIndex[vendor?.id as string] as Int32Array;
+    const altosItems = server.mainItems.names.filter(
+      (name, row) => name.startsWith('Altos Computing') && column[row] === altos,
+    );
+    expect(altosItems.length).toBe(
+      server.mainItems.names.filter((name) => name.startsWith('Altos Computing')).length,
+    );
+    expect(altosItems.length).toBeGreaterThan(1);
+    // The seed's own import left the head at the tree version; the conversion moved it on.
+    expect(head.version).toBeGreaterThan(2);
   }, 120_000);
 
   it('does nothing when the environment already has a model', async () => {

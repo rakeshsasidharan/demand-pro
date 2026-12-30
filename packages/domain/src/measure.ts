@@ -92,7 +92,7 @@ function uniqueIndexIssues(
 }
 
 /** Cross-field rules that need nothing but the measure itself. */
-function checkMeasureShape(
+export function checkMeasureShape(
   measure: {
     id: string;
     aggregation: Aggregation;
@@ -140,7 +140,7 @@ function checkMeasureShape(
   }
 }
 
-const MeasureBaseSchema = z.strictObject({
+export const MeasureBaseSchema = z.strictObject({
   id: IdSchema,
   code: z.string().min(1, 'must not be empty'),
   name: z.string().min(1, 'must not be empty'),
