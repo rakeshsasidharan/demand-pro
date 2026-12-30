@@ -66,6 +66,10 @@ the first release:
     parent-level edits.
 -   Unlimited drag-and-drop pivot configuration.
 
+The tech spec (§1.1) later brought user-defined models and parent-level
+editing into the first release. The rest of this list, and other features
+the specs put off, are assigned to release 2 or 3 in §17.
+
 ## 4. Core terminology
 
   -----------------------------------------------------------------------
@@ -946,3 +950,47 @@ visible product member gets its own measure rows. Time expansion
 determines which periods are visible as columns. Each cell is the
 correctly aggregated value for that product member, measure, and time
 period. Product and time expansion operate independently.
+
+## 17. Later releases (to be scoped)
+
+These features are **not part of the first release**. Each is named here
+with its target release, but none is defined yet. Do not build any of them
+until it has a product definition here and a design in the tech spec.
+Defining them is tracked by #217.
+
+Each feature is defined in four steps:
+
+1.  A product definition in this spec: the problem, who it is for,
+    behaviour, rules, edge cases and acceptance criteria. Open questions
+    go to the product owner (§15), not into invented rules.
+2.  A design in the tech spec: a decision row in §3, then the model,
+    storage, API, UI, performance, security and cost impact.
+3.  UI spec entries for any new page, panel or control.
+4.  Build issues with acceptance criteria, tests and dependencies, added
+    to tech spec §16.
+
+### 17.1 Release 2
+
+| Feature | Source | Today |
+|---|---|---|
+| **Live editing together:** other users' edits appear without a reload, presence (who else has the worksheet open), and how conflicts are shown | §3 | Each edit saves at once. The client polls for new versions every 60 s and on focus. A stale edit is rejected as a conflict (TS D9, §10.3). |
+| **Admin › Imports page** (`/admin/imports`): job list, status, report and upload | UI spec §3.1, §3.3 | The import API exists (#40). The route is listed, but the page has no layout and no issue. |
+| **Server-read idempotency keys** on `PATCH /cells` and `POST /holds` | TS D26 (5), §6.4 | The API accepts the keys, but the HTTP layer does not read them. |
+| **Collapsible measure rows** under each row member | §15 (5), TS D5 | Measures are always visible in v1. |
+| **Conditional formatting** by measure | §6.3 | Not designed. |
+| **Measures without a time dimension**, and how they show when columns are time | TS D14 | Every measure includes time. |
+| **Charts** for a worksheet selection, smaller than a BI suite | §3 | Not designed. The theme already has chart tokens (UI spec §2). |
+
+### 17.2 Release 3
+
+| Feature | Source | Today |
+|---|---|---|
+| **Formulas:** calculated measures or cell formulas, and how they aggregate and spread | §3 | Measures hold stored values only. |
+| **Statistical forecasting:** generating a baseline measure | §3 | Baselines are imported (TS D21). |
+| **Drag-and-drop pivot:** moving dimensions between rows, columns and slicers per view | §3, TS D10 | Admins fix the rows and slicers per worksheet. Columns are always time. |
+| **Split-week allocation** across months as an explicit calendar policy | §5.3, TS D3 | A week belongs wholly to one month. |
+| **Separate AWS accounts** per environment | TS D18, §17 | Dev and prod share one account, split by prefix and IAM. |
+| **Reattribution:** a page that records a change of a main item's attribute value (for example a server type moving from one vendor to another) with a **changeover date**. Measure values before that date stay with the old value; values from that date on go to the new value, in totals, grouping and history. | #225 | A changed attribute value applies to all weeks at once, and history shows today's value (#225). |
+
+Cell edit history in the grid is not listed here. It is designed (UI spec
+§5.4, TS §8.5) and is open issue #106 in the current release.
