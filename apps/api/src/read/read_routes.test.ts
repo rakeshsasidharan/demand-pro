@@ -86,6 +86,63 @@ describe('read routes without a database', () => {
     await app.close();
   });
 
+  it('answers 304 on the worksheet reads without reading or logging an error', async () => {
+    const errors: unknown[] = [];
+    const listWorksheets = vi.fn();
+    const getWorksheet = vi.fn();
+    const app = Fastify({
+      logger: {
+        level: 'error',
+        stream: { write: (line: string) => void errors.push(JSON.parse(line)) },
+      },
+    });
+    void app.register(readRoutes, {
+      prefix: '/api',
+      service: {
+        currentModelVersion: async () => 9,
+        listWorksheets,
+        getWorksheet,
+      } as unknown as ReadModelService,
+      health: { check: async () => 'ok' },
+    });
+    for (const [url, resource] of [
+      ['/api/worksheets', 'worksheets'],
+      ['/api/worksheets/3', 'worksheet-3'],
+    ] as const) {
+      const response = await app.inject({
+        method: 'GET',
+        url,
+        headers: { 'if-none-match': etagFor(resource, 9) },
+      });
+      expect(response.statusCode, url).toBe(304);
+      expect(response.headers['etag']).toBe(etagFor(resource, 9));
+      expect(response.body).toBe('');
+    }
+    expect(listWorksheets).not.toHaveBeenCalled();
+    expect(getWorksheet).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
+    await app.close();
+  });
+
+  it('unwraps the worksheet bodies and tags them with the version they were read at', async () => {
+    const app = build(
+      {
+        currentModelVersion: async () => 9,
+        listWorksheets: async () => ({ modelVersion: 8, worksheets: [] }),
+        getWorksheet: async () => ({ modelVersion: 8, worksheet: { id: 3 } }),
+      } as unknown as Partial<ReadModelService>,
+      { check: async () => 'ok' },
+    );
+    const list = await app.inject({ method: 'GET', url: '/api/worksheets' });
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual([]);
+    expect(list.headers['etag']).toBe(etagFor('worksheets', 8));
+    const one = await app.inject({ method: 'GET', url: '/api/worksheets/3' });
+    expect(one.json()).toEqual({ id: 3 });
+    expect(one.headers['etag']).toBe(etagFor('worksheet-3', 8));
+    await app.close();
+  });
+
   it('rejects malformed ids and a missing scenarioId with 400', async () => {
     const app = build({ currentModelVersion: async () => 1 }, { check: async () => 'ok' });
     const bad = await app.inject({ method: 'GET', url: '/api/dimensions/abc/members' });

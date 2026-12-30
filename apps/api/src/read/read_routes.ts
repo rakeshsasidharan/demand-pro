@@ -84,19 +84,23 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       scoped.addHook('preHandler', options.preHandler);
     }
 
-    /** Answers 304 from the version alone, else reads the resource and sends it with its ETag. */
+    /**
+     * Answers 304 from the version alone and resolves to `undefined`, else reads the resource,
+     * sets its ETag and resolves to the body for the route to send.
+     */
     async function serve<T extends { modelVersion: number }>(
       request: FastifyRequest,
       reply: FastifyReply,
       resource: string,
       read: (atVersion: number) => Promise<T>,
-    ): Promise<T | FastifyReply> {
+    ): Promise<T | undefined> {
       // Revalidate on every use; the ETag makes that cheap.
       reply.header('cache-control', 'private, no-cache');
       const version = await service.currentModelVersion();
       const current = etagFor(resource, version);
       if (matchesEtag(request.headers['if-none-match'], current)) {
-        return reply.code(304).header('etag', current).send();
+        await reply.code(304).header('etag', current).send();
+        return undefined;
       }
       const body = await read(version);
       // The body's own version names the ETag: it is what the response actually contains.
@@ -104,8 +108,13 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       return body;
     }
 
-    scoped.get('/model', (request, reply) =>
-      serve(request, reply, 'model', (at) => service.getModel(at)),
+    /** Sends a read body, or hands back the reply that already answered 304. */
+    function answer<T>(reply: FastifyReply, body: T | undefined): T | FastifyReply {
+      return body === undefined ? reply : body;
+    }
+
+    scoped.get('/model', async (request, reply) =>
+      answer(reply, await serve(request, reply, 'model', (at) => service.getModel(at))),
     );
 
     // Registered in code, not in the model, so the model version cannot version this response.
@@ -123,20 +132,26 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       };
     });
 
-    scoped.get('/dimensions/:id/members', (request, reply) => {
+    scoped.get('/dimensions/:id/members', async (request, reply) => {
       const { id } = IdParams.parse(request.params);
-      return serve(request, reply, `dimension-${id}`, (at) => service.getMembers(id, at));
+      return answer(
+        reply,
+        await serve(request, reply, `dimension-${id}`, (at) => service.getMembers(id, at)),
+      );
     });
 
-    scoped.get('/cubes/:id/intersections', (request, reply) => {
+    scoped.get('/cubes/:id/intersections', async (request, reply) => {
       const { id } = IdParams.parse(request.params);
-      return serve(request, reply, `cube-${id}`, (at) => service.getIntersections(id, at));
+      return answer(
+        reply,
+        await serve(request, reply, `cube-${id}`, (at) => service.getIntersections(id, at)),
+      );
     });
 
     // The bodies are the plain definitions; the model version travels in the ETag.
     scoped.get('/worksheets', async (request, reply) => {
       const result = await serve(request, reply, 'worksheets', (at) => service.listWorksheets(at));
-      return 'worksheets' in result ? result.worksheets : result;
+      return answer(reply, result?.worksheets);
     });
 
     scoped.get('/worksheets/:id', async (request, reply) => {
@@ -144,7 +159,7 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       const result = await serve(request, reply, `worksheet-${id}`, (at) =>
         service.getWorksheet(id, at),
       );
-      return 'worksheet' in result ? result.worksheet : result;
+      return answer(reply, result?.worksheet);
     });
 
     // Staleness checks must see the latest versions, so this response is never cached.
