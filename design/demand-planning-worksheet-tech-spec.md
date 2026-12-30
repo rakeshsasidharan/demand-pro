@@ -89,7 +89,9 @@ These parts of the product spec still apply:
 ```
 demandpro/
 ├── apps/
-│   ├── web/          React app: worksheet, grid adapter, model admin
+│   ├── web/          React app: worksheet, grid adapter, model admin;
+│   │                 e2e/ holds its Playwright browser tests and, in
+│   │                 e2e/acceptance/, the end-to-end acceptance suite (§13)
 │   ├── api/          Fastify: routes, cube, spread, event log, model document,
 │   │                 import services, plus Lambda handlers (api, import,
 │   │                 snapshot, compaction, projection, gc, dr-bundle)
@@ -101,9 +103,8 @@ demandpro/
 │   └── calendar/     time generation + validation
 ├── tools/            datagen, importer CLI, bench
 ├── infra/            AWS CDK app (§15)
-├── e2e/              Playwright
 ├── design/           specs and reports
-└── docker-compose.yml  DynamoDB Local (store adapter tests)
+└── docker-compose.yml  DynamoDB Local (store adapter tests, E2E acceptance suite)
 ```
 
 Import boundaries are enforced by ESLint:
@@ -1302,11 +1303,12 @@ The results go in `design/benchmark-report.md`.
 | Component | Toolbar, tree cell, formatting, states, edit popover, admin forms, controller with fake adapter | Vitest + RTL |
 | API integration | Every endpoint on the **in-memory stores**. Aggregates are checked against a brute-force sum over the leaf values. Spreads commit exactly. D16 blocks. Import and model-version flow. | Vitest |
 | Store contract | One suite per interface (`LogStore`, the audit and job stores, `BlobStore`) runs against the in-memory implementation, which is the model in the property tests, and against the DynamoDB adapter on DynamoDB Local. The same suite ties the memory stores to the real ones. | Vitest + Testcontainers |
-| E2E | PS Scenarios A–E with the generic model, aggregate edit with spread and roll-up refresh, paste, slicer change, filter banner, search reveal, admin creates a dimension, measure and worksheet and then plans in it, error/retry | Playwright |
+| E2E | PS Scenarios A–E with the generic model, aggregate edit with spread and roll-up refresh, paste, slicer change, filter banner, search reveal, admin creates a dimension, cube, measure and worksheet and then plans in it, error/retry. The real API runs on DynamoDB Local and local-disk blobs, seeded with a datagen fixture into a table of its own per run, under a production build of the app (`apps/web/e2e/acceptance`). | Playwright |
 
-**Docker is needed only for the store contract tests.** A service test must
-use the memory stores, never DynamoDB Local. Without Docker, the adapter tests
-skip and everything else runs. DynamoDB Local does not delete expired items
+**Docker is needed only for the store contract tests and the E2E acceptance
+suite**, which both use DynamoDB Local. A service test must use the memory
+stores, never DynamoDB Local. Without Docker, the adapter tests skip and
+everything else but the acceptance suite runs. DynamoDB Local does not delete expired items
 and has no point-in-time recovery, exports, IAM or throttling, so TTL deletion,
 restore and the DR bundle are exercised in AWS (the restore drill in
 `design/dr-runbook.md`). The memory store's fault injection has no
@@ -1317,7 +1319,12 @@ statement grants `dynamodb:Scan` or `dynamodb:*`.
 
 CI runs typecheck, lint (zero warnings), unit, component, integration (with a
 DynamoDB Local service container for the contract tests), and E2E on the 1k
-fixture for every PR. The 50k E2E and the benchmarks run nightly.
+fixture for every PR. The 50k E2E (with Scenario E) and the benchmarks run
+nightly. The E2E suite never retries a test, so a flaky test shows as a job
+that fails and then passes when re-run on the same commit. Each run writes a
+summary of its failures and measurements, and the nightly job writes the flake
+history of the acceptance job on main over 14 days
+(`apps/web/e2e/acceptance/flake_report.ts`).
 
 ---
 
@@ -1877,9 +1884,15 @@ API, and `AUTH_MODE=dev` uses a fixed user. Imports go through a local upload
 endpoint (`PUT /api/admin/imports/:id/upload`), which runs the same import
 service the Lambda uses.
 
+With `DEMANDPRO_DYNAMODB_URL` set, the same server keeps the log, the audit
+trail, reasons and import jobs in a table on DynamoDB Local instead
+(`DEMANDPRO_LOG_TABLE`, default `demandpro-local-log`, created when missing)
+and the blobs on local disk (`DEMANDPRO_BLOB_DIR`, default `.local/blobs`), so
+the data survives a restart. The E2E acceptance suite runs it this way.
+
 `pnpm db:up` starts **DynamoDB Local** (`amazon/dynamodb-local`, host port
 8001, data in a Docker volume) with Docker Compose, for the store contract
-tests (§13). They start a container of their own when it is not running,
+tests and the E2E acceptance suite (§13). They start a container of their own when it is not running,
 and skip when Docker is not available. `pnpm db:seed` seeds a deployed
 environment instead: set `LOG_TABLE_NAME`, `DATA_BUCKET` and AWS credentials.
 DynamoDB Local matches AWS for conditional writes, 100-item transactions,

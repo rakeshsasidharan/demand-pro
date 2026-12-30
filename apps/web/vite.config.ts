@@ -3,7 +3,9 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 
-const API_ORIGIN = 'http://127.0.0.1:3000';
+// `pnpm dev` runs the API on port 3000; the acceptance suite starts one of its own elsewhere and
+// points the preview server's proxy at it.
+const API_ORIGIN = process.env['DEMANDPRO_API_ORIGIN'] ?? 'http://127.0.0.1:3000';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

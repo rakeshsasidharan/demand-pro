@@ -5,14 +5,11 @@ import { buildApp } from './app';
 import { registerAuthorization, requireAdmin } from './auth/authorization';
 import { registerAuthRoutes } from './auth/auth_routes';
 import { loadSessionAuthOptions, registerSessionAuth } from './auth/session_auth';
-import { MemoryReasonStore } from './cells/reason_store';
-import type { DocumentStores } from './document_app';
-import { MemoryAuditStore, MemoryBlobStore, MemoryLogStore } from './event_log/memory_stores';
 import { LocalDiskObjectStore } from './import_jobs/object_store';
 import { ImportJobRunner } from './import_pipeline/import_job_runner';
 import { ImportPipeline } from './import_pipeline/import_pipeline';
-import { MemoryImportJobStore } from './import_pipeline/memory_job_store';
 import { createDocumentServices } from './document_app';
+import { localStoresConfig, openLocalStores } from './local_stores';
 import { seedDemoModel } from './seed/seed_model';
 
 const DEFAULT_PORT = 3000;
@@ -31,15 +28,18 @@ function resolvePort(raw: string | undefined): number {
 
 // Local development keeps the stores in memory and seeds the demo model at start (design §19.2),
 // so there is nothing to install: `pnpm dev` and the data is there. It is gone when the server
-// stops. DEMANDPRO_SEED_DIR points at another datagen fixture; DEMANDPRO_SEED=off starts empty.
+// stops. With DEMANDPRO_DYNAMODB_URL the stores are DynamoDB Local and a blob directory instead
+// (`local_stores.ts`), as the end-to-end acceptance suite runs them. DEMANDPRO_SEED_DIR points at
+// another datagen fixture; DEMANDPRO_SEED=off starts empty. The seed does nothing when the
+// environment already has a model.
 const importsDirectory = process.env['IMPORTS_DIR'] ?? join(process.cwd(), '.local', 'imports');
-const stores: DocumentStores = {
-  log: new MemoryLogStore({ initialModelVersion: 0 }),
-  blobs: new MemoryBlobStore(),
-  audit: new MemoryAuditStore(),
-  reasons: new MemoryReasonStore(),
-  jobs: new MemoryImportJobStore(),
-};
+const storesConfig = localStoresConfig(process.env, process.cwd());
+const { stores } = await openLocalStores(storesConfig);
+if (storesConfig.kind === 'dynamodb') {
+  console.log(
+    `Stores: DynamoDB Local ${storesConfig.endpoint}, table ${storesConfig.tableName}, blobs in ${storesConfig.blobDirectory}.`,
+  );
+}
 const importStore = new LocalDiskObjectStore(importsDirectory, (key) => {
   // keys look like imports/<jobId>/<file>.csv; the local endpoint is addressed by job id.
   const jobId = key.split('/')[1] ?? '';
@@ -53,7 +53,9 @@ if (process.env['DEMANDPRO_SEED'] !== 'off') {
       fileURLToPath(new URL('../../../tools/datagen/fixtures/small/', import.meta.url)),
   });
   console.log(
-    `Seeded the demo model: ${summary.scenarios} scenarios, ${summary.intersections} intersections, ${summary.values} values.`,
+    summary.seeded
+      ? `Seeded the demo model: ${summary.scenarios} scenarios, ${summary.intersections} intersections, ${summary.values} values.`
+      : 'The environment already has a model; the seed did nothing.',
   );
 }
 

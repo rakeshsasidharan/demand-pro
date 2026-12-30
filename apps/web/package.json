@@ -11,7 +11,8 @@
     "e2e": "vite build && playwright test",
     "e2e:ui": "vite build && playwright test --ui",
     "e2e:update": "vite build && playwright test --update-snapshots",
-    "e2e:bench": "vite build && DEMANDPRO_BENCH=1 playwright test performance.spec.ts"
+    "e2e:bench": "vite build && DEMANDPRO_BENCH=1 playwright test performance.spec.ts",
+    "e2e:acceptance": "vite build && playwright test -c playwright.acceptance.config.ts"
   },
   "dependencies": {
     "@demandpro/aggregation": "workspace:*",

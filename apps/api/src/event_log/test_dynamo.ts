@@ -45,6 +45,12 @@ async function findServer(): Promise<Server | undefined> {
 /** One DynamoDB Local per test process: each table is unique, so files can share it. */
 let shared: Promise<Server | undefined> | undefined;
 
+/** The endpoint of the shared DynamoDB Local, or undefined when there is none (no Docker). */
+export async function findDynamoEndpoint(): Promise<string | undefined> {
+  shared ??= findServer();
+  return (await shared)?.endpoint;
+}
+
 /** Creates a log table of its own on DynamoDB Local, so test files never share items. */
 export async function createTestTable(): Promise<TestTable | undefined> {
   shared ??= findServer();

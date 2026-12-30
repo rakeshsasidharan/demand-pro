@@ -146,6 +146,76 @@ jobs:
             apps/web/test-results/
           retention-days: 7
 
+  # The end-to-end acceptance suite (#35) on the committed 1k fixture: the real API on DynamoDB
+  # Local and local-disk blobs, under a production build of the app. The 50k fixture runs
+  # nightly (nightly-acceptance.yml). The job name starts with "Acceptance": the flake history
+  # finds the job by that prefix.
+  acceptance:
+    name: Acceptance (1k fixture)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.1.0
+        ports:
+          - 8001:8000
+    env:
+      DEMANDPRO_DYNAMODB_URL: http://127.0.0.1:8001
+      DEMANDPRO_ACCEPTANCE_FIXTURE: 1k
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(pnpm --filter @demandpro/web exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium and its system libraries
+        if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm --filter @demandpro/web exec playwright install --with-deps chromium
+
+      - name: Install system libraries for the cached Chromium
+        if: steps.browsers.outputs.cache-hit == 'true'
+        run: pnpm --filter @demandpro/web exec playwright install-deps chromium
+
+      - name: Acceptance suite
+        run: pnpm e2e:acceptance
+
+      # No retries: a failure here that passes on a re-run of the job is a flake. The summary
+      # names the failed tests; the flake history (nightly) counts such re-runs on main.
+      - name: Summarise the run
+        if: always() && hashFiles('apps/web/test-results/acceptance/results.json') != ''
+        run: pnpm --filter @demandpro/api exec tsx "$GITHUB_WORKSPACE/apps/web/e2e/acceptance/flake_report.ts" summary --report "$GITHUB_WORKSPACE/apps/web/test-results/acceptance/results.json"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-1k
+          path: |
+            apps/web/test-results/acceptance/
+            apps/web/playwright-report/acceptance/
+          retention-days: 14
+
   actionlint:
     name: Lint workflows
     runs-on: ubuntu-latest
