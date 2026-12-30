@@ -2,6 +2,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createAuthHandlerFromEnv } from '@demandpro/auth/handler';
 import { registerAuthRoutes } from './auth_routes';
+import { registerAuthorization } from './authorization';
+import { loadSessionAuthOptions, registerSessionAuth } from './session_auth';
 
 let app: FastifyInstance | undefined;
 afterEach(async () => {
@@ -17,6 +19,19 @@ function build(): FastifyInstance {
     app,
     createAuthHandlerFromEnv({ AUTH_MODE: 'dev', APP_ORIGIN: 'http://localhost:5173' }, silent),
   );
+  return app;
+}
+
+/** An app wired the way `server.ts` wires the local stack: dev session, role checks, /auth. */
+function buildLikeServer(): FastifyInstance {
+  const env = { AUTH_MODE: 'dev', APP_ORIGIN: 'http://localhost:5173' };
+  const options = loadSessionAuthOptions(env);
+  if (options === undefined) throw new Error('dev auth options expected');
+  app = Fastify();
+  registerSessionAuth(app, options);
+  registerAuthorization(app);
+  app.get('/api/me', async (request) => ({ user: request.user ?? null }));
+  registerAuthRoutes(app, createAuthHandlerFromEnv(env, silent));
   return app;
 }
 
@@ -44,5 +59,21 @@ describe('local /auth routes', () => {
 
   it('answers 404 for unknown auth paths', async () => {
     expect((await build().inject({ method: 'GET', url: '/auth/nope?x=1' })).statusCode).toBe(404);
+  });
+
+  it('signs in with the role checks registered, as the local server does', async () => {
+    const instance = buildLikeServer();
+    const login = await instance.inject({ method: 'GET', url: '/auth/login' });
+    expect(login.statusCode).toBe(302);
+    expect(login.headers['location']).toBe('/');
+    const logout = await instance.inject({
+      method: 'POST',
+      url: '/auth/logout',
+      headers: { 'x-demandpro-request': '1', origin: 'http://localhost:5173' },
+    });
+    expect(logout.statusCode).toBe(303);
+    const me = await instance.inject({ method: 'GET', url: '/api/me' });
+    expect(me.statusCode).toBe(200);
+    expect(me.json()).toEqual({ user: { email: 'dev@demandpro.local', role: 'admin' } });
   });
 });

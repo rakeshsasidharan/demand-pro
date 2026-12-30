@@ -10,6 +10,8 @@ declare module 'fastify' {
 
 /** Every route under this prefix needs the `admin` role (tech spec D12, §8.1). */
 export const ADMIN_PATH_PREFIX = '/api/admin';
+/** Role checks cover the API only; `/auth/*` (served here locally) signs people in. */
+const API_PATH_PREFIX = '/api/';
 /** Routes that need no session: the liveness check used by smoke tests. */
 const PUBLIC_PATHS: ReadonlySet<string> = new Set(['/api/health']);
 
@@ -38,14 +40,20 @@ export function isAdminPath(path: string): boolean {
 
 /**
  * Decides whether a request may proceed: `/api/admin/*` needs the `admin` role, every other
- * route (except the liveness check) any authenticated user (tech spec §15.4).
+ * API route (except the liveness check) any authenticated user (tech spec §15.4). Paths outside
+ * `/api/` are left alone, the same scope the session hook verifies: locally they are the sign-in
+ * routes, which must answer before anyone has a session.
  */
 export function authorize(request: FastifyRequest): AuthorizationDecision | undefined {
   const path = routePath(request);
-  if (PUBLIC_PATHS.has(path)) {
+  const requestPath = request.url.split('?')[0] ?? '';
+  const apiRoute =
+    path.toLowerCase().startsWith(API_PATH_PREFIX) ||
+    requestPath.toLowerCase().startsWith(API_PATH_PREFIX);
+  if (!apiRoute || PUBLIC_PATHS.has(path)) {
     return undefined;
   }
-  const adminRoute = isAdminPath(path) || isAdminPath(request.url.split('?')[0] ?? '');
+  const adminRoute = isAdminPath(path) || isAdminPath(requestPath);
   const user = request.sessionUser;
   if (user === undefined) {
     return {
