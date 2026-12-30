@@ -111,8 +111,9 @@ The shell is the shadcn **Sidebar** (`SidebarProvider`, `Sidebar`, `SidebarInset
     with the view state, D8) and an "All worksheets" link to the list page (`/`).
   - The active worksheet is highlighted (`isActive`).
 - **Admin group:** rendered only for admins (D12), in this order: Dimensions, Time, Cubes,
-  Measures, Worksheets & scenarios, Reason codes, Imports. Routes are under `/admin/*`
-  (TS §10.6). An item whose page is not built yet is not shown.
+  Measures, Worksheets, Scenarios, Reason codes, Imports. Routes are under `/admin/*`
+  (TS §10.6). Each item is highlighted only on its own pages (#214). An item whose page is
+  not built yet is not shown.
 - In icon mode every item shows a `Tooltip` with its label.
 - **Footer:** `NavUser`, a `DropdownMenu` showing the email and a role `Badge` (Admin or
   Planner), the theme choice (Light, Dark, System) and Sign out.
@@ -133,7 +134,8 @@ The top bar sits inside `SidebarInset`, 48 px high, sticky. It holds the `Sideba
 | `/admin/time` | Time configuration |
 | `/admin/cubes`, `/admin/cubes/:id` | Cubes and intersections |
 | `/admin/measures`, `/admin/measures/:id` | Measures (#33) |
-| `/admin/worksheets` | Worksheets and scenarios (#34) |
+| `/admin/worksheets`, `/admin/worksheets/:id` | Worksheet definitions (#34) |
+| `/admin/scenarios` | Scenarios (#34) |
 | `/admin/reason-codes` | Override reason codes (D22) |
 | `/admin/imports` | Import jobs and their reports |
 | `/terms` | Terms of Service (public, §3.5) |

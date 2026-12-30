@@ -36,21 +36,37 @@ describe('app shell navigation', () => {
       within(admin)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Dimensions', 'Time', 'Cubes', 'Measures', 'Worksheets & scenarios']);
+    ).toEqual(['Dimensions', 'Time', 'Cubes', 'Measures', 'Worksheets', 'Scenarios']);
     expect(screen.queryByRole('link', { name: 'Reason codes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Imports' })).not.toBeInTheDocument();
   });
 
-  it('highlights the current admin page, including scenarios under Worksheets & scenarios', async () => {
-    renderApp({ route: '/admin/scenarios', routes: SESSION(ADMIN) });
+  it('highlights the current admin page', async () => {
+    renderApp({ route: '/admin/cubes/2', routes: SESSION(ADMIN) });
     // The breadcrumb's current page is also a link (role="link"), so look in the sidebar only.
-    const link = await within(
+    const admin = await within(
       await screen.findByRole('navigation', { name: 'Primary' }),
-    ).findByRole('link', { name: 'Worksheets & scenarios' });
-    expect(link).toHaveAttribute('aria-current', 'page');
-    expect(within(sidebar()).getByRole('link', { name: 'Cubes' })).not.toHaveAttribute(
+    ).findByRole('list', { name: 'Admin' });
+    expect(within(admin).getByRole('link', { name: 'Cubes' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(admin).getByRole('link', { name: 'Measures' })).not.toHaveAttribute(
       'aria-current',
     );
+  });
+
+  it('gives scenarios their own admin item, apart from worksheets', async () => {
+    renderApp({ route: '/admin/scenarios', routes: SESSION(ADMIN) });
+    const admin = await within(
+      await screen.findByRole('navigation', { name: 'Primary' }),
+    ).findByRole('list', { name: 'Admin' });
+    const scenarios = within(admin).getByRole('link', { name: 'Scenarios' });
+    expect(scenarios).toHaveAttribute('href', '/admin/scenarios');
+    expect(scenarios).toHaveAttribute('aria-current', 'page');
+    const worksheets = within(admin).getByRole('link', { name: 'Worksheets' });
+    expect(worksheets).toHaveAttribute('href', '/admin/worksheets');
+    expect(worksheets).not.toHaveAttribute('aria-current');
   });
 
   it('shows the breadcrumb of the current route', async () => {

@@ -46,9 +46,11 @@ describe('breadcrumbsFor', () => {
       { label: 'Measures', to: '/admin/measures' },
       { label: 'New' },
     ]);
-    expect(breadcrumbsFor('/admin/scenarios', names).at(-1)).toEqual({
-      label: 'Worksheets & scenarios',
-    });
+    expect(breadcrumbsFor('/admin/scenarios', names)).toEqual([
+      { label: 'Admin', to: '/admin' },
+      { label: 'Scenarios' },
+    ]);
+    expect(breadcrumbsFor('/admin/worksheets', names).at(-1)).toEqual({ label: 'Worksheets' });
     expect(breadcrumbsFor('/admin/cubes/99', names).at(-1)).toEqual({ label: 'Details' });
   });
 

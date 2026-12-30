@@ -126,11 +126,9 @@ describe('routing', () => {
     expect(
       await screen.findByRole('heading', { name: 'Administration', level: 1 }),
     ).toBeInTheDocument();
-    await user.click(
-      within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', {
-        name: 'Worksheets',
-      }),
-    );
+    // Admins see a Worksheets item in both groups; the Planning one opens the worksheet list.
+    const planning = screen.getByRole('list', { name: 'Planning' });
+    await user.click(within(planning).getByRole('link', { name: 'Worksheets' }));
     expect(await screen.findByRole('link', { name: 'Demand review' })).toBeInTheDocument();
   });
 });

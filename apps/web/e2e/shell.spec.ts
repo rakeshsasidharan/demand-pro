@@ -134,7 +134,8 @@ test.describe('admin group', () => {
       'Time',
       'Cubes',
       'Measures',
-      'Worksheets & scenarios',
+      'Worksheets',
+      'Scenarios',
     ]);
   });
 
