@@ -1979,6 +1979,10 @@ Each item is a GitHub issue in `rakeshsasidharan/demand-pro`, created on
 has its own acceptance criteria and tests and is built on its own branch.
 When an issue and this list disagree, the issue is authoritative.
 
+**Later releases.** The features for releases 2 and 3 are listed, to be
+scoped, in product spec §17. They have no design here yet. #217 defines them,
+adds their design to this spec, and adds their build issues to this list.
+
 **Later changes.** Issues 1–44 below keep their original titles, which describe
 the first backend (a relational database, a migration runner and a database
 resume). Several were later superseded by #140–#155, which moved the backend to
