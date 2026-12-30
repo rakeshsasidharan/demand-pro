@@ -95,6 +95,23 @@ test.describe('worksheet grid', () => {
     await expect(page.getByRole('rowheader', { name: /^Item 1-1,/ })).toBeVisible();
   });
 
+  test('expands a period from its chevron when the bands below it are empty (#205)', async ({
+    page,
+  }) => {
+    await openGrid(page);
+    const depth = page.getByRole('combobox', { name: 'Time depth' });
+    await depth.click();
+    await page.getByRole('option', { name: 'Year', exact: true }).click();
+    await expect(depth).toHaveText('Year');
+    await expect(page.getByRole('columnheader', { name: /^Q1 2024/ })).toHaveCount(0);
+    // A year spans the empty quarter band below it; the click must still reach its chevron.
+    await page.getByRole('button', { name: 'Expand 2024', exact: true }).click();
+    await expect(page.getByRole('columnheader', { name: /^Q1 2024/ })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: /^Q1 2025/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Collapse 2024', exact: true }).click();
+    await expect(page.getByRole('columnheader', { name: /^Q1 2024/ })).toHaveCount(0);
+  });
+
   test('selects a cell on click and shows read-only cells muted', async ({ page }) => {
     await openGrid(page);
     const cell = page.getByRole('gridcell', {

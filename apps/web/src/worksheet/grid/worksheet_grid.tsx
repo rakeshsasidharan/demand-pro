@@ -574,7 +574,8 @@ function HeaderCellView({
       aria-colspan={cell.colSpan}
       aria-label={headerCellName(cell, expandable === true)}
       className={cn(
-        'absolute flex items-center justify-center gap-1 border-r border-b bg-muted px-1 text-xs font-medium',
+        // Takes the pointer back from its band row, which lets clicks through (see the header).
+        'pointer-events-auto absolute flex items-center justify-center gap-1 border-r border-b bg-muted px-1 text-xs font-medium',
         cell.kind === 'total' && 'bg-secondary',
         cell.partial && 'italic',
       )}
@@ -998,13 +999,14 @@ export function WorksheetGrid({
           style={{ height: headerHeight, width: TREE_COLUMN_WIDTH + columnWidth }}
         >
           {/* One row per header band, so that every column header sits in a row. A header cell
-              of a period with no level below spans the bands under its own one. */}
+              of a period with no level below spans the bands under its own one, so a band row
+              lets the pointer through to the cells of the bands above it (#205). */}
           {(model.bands.length === 0 ? [undefined] : model.bands).map((band, index) => (
             <div
               key={band?.band ?? 'empty'}
               role="row"
               aria-rowindex={index + 1}
-              className="absolute left-0"
+              className="pointer-events-none absolute left-0"
               style={{
                 top: index * HEADER_HEIGHT,
                 height: HEADER_HEIGHT,
@@ -1015,7 +1017,7 @@ export function WorksheetGrid({
                 <div
                   role="columnheader"
                   aria-rowspan={headerRows}
-                  className="sticky left-0 z-30 flex w-80 items-end border-r border-b bg-muted px-3 pb-1 text-xs font-medium text-muted-foreground"
+                  className="pointer-events-auto sticky left-0 z-30 flex w-80 items-end border-r border-b bg-muted px-3 pb-1 text-xs font-medium text-muted-foreground"
                   style={{ height: headerHeight }}
                 >
                   Rows
