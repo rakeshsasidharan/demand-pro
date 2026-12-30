@@ -990,6 +990,7 @@ Each feature is defined in four steps:
 | **Drag-and-drop pivot:** moving dimensions between rows, columns and slicers per view | §3, TS D10 | Admins fix the rows and slicers per worksheet. Columns are always time. |
 | **Split-week allocation** across months as an explicit calendar policy | §5.3, TS D3 | A week belongs wholly to one month. |
 | **Separate AWS accounts** per environment | TS D18, §17 | Dev and prod share one account, split by prefix and IAM. |
+| **Reattribution:** a page that records a change of a main item's attribute value (for example a server type moving from one vendor to another) with a **changeover date**. Measure values before that date stay with the old value; values from that date on go to the new value, in totals, grouping and history. | #225 | A changed attribute value applies to all weeks at once, and history shows today's value (#225). |
 
 Cell edit history in the grid is not listed here. It is designed (UI spec
 §5.4, TS §8.5) and is open issue #106 in the current release.
