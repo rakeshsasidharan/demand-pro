@@ -1,19 +1,39 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AttributeDimensionView,
+  AttributeMeasure,
+  AttributeWorksheet,
+  CopyScenario,
   CreateAttribute,
   CreateAttributeDimension,
+  CreateAttributeMeasure,
+  CreateAttributeWorksheet,
+  CreateCube,
   CreateMainItem,
+  CreateScenario,
+  GenerateIntersections,
   MainItemView,
+  TimeConfiguration,
   UpdateAttribute,
   UpdateAttributeDimension,
+  UpdateAttributeMeasure,
+  UpdateAttributeWorksheet,
+  UpdateCube,
   UpdateMainItem,
+  UpdateScenario,
 } from '@demandpro/domain';
 import type { ImportReport } from '../import/report';
-import type { BlobStore, LogStore } from '../event_log/log_store';
+import { baseBlobKey, type BlobStore, type LogStore } from '../event_log/log_store';
 import { changeModel, type ModelChangeOptions } from '../event_log/model_fence';
 import { frozenCounts, type CountSource } from '../event_log/value_counts';
 import { ModelBusyError, ModelError, ModelValidationError } from '../model/errors';
+import type {
+  CopyScenarioResult,
+  CubeView,
+  GenerateIntersectionsResult,
+  ScenarioView,
+  TimeConfigurationResult,
+} from '../model/service_types';
 import {
   encodeAttributeDocument,
   isAttributeDocument,
@@ -21,9 +41,13 @@ import {
 } from './attribute_document';
 import * as changes from './attribute_changes';
 import type { AttributeChange } from './attribute_changes';
+import * as model from './attribute_model_changes';
 import { modelDocumentKey } from './document';
+import type { ChangeEntry } from './document_change';
 import { importMainItems } from './items_import';
 import { HeadDocuments } from './loaded_model';
+import type { AggregatorRegistry } from './measure_changes';
+import { copyBase, type ScenarioCopier } from './scenario_copy';
 import {
   validateAttributeDocument,
   validateAttributeTransition,
@@ -40,6 +64,10 @@ export interface AttributeChangeServiceOptions {
   readonly attempts?: number;
   /** The decoded head documents; default a cache of its own over `log` and `blobs`. */
   readonly documents?: HeadDocuments;
+  /** Writes the base of a copied scenario. Needed by `copyScenario`. */
+  readonly copier?: ScenarioCopier;
+  /** Whether a custom aggregator is registered, for measure checks. Default: none is. */
+  readonly isCustomAggregatorRegistered?: AggregatorRegistry;
 }
 
 export interface Mutated<T> {
@@ -66,11 +94,13 @@ export class ModelNotConvertedError extends ModelError {
  */
 export class AttributeModelChangeService {
   private readonly newId: () => string;
+  private readonly isRegistered: AggregatorRegistry;
   /** The head document, shared with the routes that pick a format by it. */
   public readonly documents: HeadDocuments;
 
   public constructor(private readonly options: AttributeChangeServiceOptions) {
     this.newId = options.newId ?? randomUUID;
+    this.isRegistered = options.isCustomAggregatorRegistered ?? (() => false);
     this.documents = options.documents ?? new HeadDocuments(options.log, options.blobs);
   }
 
@@ -157,9 +187,65 @@ export class AttributeModelChangeService {
     });
   }
 
+  // Time
+  public updateTimeConfiguration(actor: string, input: TimeConfiguration) {
+    return this.run<TimeConfigurationResult>(actor, (d) => model.updateTimeConfiguration(d, input));
+  }
+  // Cubes and intersections
+  public createCube(actor: string, input: CreateCube) {
+    return this.run<CubeView>(actor, (d) => model.createCube(d, input));
+  }
+  public updateCube(actor: string, id: string, input: UpdateCube) {
+    return this.run<CubeView>(actor, (d) => model.updateCube(d, id, input));
+  }
+  public deleteCube(actor: string, id: string) {
+    return this.run<null>(actor, (d) => model.deleteCube(d, id));
+  }
+  public generateIntersections(actor: string, cubeId: string, input: GenerateIntersections) {
+    return this.run<GenerateIntersectionsResult>(actor, (d) =>
+      model.generateIntersections(d, cubeId, input),
+    );
+  }
+  // Measures
+  public createMeasure(actor: string, input: CreateAttributeMeasure) {
+    return this.run<AttributeMeasure>(actor, (d) =>
+      model.createMeasure(d, input, this.isRegistered),
+    );
+  }
+  public updateMeasure(actor: string, id: string, input: UpdateAttributeMeasure) {
+    return this.run<AttributeMeasure>(actor, (d) =>
+      model.updateMeasure(d, id, input, this.isRegistered),
+    );
+  }
+  public deleteMeasure(actor: string, id: string) {
+    return this.run<null>(actor, (d) => model.deleteMeasure(d, id));
+  }
+  // Worksheets
+  public createWorksheet(actor: string, input: CreateAttributeWorksheet) {
+    return this.run<AttributeWorksheet>(actor, (d) => model.createWorksheet(d, input));
+  }
+  public updateWorksheet(actor: string, id: string, input: UpdateAttributeWorksheet) {
+    return this.run<AttributeWorksheet>(actor, (d) => model.updateWorksheet(d, id, input));
+  }
+  public deleteWorksheet(actor: string, id: string) {
+    return this.run<null>(actor, (d) => model.deleteWorksheet(d, id));
+  }
+  // Scenarios
+  public createScenario(actor: string, input: CreateScenario) {
+    return this.run<ScenarioView>(actor, (d) => model.createScenario(d, input));
+  }
+  public updateScenario(actor: string, id: string, input: UpdateScenario) {
+    return this.run<ScenarioView>(actor, (d) => model.updateScenario(d, id, input));
+  }
+  public copyScenario(actor: string, sourceId: string, input: CopyScenario) {
+    return this.run<CopyScenarioResult>(actor, (d) => model.copyScenario(d, sourceId, input));
+  }
+
   /**
    * Computes the change on the head and switches to its result. When another change wins the
-   * head first, it is computed again on the model that won.
+   * head first, it is computed again on the model that won. A change that creates a scenario
+   * adds its genesis to the switch; a copy's genesis names the base written in `prepare` from the
+   * source at its frozen version (§15.4).
    */
   public async run<T>(
     actor: string,
@@ -174,14 +260,35 @@ export class AttributeModelChangeService {
       }
       const next: AttributeModelDocument = { ...computed.document, modelVersion: version + 1 };
       const key = modelDocumentKey(this.newId());
+      const created = computed.newScenario;
+      if (created?.copyFrom !== undefined) {
+        // Fold the source's log into a base before it is frozen, so the copy can start from that
+        // base. A failure only costs the hold the fresh base needs (§15.4).
+        await this.options.copier?.compact?.(created.copyFrom).catch(() => undefined);
+      }
+      const copyKey =
+        created?.copyFrom === undefined
+          ? undefined
+          : baseBlobKey(created.scenarioId, version + 1, 1, this.newId());
       const outcome = await changeModel(
         log,
         {
           scenarioIds: before.scenarios.map((scenario) => scenario.id),
+          newScenarios:
+            created === undefined
+              ? []
+              : [
+                  {
+                    scenarioId: created.scenarioId,
+                    ...(copyKey === undefined
+                      ? {}
+                      : { blobKey: (prepared: Prepared<T>) => prepared.blobKey ?? copyKey }),
+                  },
+                ],
           user: actor,
           modelKey: key,
-          change: { user: actor, ...computed.change },
-          prepare: async (frozenAt) => {
+          change: (prepared: Prepared<T>) => ({ user: actor, ...prepared.change }),
+          prepare: async (frozenAt): Promise<Prepared<T>> => {
             if (computed.guard !== undefined) {
               computed.guard(await frozenCounts(log, blobs, countSource, frozenAt));
             }
@@ -189,17 +296,38 @@ export class AttributeModelChangeService {
             // document rules then catch anything they do not name.
             validateAttributeTransition(before, next);
             validateAttributeDocument(next);
+            let completed = { result: computed.result, change: computed.change as ChangeEntry };
+            let blobKey: string | undefined;
+            if (created?.copyFrom !== undefined && copyKey !== undefined) {
+              const copied = await copyBase(
+                this.options.copier,
+                created,
+                frozenAt,
+                copyKey,
+                completed,
+              );
+              completed = copied.completed;
+              blobKey = copied.blobKey;
+            }
             await blobs.putIfAbsent(key, await encodeAttributeDocument(next));
             this.documents.put(key, next);
-            return computed.result;
+            return { ...completed, ...(blobKey === undefined ? {} : { blobKey }) };
           },
         },
         this.options.fence,
       );
       if (outcome.status === 'changed') {
-        return { data: outcome.result, modelVersion: outcome.epoch };
+        return { data: outcome.result.result, modelVersion: outcome.epoch };
       }
     }
     throw new ModelBusyError();
   }
+}
+
+/** What `prepare` hands to the switch: the result and change record, and a copy's base. */
+interface Prepared<T> {
+  readonly result: T;
+  readonly change: ChangeEntry;
+  /** The base a copied scenario starts from: the one written for it, or the source's own. */
+  readonly blobKey?: string;
 }

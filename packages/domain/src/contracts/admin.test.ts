@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CopyScenarioSchema,
+  CreateAttributeMeasureSchema,
+  CreateAttributeWorksheetSchema,
   CreateCubeSchema,
   CreateDimensionSchema,
   CreateLevelSchema,
@@ -12,6 +14,8 @@ import {
   GenerateIntersectionsSchema,
   ReorderLevelsSchema,
   ReorderMembersSchema,
+  UpdateAttributeMeasureSchema,
+  UpdateAttributeWorksheetSchema,
   UpdateCubeSchema,
   UpdateDimensionSchema,
   UpdateMeasureSchema,
@@ -175,6 +179,53 @@ describe('admin contracts', () => {
     expect(CreateWorksheetSchema.safeParse(input).success).toBe(true);
     expect(CreateWorksheetSchema.safeParse({ ...input, rowDimensionIds: [] }).success).toBe(false);
     expect(CreateWorksheetSchema.safeParse({ ...input, measureIds: ['x'] }).success).toBe(false);
+  });
+
+  it('takes attribute measures without editable levels (D28)', () => {
+    const input = {
+      code: 'UNITS',
+      name: 'Units',
+      cubeId: '1',
+      aggregation: { default: 'sum' },
+      numberFormat,
+    };
+    expect(CreateAttributeMeasureSchema.safeParse(input).success).toBe(true);
+    expect(
+      CreateAttributeMeasureSchema.safeParse({ ...input, editableLevels: { '1': ['2'] } }).success,
+    ).toBe(false);
+    expect(UpdateAttributeMeasureSchema.safeParse({ validation: null }).success).toBe(true);
+    expect(UpdateAttributeMeasureSchema.safeParse({ editableLevels: null }).success).toBe(false);
+    expect(UpdateAttributeMeasureSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('takes 1 to 10 row attributes and one row depth on an attribute worksheet', () => {
+    const input = {
+      name: 'Sheet',
+      rows: [{ dimensionId: '1', attributeId: '5' }],
+      measureIds: ['2'],
+      horizon: { startPeriodId: '3', endPeriodId: '4' },
+      defaultView: { rowDepth: 1, timeDepth: 2 },
+    };
+    expect(CreateAttributeWorksheetSchema.safeParse(input).success).toBe(true);
+    expect(CreateAttributeWorksheetSchema.safeParse({ ...input, rows: [] }).success).toBe(false);
+    const eleven = Array.from({ length: 11 }, (_, at) => ({
+      dimensionId: '1',
+      attributeId: String(at + 1),
+    }));
+    expect(CreateAttributeWorksheetSchema.safeParse({ ...input, rows: eleven }).success).toBe(
+      false,
+    );
+    expect(
+      CreateAttributeWorksheetSchema.safeParse({
+        ...input,
+        defaultView: { rowDepths: { '1': 1 }, timeDepth: 2 },
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateAttributeWorksheetSchema.safeParse({ ...input, rowDimensionIds: ['1'] }).success,
+    ).toBe(false);
+    expect(UpdateAttributeWorksheetSchema.safeParse({ name: 'Renamed' }).success).toBe(true);
+    expect(UpdateAttributeWorksheetSchema.safeParse({}).success).toBe(false);
   });
 
   it('allows only isDefault true on a scenario and requires code and name to copy', () => {

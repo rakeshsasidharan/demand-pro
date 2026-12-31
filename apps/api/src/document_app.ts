@@ -76,23 +76,28 @@ export function createDocumentServices(
   const scenarios = new ScenarioRegistry(log, blobs, machine, {
     ...(stores.compaction === undefined ? {} : { compaction: stores.compaction }),
   });
+  const copier = cubesCopier(log, blobs, machine);
+  const aggregatorCheck =
+    options.aggregators === undefined
+      ? {}
+      : {
+          isCustomAggregatorRegistered: (name: string) =>
+            options.aggregators?.hasCustom(name) ?? false,
+        };
   const models = new ModelChangeService({
     log,
     blobs,
     cache: new ModelCache(blobs),
     countSource: scenarioCountSource,
-    copier: cubesCopier(log, blobs, machine),
-    ...(options.aggregators === undefined
-      ? {}
-      : {
-          isCustomAggregatorRegistered: (name: string) =>
-            options.aggregators?.hasCustom(name) ?? false,
-        }),
+    copier,
+    ...aggregatorCheck,
   });
   const attributeModels = new AttributeModelChangeService({
     log,
     blobs,
     countSource: scenarioCountSource,
+    copier,
+    ...aggregatorCheck,
   });
   return {
     machine,

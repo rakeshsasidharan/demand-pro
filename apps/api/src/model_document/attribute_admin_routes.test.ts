@@ -34,7 +34,7 @@ describe('attribute admin routes', () => {
   });
 
   async function call(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     url: string,
     payload?: unknown,
     headers: Record<string, string> = {},
@@ -350,6 +350,66 @@ describe('attribute admin routes', () => {
     expect(response.json<Body>().error?.code).toBe('model_not_converted');
     await expect(service.current()).rejects.toBeInstanceOf(ModelNotConvertedError);
     await treeApp.close();
+  });
+
+  it('serves the cube, measure, worksheet, scenario and time routes on the attribute model', async () => {
+    const cube = await call('POST', '/api/admin/cubes', {
+      code: 'PRICING',
+      name: 'Pricing',
+      dimensionIds: [product().id],
+    });
+    expect(cube.status).toBe(201);
+    expect((await h.log.modelHead()).change).toMatchObject({
+      user: 'ada@example.test',
+      entity: 'cube',
+      action: 'create',
+    });
+    const generated = await call(
+      'POST',
+      `/api/admin/cubes/${String(cube.body.data!['id'])}/intersections:generate`,
+      { selections: [product().mainItems.ids.slice(0, 3)] },
+    );
+    expect(generated.body.data).toEqual({ combinations: 3, created: 3, alreadyExisting: 0 });
+    expect((await call('PATCH', '/api/admin/cubes/999', { name: 'x' })).status).toBe(404);
+    expect((await call('PATCH', '/api/admin/cubes/abc', { name: 'x' })).status).toBe(400);
+    expect((await call('DELETE', '/api/admin/worksheets/999')).status).toBe(404);
+    expect((await call('PATCH', '/api/admin/measures/999', { name: 'x' })).status).toBe(404);
+
+    const time = await call('PUT', '/api/admin/time-configuration', {
+      ...h.document.time,
+      horizonEndYear: h.document.time.horizonEndYear + 1,
+    });
+    expect(time.status).toBe(200);
+    expect(time.body.data!['addedMembers']).toBeGreaterThan(0);
+    const scenario = await call('POST', '/api/admin/scenarios', { code: 'WORK', name: 'Working' });
+    expect(scenario.status).toBe(201);
+    expect(
+      (await h.log.range(String(scenario.body.data!['id']), 1, 1)).map((entry) => entry.kind),
+    ).toEqual(['genesis']);
+  });
+
+  it('copies the frozen cells of a scenario, and guards measures with values (D16)', async () => {
+    const cube = h.document.cubes[0]!;
+    const withValues = await attributeHarness([['1', cube.intersections.ids[0]!, 3]]);
+    const copied = await withValues.service.copyScenario('ada', withValues.scenarioId, {
+      code: 'COPY',
+      name: 'Copy',
+    });
+    expect(copied.data.copiedValues).toBe(3);
+    const copyId = copied.data.scenario.id;
+    const genesis = await withValues.log.range(copyId, 1, 1);
+    expect(genesis[0]).toMatchObject({ kind: 'genesis' });
+    expect(genesis[0]?.blobKey).toEqual(expect.any(String));
+    await expect(withValues.service.deleteMeasure('ada', '1')).rejects.toMatchObject({
+      code: 'model_constraint',
+    });
+    await expect(
+      withValues.service.updateTimeConfiguration('ada', {
+        ...withValues.document.time,
+        type: 'fiscal_544',
+        fiscalYearStart: { month: 1, weekday: 1 },
+      }),
+    ).rejects.toMatchObject({ code: 'model_constraint' });
   });
 
   it('exports a main items file that imports back to the same model', async () => {

@@ -6,6 +6,7 @@ import { AttributeModelChangeService } from './attribute_change_service';
 import { encodeAttributeDocument, type AttributeModelDocument } from './attribute_document';
 import { convertToAttributes } from './convert_attributes';
 import { modelDocumentKey } from './document';
+import { replicaCopier } from './scenario_copy';
 import { buildDemoDocument } from './test_support';
 
 export interface AttributeHarness {
@@ -49,6 +50,10 @@ export async function attributeHarness(
     blobs,
     countSource: cellCountSource,
     newId: () => `a${String((writes += 1))}`,
+    copier: replicaCopier(log, blobs, cellMachine, (state) => ({
+      copiedValues: state.cells.size,
+      copiedHolds: 0,
+    })),
   });
   return { service, log, blobs, document, scenarioId: document.scenarios[0]!.id };
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_WORKSHEET_ROW_ATTRIBUTES, WorksheetRowSchema } from '../attribute_model';
 import { MAX_DIMENSION_LEVELS } from '../limits';
 import {
   AggregationSchema,
@@ -261,6 +262,31 @@ export const UpdateMeasureSchema = z
   .refine(atLeastOneField, AT_LEAST_ONE);
 export type UpdateMeasure = z.infer<typeof UpdateMeasureSchema>;
 
+/**
+ * A measure on a model in the attribute format (D28): it is editable at every grouping, so it
+ * has no editable levels.
+ */
+export const CreateAttributeMeasureSchema = CreateMeasureSchema.omit({ editableLevels: true });
+export type CreateAttributeMeasure = z.infer<typeof CreateAttributeMeasureSchema>;
+
+export const UpdateAttributeMeasureSchema = z
+  .strictObject({
+    code: MeasureFieldsShape.code.optional(),
+    name: MeasureFieldsShape.name.optional(),
+    cubeId: MeasureFieldsShape.cubeId.optional(),
+    displayOrder: MeasureFieldsShape.displayOrder.optional(),
+    aggregation: MeasureFieldsShape.aggregation.optional(),
+    editable: MeasureFieldsShape.editable.optional(),
+    spreadFallback: MeasureFieldsShape.spreadFallback.optional(),
+    /** `null` removes the validation. */
+    validation: MeasureFieldsShape.validation.nullable().optional(),
+    /** `null` turns the override off. */
+    override: MeasureFieldsShape.override.nullable().optional(),
+    numberFormat: MeasureFieldsShape.numberFormat.optional(),
+  })
+  .refine(atLeastOneField, AT_LEAST_ONE);
+export type UpdateAttributeMeasure = z.infer<typeof UpdateAttributeMeasureSchema>;
+
 // --- Worksheets --------------------------------------------------------------
 
 const WorksheetFieldsShape = {
@@ -299,6 +325,51 @@ export const UpdateWorksheetSchema = z
   })
   .refine(atLeastOneField, AT_LEAST_ONE);
 export type UpdateWorksheet = z.infer<typeof UpdateWorksheetSchema>;
+
+/**
+ * A worksheet on a model in the attribute format (D28): `rows` lists its row attributes in
+ * nesting order, each an attribute of one of its cubes' dimensions or that dimension's main
+ * item, and one row depth replaces the depth per dimension (D4).
+ */
+const AttributeWorksheetFieldsShape = {
+  name: NameSchema,
+  rows: z
+    .array(WorksheetRowSchema)
+    .min(1, 'at least one row attribute is required')
+    .max(
+      MAX_WORKSHEET_ROW_ATTRIBUTES,
+      `at most ${String(MAX_WORKSHEET_ROW_ATTRIBUTES)} row attributes`,
+    ),
+  measureIds: WorksheetFieldsShape.measureIds,
+  horizon: WorksheetFieldsShape.horizon,
+  defaultView: z.strictObject({
+    rowDepth: z.number().int().nonnegative(),
+    timeDepth: z.number().int().nonnegative(),
+  }),
+  hideNonDimensionedMeasures: WorksheetFieldsShape.hideNonDimensionedMeasures,
+};
+
+export const CreateAttributeWorksheetSchema = z.strictObject({
+  name: AttributeWorksheetFieldsShape.name,
+  rows: AttributeWorksheetFieldsShape.rows,
+  measureIds: AttributeWorksheetFieldsShape.measureIds,
+  horizon: AttributeWorksheetFieldsShape.horizon,
+  defaultView: AttributeWorksheetFieldsShape.defaultView,
+  hideNonDimensionedMeasures: AttributeWorksheetFieldsShape.hideNonDimensionedMeasures.optional(),
+});
+export type CreateAttributeWorksheet = z.infer<typeof CreateAttributeWorksheetSchema>;
+
+export const UpdateAttributeWorksheetSchema = z
+  .strictObject({
+    name: AttributeWorksheetFieldsShape.name.optional(),
+    rows: AttributeWorksheetFieldsShape.rows.optional(),
+    measureIds: AttributeWorksheetFieldsShape.measureIds.optional(),
+    horizon: AttributeWorksheetFieldsShape.horizon.optional(),
+    defaultView: AttributeWorksheetFieldsShape.defaultView.optional(),
+    hideNonDimensionedMeasures: AttributeWorksheetFieldsShape.hideNonDimensionedMeasures.optional(),
+  })
+  .refine(atLeastOneField, AT_LEAST_ONE);
+export type UpdateAttributeWorksheet = z.infer<typeof UpdateAttributeWorksheetSchema>;
 
 // --- Scenarios ---------------------------------------------------------------
 

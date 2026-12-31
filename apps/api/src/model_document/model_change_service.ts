@@ -36,12 +36,12 @@ import type { Mutated } from '../model/service_types';
 import * as cubes from './cube_changes';
 import * as dimensions from './dimension_changes';
 import { encodeDocument, modelDocumentKey } from './document';
-import type { ChangeEntry, DocumentChange, NewDocumentScenario } from './document_change';
+import type { ChangeEntry, DocumentChange } from './document_change';
 import { treeModelOf, type LoadedModel, type ModelCache } from './loaded_model';
 import * as measures from './measure_changes';
 import type { AggregatorRegistry } from './measure_changes';
 import * as members from './member_changes';
-import type { ScenarioCopier } from './scenario_copy';
+import { copyBase, type ScenarioCopier } from './scenario_copy';
 import { emptyLoadedModel } from './empty_document';
 import * as scenarios from './scenario_changes';
 import * as time from './time_changes';
@@ -262,37 +262,6 @@ export class ModelChangeService implements AdminModelService {
   }
 
   /**
-   * The base of a copied scenario, from its source at the frozen version (§15.4): the source's
-   * own base when it is at that version, which moves no data, else a fresh one under `blobKey`.
-   */
-  private async copy<T>(
-    created: NewDocumentScenario<T>,
-    frozenAt: ReadonlyMap<string, number>,
-    blobKey: string,
-    fallback: { result: T; change: ChangeEntry },
-  ): Promise<{ completed: { result: T; change: ChangeEntry }; blobKey: string }> {
-    const { copier } = this.options;
-    const sourceId = created.copyFrom as string;
-    const version = frozenAt.get(sourceId);
-    if (copier === undefined || version === undefined) {
-      throw new Error(
-        copier === undefined
-          ? 'copying a scenario needs a scenario copier'
-          : `scenario ${sourceId} was not frozen by this change`,
-      );
-    }
-    const reused = await copier.reuse?.(sourceId, version);
-    if (reused !== undefined) {
-      return {
-        completed: created.complete?.(reused.copied) ?? fallback,
-        blobKey: reused.blobKey,
-      };
-    }
-    const copied = await copier.copy(sourceId, version, blobKey);
-    return { completed: created.complete?.(copied) ?? fallback, blobKey };
-  }
-
-  /**
    * Applies a change that is not one of the named admin changes, such as a members or
    * intersections import: `compute` is a pure function of the current model (design §13.4). It
    * runs again on the model that won when another change takes the head first, so it must
@@ -374,7 +343,13 @@ export class ModelChangeService implements AdminModelService {
               let completed = { result: computed.result, change: computed.change as ChangeEntry };
               let blobKey: string | undefined;
               if (created?.copyFrom !== undefined && copyKey !== undefined) {
-                const copied = await this.copy(created, frozenAt, copyKey, completed);
+                const copied = await copyBase(
+                  this.options.copier,
+                  created,
+                  frozenAt,
+                  copyKey,
+                  completed,
+                );
                 completed = copied.completed;
                 blobKey = copied.blobKey;
               }
