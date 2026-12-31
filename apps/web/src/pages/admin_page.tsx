@@ -1,4 +1,4 @@
-import type { ModelResponse } from '@demandpro/domain';
+import type { AnyModelResponse } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
 import {
   CalendarClockIcon,
@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type * as React from 'react';
 import { useEndpoints } from '../api/api_context';
-import { MODEL_KEY } from '../admin/use_admin_mutation';
+import { ADMIN_MODEL_KEY, ADMIN_WORKSHEETS_KEY } from '../admin/admin_model';
 import { LinkCard } from '../components/link_card';
 import { PageContainer } from '../components/page_container';
 import { PageHeader } from '../components/page_header';
@@ -29,7 +29,7 @@ interface Area {
 }
 
 interface Counts {
-  readonly model: ModelResponse | undefined;
+  readonly model: AnyModelResponse | undefined;
   readonly worksheets: number | undefined;
 }
 
@@ -91,13 +91,13 @@ const AREAS: readonly Area[] = [
 export function AdminPage() {
   const endpoints = useEndpoints();
   const model = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
+    queryKey: ADMIN_MODEL_KEY,
+    queryFn: ({ signal }) => endpoints.anyModel(signal),
     retry: false,
   });
   const worksheets = useQuery({
-    queryKey: ['worksheets'],
-    queryFn: ({ signal }) => endpoints.worksheets(signal),
+    queryKey: ADMIN_WORKSHEETS_KEY,
+    queryFn: ({ signal }) => endpoints.anyWorksheets(signal),
     retry: false,
   });
   const counts: Counts = { model: model.data, worksheets: worksheets.data?.length };

@@ -1,5 +1,4 @@
 import type { ReadScenario } from '@demandpro/domain';
-import { useQuery } from '@tanstack/react-query';
 import { GitBranchIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -14,7 +13,8 @@ import { PageSkeleton } from '../components/page_skeleton';
 import { RowActions, type RowAction } from '../components/row_actions';
 import { MutationError } from './blocking_errors';
 import { CopyScenarioDialog, NewScenarioDialog, RenameScenarioDialog } from './scenario_dialogs';
-import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { useAdminMutation } from './use_admin_mutation';
+import { useAdminModel } from './admin_model';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
@@ -54,7 +54,7 @@ export function ScenariosPage() {
   const endpoints = useEndpoints();
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<Open>();
-  const query = useQuery({ queryKey: MODEL_KEY, queryFn: ({ signal }) => endpoints.model(signal) });
+  const query = useAdminModel();
   const update = useAdminMutation(
     (input: { id: string; body: { status?: 'active' | 'archived'; isDefault?: true } }) =>
       endpoints.admin.updateScenario(input.id, input.body),

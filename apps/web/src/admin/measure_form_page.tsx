@@ -1,5 +1,5 @@
 import { createAggregatorRegistry, type AggregatorRegistry } from '@demandpro/aggregation';
-import type { Dimension, UpdateMeasure } from '@demandpro/domain';
+import { isAttributeModelResponse, type UpdateMeasure } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
 import { GripVerticalIcon, InfoIcon } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -34,10 +34,12 @@ import {
   registryFromServer,
   timeDimensionOf,
   type MeasureContext,
+  type MeasureDimension,
   type MeasureDraft,
 } from './measure_rules';
 import { MissingObject } from './missing_object';
-import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { useAdminMutation } from './use_admin_mutation';
+import { useAdminModel } from './admin_model';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
@@ -68,10 +70,7 @@ const PREVIEW_VALUES: Array<number | null> = [1234567.891, 42, 0.5, 0, -1234.5, 
 export function MeasureFormPage() {
   const { measureId } = useParams();
   const endpoints = useEndpoints();
-  const query = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
-  });
+  const query = useAdminModel();
   // Custom aggregators are registered in code on the server; the form offers what it reports.
   const aggregators = useQuery({
     queryKey: AGGREGATORS_KEY,
@@ -123,6 +122,7 @@ export function MeasureFormPage() {
         measures: query.data.measures,
         editingId: measureId,
         registry: registryFromServer(aggregators.data),
+        attributeFormat: isAttributeModelResponse(query.data),
       }}
     />
   );
@@ -151,17 +151,32 @@ function MeasureForm({
     }
   };
   const done = (): void => void navigate('/admin/measures');
+  const attributeFormat = context.attributeFormat === true;
+  /** On the attribute model the body has no editable levels (D28). */
+  function saveAttributeMeasure(body: NonNullable<ReturnType<typeof checkDraft>['payload']>) {
+    const { editableLevels: _levels, ...rest } = body;
+    void _levels;
+    return measureId === undefined
+      ? endpoints.admin.createAttributeMeasure(rest)
+      : endpoints.admin.updateAttributeMeasure(measureId, {
+          ...rest,
+          validation: Object.keys(rest.validation ?? {}).length === 0 ? null : rest.validation,
+        });
+  }
+
   const save = useAdminMutation(
     (body: NonNullable<ReturnType<typeof checkDraft>['payload']>) =>
-      measureId === undefined
-        ? endpoints.admin.createMeasure(body)
-        : endpoints.admin.updateMeasure(measureId, {
-            ...body,
-            // Clearing a restriction must be said explicitly on update.
-            editableLevels:
-              Object.keys(body.editableLevels ?? {}).length === 0 ? null : body.editableLevels,
-            validation: Object.keys(body.validation ?? {}).length === 0 ? null : body.validation,
-          } as UpdateMeasure),
+      attributeFormat
+        ? saveAttributeMeasure(body)
+        : measureId === undefined
+          ? endpoints.admin.createMeasure(body)
+          : endpoints.admin.updateMeasure(measureId, {
+              ...body,
+              // Clearing a restriction must be said explicitly on update.
+              editableLevels:
+                Object.keys(body.editableLevels ?? {}).length === 0 ? null : body.editableLevels,
+              validation: Object.keys(body.validation ?? {}).length === 0 ? null : body.validation,
+            } as UpdateMeasure),
     { onSuccess: done },
   );
 
@@ -524,7 +539,14 @@ function MeasureForm({
           ) : null}
         </FormSection>
 
-        <FormSection title="Editing" description="Whether planners can change values, and where.">
+        <FormSection
+          title="Editing"
+          description={
+            attributeFormat
+              ? 'Whether planners can change values. An editable measure is editable at every grouping.'
+              : 'Whether planners can change values, and where.'
+          }
+        >
           <SwitchField
             control={form.control}
             name="editable"
@@ -560,12 +582,14 @@ function MeasureForm({
                   </FieldSet>
                 )}
               />
-              <EditableLevels
-                control={form.control}
-                dimensions={dimensionIds
-                  .map((dimensionId) => context.dimensions.find((d) => d.id === dimensionId))
-                  .filter((d): d is Dimension => d !== undefined)}
-              />
+              {attributeFormat ? null : (
+                <EditableLevels
+                  control={form.control}
+                  dimensions={dimensionIds
+                    .map((dimensionId) => context.dimensions.find((d) => d.id === dimensionId))
+                    .filter((d): d is MeasureDimension => d !== undefined)}
+                />
+              )}
             </>
           ) : null}
         </FormSection>
@@ -700,7 +724,7 @@ function EditableLevels({
   dimensions,
 }: {
   control: Control<MeasureDraft>;
-  dimensions: readonly Dimension[];
+  dimensions: readonly MeasureDimension[];
 }) {
   return (
     <Controller
@@ -718,7 +742,7 @@ function EditableLevels({
                 <FieldLegend variant="label" className="mb-0 font-normal text-muted-foreground">
                   {dimension.name}
                 </FieldLegend>
-                {dimension.levels.map((level) => (
+                {(dimension.levels ?? []).map((level) => (
                   <CheckboxOption
                     key={level.id}
                     label={level.name}

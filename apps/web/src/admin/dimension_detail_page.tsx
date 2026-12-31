@@ -1,9 +1,10 @@
-import type { Dimension } from '@demandpro/domain';
+import { isAttributeModelResponse, type Dimension, type ModelResponse } from '@demandpro/domain';
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { InfoIcon, SearchXIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useEndpoints } from '../api/api_context';
+import { AttributeDimensionDetail } from '../components/attribute_dimension_detail';
 import type { Endpoints } from '../api/endpoints';
 import { CodeBadge } from '../components/code_badge';
 import { ErrorPage } from '../components/error_page';
@@ -16,7 +17,8 @@ import { ImportPanel } from './import_panel';
 import { LevelEditor } from './level_editor';
 import { buildMemberTree, membersPerLevel, membersSampleCsv } from './member_tree';
 import { MemberTreeEditor } from './member_tree_editor';
-import { MODEL_KEY, membersKey } from './use_admin_mutation';
+import { membersKey } from './use_admin_mutation';
+import { useAdminModel } from './admin_model';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -41,35 +43,14 @@ type MembersQuery = UseQueryResult<Awaited<ReturnType<Endpoints['members']>>>;
 type OpenDialog = { kind: 'rename' | 'delete'; trigger: HTMLButtonElement | null } | undefined;
 
 /**
- * `/admin/dimensions/:dimensionId` (UI spec §10.10): the header with the code, counts and the
- * dimension's actions, then the Levels, Members and Import tabs. The open tab is kept in the URL
- * (`?tab=members`), so it survives a reload and can be linked to.
+ * `/admin/dimensions/:dimensionId` (UI spec §10.10), in the format of the head model: on the
+ * attribute model the Attributes, Members and Import tabs (D27); on a tree model, until it is
+ * converted (tech spec §4.6), the Levels, Members and Import tabs. The open tab is kept in the
+ * URL (`?tab=members`), so it survives a reload and can be linked to.
  */
 export function DimensionDetailPage() {
   const { dimensionId = '' } = useParams();
-  const endpoints = useEndpoints();
-  const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [dialog, setDialog] = useState<OpenDialog>();
-  const model = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
-  });
-  const dimension = model.data?.dimensions.find((candidate) => candidate.id === dimensionId);
-  const isTime = dimension?.kind === 'time';
-  const members = useQuery({
-    queryKey: membersKey(dimensionId),
-    queryFn: ({ signal }) => endpoints.members(dimensionId, signal),
-    enabled: dimension !== undefined && !isTime,
-  });
-  const counts = useMemo(
-    () =>
-      members.data === undefined || dimension === undefined
-        ? undefined
-        : membersPerLevel(buildMemberTree(members.data.members), dimension.levels.length),
-    [members.data, dimension],
-  );
-
+  const model = useAdminModel();
   if (model.isPending) {
     return (
       <PageContainer width="wide">
@@ -89,6 +70,40 @@ export function DimensionDetailPage() {
       </PageContainer>
     );
   }
+  const data = model.data;
+  if (isAttributeModelResponse(data)) {
+    return <AttributeDimensionDetail key={dimensionId} model={data} dimensionId={dimensionId} />;
+  }
+  return <TreeDimensionDetail key={dimensionId} model={data} dimensionId={dimensionId} />;
+}
+
+/** The detail page of a dimension of a tree model: Levels, Members and Import. */
+function TreeDimensionDetail({
+  model,
+  dimensionId,
+}: {
+  model: ModelResponse;
+  dimensionId: string;
+}) {
+  const endpoints = useEndpoints();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [dialog, setDialog] = useState<OpenDialog>();
+  const dimension = model.dimensions.find((candidate) => candidate.id === dimensionId);
+  const isTime = dimension?.kind === 'time';
+  const members = useQuery({
+    queryKey: membersKey(dimensionId),
+    queryFn: ({ signal }) => endpoints.members(dimensionId, signal),
+    enabled: dimension !== undefined && !isTime,
+  });
+  const counts = useMemo(
+    () =>
+      members.data === undefined || dimension === undefined
+        ? undefined
+        : membersPerLevel(buildMemberTree(members.data.members), dimension.levels.length),
+    [members.data, dimension],
+  );
+
   if (dimension === undefined) {
     return (
       <PageContainer>

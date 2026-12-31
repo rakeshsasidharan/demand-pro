@@ -230,6 +230,34 @@ describe('draftToPayload', () => {
   });
 });
 
+describe('the attribute format (D27)', () => {
+  const attributeContext = (): MeasureContext =>
+    context({
+      attributeFormat: true,
+      dimensions: [
+        { id: '1', name: 'Product', kind: 'standard' },
+        { id: '2', name: 'Location', kind: 'standard' },
+        { id: '9', name: 'Time', kind: 'time' },
+      ],
+    });
+
+  it('sends no editable levels', () => {
+    const payload = draftToPayload(draft({ editableLevels: { '1': ['12'] } }), true);
+    expect(payload).not.toHaveProperty('editableLevels');
+  });
+
+  it('accepts a measure without checking levels the dimensions no longer have', () => {
+    const result = checkDraft(draft({ editableLevels: { '1': ['22'] } }), attributeContext());
+    expect(result.problems).toEqual([]);
+    expect(result.payload).not.toHaveProperty('editableLevels');
+    expect(result.payload).toMatchObject({ code: 'REV', name: 'Revenue', cubeId: '5' });
+  });
+
+  it('still reports the other problems', () => {
+    expect(checkDraft(draft({ name: ' ' }), attributeContext()).problems.length).toBeGreaterThan(0);
+  });
+});
+
 describe('describeEvaluation', () => {
   it('says the order does not matter when one unordered rule applies everywhere', () => {
     expect(describeEvaluation(draft(), CUBE, DIMENSIONS)).toEqual([

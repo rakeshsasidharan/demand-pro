@@ -1,5 +1,8 @@
 import {
   AggregatorsResponseSchema,
+  AnyModelResponseSchema,
+  AttributeMembersPayloadSchema,
+  AttributeWorksheetsResponseSchema,
   CellEditResultSchema,
   CellQueryResultSchema,
   HealthResponseSchema,
@@ -29,6 +32,16 @@ import {
   type TimeConfiguration,
   type UpdateDimension,
   type UpdateMember,
+  type CreateAttribute,
+  type CreateAttributeDimension,
+  type CreateAttributeMeasure,
+  type CreateAttributeWorksheet,
+  type CreateMainItem,
+  type UpdateAttribute,
+  type UpdateAttributeDimension,
+  type UpdateAttributeMeasure,
+  type UpdateAttributeWorksheet,
+  type UpdateMainItem,
 } from '@demandpro/domain';
 import { z } from 'zod';
 import type { ApiClient } from './api_client';
@@ -49,6 +62,12 @@ const GenerateResultSchema = z.object({
 const MutatedSchema = z.object({ data: z.unknown(), modelVersion: z.number().int() });
 
 const WorksheetListSchema = z.array(WorksheetSchema);
+
+/** `GET /worksheets` in either format: tree worksheets, or attribute worksheets with `rows`. */
+const AnyWorksheetListSchema = z.union([WorksheetListSchema, AttributeWorksheetsResponseSchema]);
+
+const dimensionUrl = (dimensionId: string): string =>
+  `/api/admin/dimensions/${encodeURIComponent(dimensionId)}`;
 
 /** Typed calls for the endpoints of tech spec §8.1 that the app shell uses. */
 export function createEndpoints(client: ApiClient) {
@@ -92,6 +111,21 @@ export function createEndpoints(client: ApiClient) {
       client.sendJson('PATCH', '/api/cells', request, CellEditResultSchema),
     /** `GET /model` (§8.1): dimensions, cubes, measures, time configuration and scenarios. */
     model: (signal?: AbortSignal) => client.get('/api/model', ModelResponseSchema, signal),
+    /**
+     * `GET /model` (§8.1) in the format of the head model: the tree payload, or the attribute
+     * payload with `format: 2` (D27). The admin pages read this one and branch on the format.
+     */
+    anyModel: (signal?: AbortSignal) => client.get('/api/model', AnyModelResponseSchema, signal),
+    /** `GET /worksheets` in the format of the head model. */
+    anyWorksheets: (signal?: AbortSignal) =>
+      client.get('/api/worksheets', AnyWorksheetListSchema, signal),
+    /** `GET /dimensions/:id/members` of a standard dimension on the attribute model (§8.2). */
+    attributeMembers: (dimensionId: string, signal?: AbortSignal) =>
+      client.get(
+        `/api/dimensions/${encodeURIComponent(dimensionId)}/members`,
+        AttributeMembersPayloadSchema,
+        signal,
+      ),
     /** `GET /aggregators`: the custom aggregators registered on the server, with their flags. */
     aggregators: async (signal?: AbortSignal) =>
       (await client.get('/api/aggregators', AggregatorsResponseSchema, signal)).aggregators,
@@ -243,6 +277,65 @@ export function createEndpoints(client: ApiClient) {
       reorderMembers: (dimensionId: string, body: ReorderMembers) =>
         client.postJson(
           `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members::reorder`,
+          body,
+          MutatedSchema,
+        ),
+      /** Attribute model (D27): a dimension is created with its main item's name. */
+      createAttributeDimension: (body: CreateAttributeDimension) =>
+        client.postJson('/api/admin/dimensions', body, MutatedSchema),
+      updateAttributeDimension: (id: string, body: UpdateAttributeDimension) =>
+        client.sendJson('PATCH', dimensionUrl(id), body, MutatedSchema),
+      createAttribute: (dimensionId: string, body: CreateAttribute) =>
+        client.postJson(`${dimensionUrl(dimensionId)}/attributes`, body, MutatedSchema),
+      updateAttribute: (dimensionId: string, attributeId: string, body: UpdateAttribute) =>
+        client.sendJson(
+          'PATCH',
+          `${dimensionUrl(dimensionId)}/attributes/${encodeURIComponent(attributeId)}`,
+          body,
+          MutatedSchema,
+        ),
+      /** Refused with `409 model_constraint` naming the worksheets that group by it (D16). */
+      deleteAttribute: (dimensionId: string, attributeId: string) =>
+        client.sendJson(
+          'DELETE',
+          `${dimensionUrl(dimensionId)}/attributes/${encodeURIComponent(attributeId)}`,
+          undefined,
+          MutatedSchema,
+        ),
+      createMainItem: (dimensionId: string, body: CreateMainItem) =>
+        client.postJson(`${dimensionUrl(dimensionId)}/members`, body, MutatedSchema),
+      /** A rename, or a change of attribute values picked from their lists (D29). */
+      updateMainItem: (dimensionId: string, itemId: string, body: UpdateMainItem) =>
+        client.sendJson(
+          'PATCH',
+          `${dimensionUrl(dimensionId)}/members/${encodeURIComponent(itemId)}`,
+          body,
+          MutatedSchema,
+        ),
+      deleteMainItem: (dimensionId: string, itemId: string) =>
+        client.sendJson(
+          'DELETE',
+          `${dimensionUrl(dimensionId)}/members/${encodeURIComponent(itemId)}`,
+          undefined,
+          MutatedSchema,
+        ),
+      /** A measure on the attribute model has no editable levels (D28). */
+      createAttributeMeasure: (body: CreateAttributeMeasure) =>
+        client.postJson('/api/admin/measures', body, MutatedSchema),
+      updateAttributeMeasure: (id: string, body: UpdateAttributeMeasure) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/measures/${encodeURIComponent(id)}`,
+          body,
+          MutatedSchema,
+        ),
+      /** A worksheet on the attribute model: `rows` in nesting order and one row depth (D28). */
+      createAttributeWorksheet: (body: CreateAttributeWorksheet) =>
+        client.postJson('/api/admin/worksheets', body, MutatedSchema),
+      updateAttributeWorksheet: (id: string, body: UpdateAttributeWorksheet) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/worksheets/${encodeURIComponent(id)}`,
           body,
           MutatedSchema,
         ),

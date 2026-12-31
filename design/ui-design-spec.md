@@ -766,6 +766,8 @@ Spacing uses Tailwind's 4 px scale and only these steps:
 | Health gate (waking up) | centred, `max-w-sm` | A `Card` with a `Spinner`, "Waking up DemandPro…" and a muted line on why. It becomes an error `Alert` with Retry after the timeout. |
 | Legal pages | `narrow` | §3.5. |
 
+The admin layouts above are for the attribute model (`GET /model` with `format: 2`, TS D27). Until the seed and the acceptance suite move to it (#240, #234), the admin pages read the model in either format and show the older level and member-tree layouts for a tree model; those go once nothing serves a tree model.
+
 ### 10.11 Responsive and density
 
 - Admin pages are designed for widths of 1024 px and up. Below `lg`, two-column layouts stack.

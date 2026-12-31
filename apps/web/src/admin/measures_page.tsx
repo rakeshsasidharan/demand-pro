@@ -1,9 +1,7 @@
 import type { MeasureDefinition } from '@demandpro/domain';
-import { useQuery } from '@tanstack/react-query';
 import { InfoIcon, RulerIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { useEndpoints } from '../api/api_context';
 import { CodeBadge } from '../components/code_badge';
 import { DataTable, type DataTableColumn } from '../components/data_table';
 import { ErrorPage } from '../components/error_page';
@@ -13,7 +11,7 @@ import { PageSkeleton } from '../components/page_skeleton';
 import { RowActions } from '../components/row_actions';
 import { DeleteMeasureDialog } from './delete_dialogs';
 import { RULES } from './measure_rules';
-import { MODEL_KEY } from './use_admin_mutation';
+import { useAdminModel } from './admin_model';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -37,13 +35,9 @@ type Open = { measure: MeasureDefinition; trigger: HTMLButtonElement | null } | 
  * example of its number format. A measure is created and edited on its own page.
  */
 export function MeasuresPage() {
-  const endpoints = useEndpoints();
   const navigate = useNavigate();
   const [deleting, setDeleting] = useState<Open>();
-  const query = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
-  });
+  const query = useAdminModel();
   if (query.isPending) {
     return (
       <PageContainer>
