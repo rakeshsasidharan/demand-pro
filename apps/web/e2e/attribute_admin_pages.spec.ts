@@ -107,7 +107,8 @@ test.describe('at 1024 px', () => {
     const long = table.getByText(LONG_SERVER_NAME);
     expect(await isTruncated(long)).toBe(true);
     await expect(page.getByRole('status').filter({ hasText: '40 main items' })).toBeVisible();
-    const scroller = table.locator('xpath=..');
+    // The card's own scroll area, around the table's horizontal scroll wrapper.
+    const scroller = table.locator('xpath=ancestor::div[contains(@class, "overflow-y-auto")][1]');
     await scroller.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
     await expect(table.getByText(/-40$/)).toBeVisible();
   });
