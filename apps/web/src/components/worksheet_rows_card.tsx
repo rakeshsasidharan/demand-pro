@@ -45,13 +45,16 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
-/** The dimension colours of UI spec §2.1, by the dimension's position on the rows. */
+/**
+ * The dimension colours of UI spec §2.1, by the dimension's position on the rows. They colour the
+ * badge's border only: as text they do not reach the contrast WCAG asks for.
+ */
 const DIMENSION_BADGES = [
-  'border-dim-1 text-dim-1',
-  'border-dim-2 text-dim-2',
-  'border-dim-3 text-dim-3',
-  'border-dim-4 text-dim-4',
-  'border-dim-5 text-dim-5',
+  'border-dim-1',
+  'border-dim-2',
+  'border-dim-3',
+  'border-dim-4',
+  'border-dim-5',
 ] as const;
 
 export function dimensionBadgeClass(order: readonly string[], dimensionId: string): string {
