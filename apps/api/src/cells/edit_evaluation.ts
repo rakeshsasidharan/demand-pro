@@ -195,8 +195,8 @@ export function evaluateEdits(
  * edit reaches the threshold, or when the cell had no value or 0.
  */
 export function checkReason(
-  measure: QueryMeasure,
-  edit: CellEditInput,
+  measure: { readonly override?: QueryMeasure['override'] },
+  edit: Pick<CellEditInput, 'reasonCode' | 'clear' | 'value'>,
   before: number | null,
   reasons: ReadonlyMap<string, boolean>,
 ): { reason: RejectedEdit['reason']; message: string } | undefined {

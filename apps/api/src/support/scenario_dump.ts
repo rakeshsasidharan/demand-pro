@@ -66,6 +66,11 @@ export async function dumpScenario(
     throw new Error(`unknown cube "${cubeCode}"`);
   }
   return await scenarios.read(scenario.id, (view): ScenarioDumpResult => {
+    if (view.state.kind !== 'tree') {
+      throw new Error(
+        `scenario "${scenarioCode}" is on the attribute model; the dump reads tree models only`,
+      );
+    }
     const loaded: LoadedCube | undefined = view.state.cubes.get(cube.id);
     if (loaded === undefined) {
       throw new Error(`scenario "${scenarioCode}" has no cube "${cubeCode}"`);

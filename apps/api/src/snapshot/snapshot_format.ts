@@ -52,17 +52,30 @@ export interface DecodedSnapshot {
   readonly values: ReadonlyMap<string, Float64Array>;
 }
 
-export interface SnapshotContent {
+export interface SnapshotContent<S extends SnapshotLayout = CubeStructure> {
   readonly cubeId: string;
   readonly scenarioId: string;
   readonly modelVersion: number;
   readonly scenarioVersion: number;
-  readonly structure: CubeStructure;
+  readonly structure: S;
   readonly values: ReadonlyMap<string, Float64Array>;
   readonly writtenAt?: Date;
 }
 
-function weekIds(structure: CubeStructure): string[] {
+/**
+ * The layout a snapshot records: rows by intersection id and weeks by id. A tree cube derives
+ * its week ids from the time hierarchy; an attribute cube lists them.
+ */
+export type SnapshotLayout = Pick<CubeStructure, 'rowCount' | 'weekCount' | 'rowIds'> &
+  (
+    | { readonly time: CubeStructure['time']; readonly weekIds?: undefined }
+    | { readonly weekIds: readonly string[] }
+  );
+
+function weekIds(structure: SnapshotLayout): string[] {
+  if (structure.weekIds !== undefined) {
+    return [...structure.weekIds];
+  }
   const { time } = structure;
   const ids = new Array<string>(structure.weekCount);
   for (const [member, id] of time.ids.entries()) {
@@ -73,7 +86,10 @@ function weekIds(structure: CubeStructure): string[] {
   return ids;
 }
 
-function snapshotHeader(content: SnapshotContent): { header: SnapshotHeader; expected: number } {
+function snapshotHeader(content: SnapshotContent<SnapshotLayout>): {
+  header: SnapshotHeader;
+  expected: number;
+} {
   const { structure, values } = content;
   const header: SnapshotHeader = {
     format: FORMAT,
@@ -115,7 +131,7 @@ function assembleSnapshot(header: SnapshotHeader, blocks: readonly Buffer[]): Bu
 }
 
 /** Serialises one cube × scenario. Value blocks are compressed on the thread pool, not inline. */
-export async function encodeSnapshot(content: SnapshotContent): Promise<Buffer> {
+export async function encodeSnapshot(content: SnapshotContent<SnapshotLayout>): Promise<Buffer> {
   const { header, expected } = snapshotHeader(content);
   const blocks = await Promise.all(
     header.measureIds.map((id) =>
@@ -131,7 +147,7 @@ export async function encodeSnapshot(content: SnapshotContent): Promise<Buffer> 
  * The same bytes as `encodeSnapshot`, compressed on the calling thread. For callers that cannot
  * await, such as the state machine of a scenario replica (design §5.1).
  */
-export function encodeSnapshotSync(content: SnapshotContent): Buffer {
+export function encodeSnapshotSync(content: SnapshotContent<SnapshotLayout>): Buffer {
   const { header, expected } = snapshotHeader(content);
   return assembleSnapshot(
     header,

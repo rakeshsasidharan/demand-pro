@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AuditItem } from '../event_log/audit_projection';
 import { MemoryAuditStore, MemoryBlobStore } from '../event_log/memory_stores';
 import type { AttributeModelDocument } from '../model_document/attribute_document';
-import { attributeHistoryRoutes } from './attribute_history_routes';
+import type { OverridePort } from '../cells/document_override_service';
+import { overrideRoutes } from '../cells/override_routes';
 import type { ChangedCell } from './change_summary';
 import { AttributeHistoryService, isSumMeasure } from './history_service';
 import { auditRow, historyFixture, projectedItems, type HistoryFixture } from './test_support';
@@ -14,6 +15,15 @@ afterEach(async () => {
   await app?.close();
   app = undefined;
 });
+
+/** The tree half of the routes, which a query with a path never reaches. */
+const notUsed = (): Promise<never> => Promise.reject(new Error('the tree history is not used'));
+const treeHistoryUnused: OverridePort = {
+  listReasons: notUsed,
+  createReason: notUsed,
+  updateReason: notUsed,
+  history: notUsed,
+};
 
 interface Setup {
   readonly f: HistoryFixture;
@@ -44,7 +54,11 @@ async function setup(): Promise<Setup> {
     { namesByCode: () => Promise.resolve(new Map([['PROMO', 'Promotion']])) },
   );
   app = Fastify();
-  await app.register(attributeHistoryRoutes, { prefix: '/api', service });
+  await app.register(overrideRoutes, {
+    prefix: '/api',
+    service: treeHistoryUnused,
+    attributeHistory: service,
+  });
   await app.ready();
   const instance = app;
   return {
@@ -73,6 +87,8 @@ async function setup(): Promise<Setup> {
         scenarioId: f.scenarioId,
         measureId: f.sumMeasureId,
         periodId: f.firstWeek,
+        // A row-path client always sends the path; `[]` is the All row.
+        path: '[]',
         ...query,
       });
       const response = await instance.inject({

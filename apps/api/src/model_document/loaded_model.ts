@@ -1,3 +1,4 @@
+import { decodeAnyDocument } from './attribute_document';
 import { decodeDocument, type ModelDocument } from './document';
 import type { BlobStore } from '../event_log/log_store';
 import type { FormatPolicy } from '../event_log/stored_format';
@@ -130,6 +131,19 @@ export async function loadModel(
     throw new ModelDocumentMissingError(key);
   }
   return indexModel(await decodeDocument(`model document ${key}`, stored, policy));
+}
+
+/**
+ * The scenario ids of a stored model document in either format (tech spec §4.6): what the jobs
+ * that walk every scenario (garbage collection, the DR bundle) read of the head model.
+ */
+export async function loadScenarioIds(blobs: BlobStore, key: string): Promise<string[]> {
+  const stored = await blobs.get(key);
+  if (stored === undefined) {
+    throw new ModelDocumentMissingError(key);
+  }
+  const document = await decodeAnyDocument(`model document ${key}`, stored);
+  return document.scenarios.map((scenario) => scenario.id);
 }
 
 /** The object named by the log or `MODEL/HEAD` is not in the store: the stores disagree. */

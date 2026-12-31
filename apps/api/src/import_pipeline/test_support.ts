@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ScenarioCubesMachine } from '../cube';
-import { ScenarioRegistry } from '../cells/scenario_registry';
+import { ScenarioRegistry, treeStateOf } from '../cells/scenario_registry';
 import { MemoryBlobStore, MemoryLogStore } from '../event_log/memory_stores';
 import { genesis, HookedLog } from '../event_log/test_support';
 import { ValueCounts, type CountSource } from '../event_log/value_counts';
@@ -138,7 +138,7 @@ export async function cellAt(
   );
   const scenario = document.scenarios.find((candidate) => candidate.code === scenarioCode);
   return harness.registry.read(scenario?.id as string, (view) => {
-    const loaded = view.state.cubes.get(cube.id);
+    const loaded = treeStateOf(view.state).cubes.get(cube.id);
     const row = loaded?.structure.rowOf.get(cube.intersections.ids[documentRow] as string);
     const member = loaded?.structure.time.codes.indexOf(weekCode) as number;
     const week = loaded?.structure.time.leafLo[member] as number;

@@ -10,6 +10,7 @@ export {
 export { buildCubeStructure, type CubeStructure, type CubeStructureInput } from './structure';
 export {
   decodeDelta,
+  deltaWriteFormat,
   DeltaFormatError,
   encodeDelta,
   type CellDelta,
@@ -29,8 +30,12 @@ export {
 export {
   BaseFormatError,
   ScenarioCubesMachine,
+  isAttributeState,
+  type AttributeScenarioState,
+  type LoadedDocument,
   type ScenarioCubesMachineOptions,
   type ScenarioCubesState,
+  type TreeScenarioState,
 } from './scenario_cubes_machine';
 export { scenarioCountSource } from './count_source';
 export { baseCopyCounts, baseValueCounts } from './scenario_cubes_machine';

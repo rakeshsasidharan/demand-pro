@@ -190,9 +190,7 @@ export function mergeScenario(
   if (changed === 0) {
     return { stats };
   }
-  const cubes = new Map(state.cubes);
-  cubes.set(plan.cubeId, { ...loaded, values });
-  return { stats, base: machine.encode({ ...state, cubes }) };
+  return { stats, base: machine.encode(state, new Map([[plan.cubeId, values]])) };
 }
 
 /**

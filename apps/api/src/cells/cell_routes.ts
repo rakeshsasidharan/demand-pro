@@ -1,4 +1,11 @@
 import {
+  AttributeCellEditRequestSchema,
+  AttributeCellQuerySchema,
+  AttributeHoldRequestSchema,
+  type AttributeCellEditRequest,
+  type AttributeCellQuery,
+  type AttributeCellQueryResult,
+  type AttributeHoldRequest,
   CellEditRequestSchema,
   type CellEditRequest,
   type CellEditResult,
@@ -26,8 +33,20 @@ export interface HoldPort {
   setHeld(request: HoldRequest, user?: string): Promise<HoldResult>;
 }
 
+/** The same three services on row paths, for a model in the attribute format (D28). */
+export interface AttributeCellPorts {
+  query(query: AttributeCellQuery): Promise<AttributeCellQueryResult>;
+  edit(request: AttributeCellEditRequest, user?: string): Promise<CellEditResult>;
+  setHeld(request: AttributeHoldRequest, user?: string): Promise<HoldResult>;
+}
+
 export interface CellRoutesOptions {
   service: CellQueryPort;
+  /**
+   * Serves the requests whose rows, edits or cells name row paths (`path`) instead of members.
+   * Without it every request is read as a tree request.
+   */
+  attributeService?: AttributeCellPorts;
   /** Serves `PATCH /cells`; without it only the query route exists. */
   editService?: CellEditPort;
   /** Serves `POST /holds`; without it the route does not exist. */
@@ -39,8 +58,26 @@ export interface CellRoutesOptions {
 }
 
 /**
+ * Whether a request body is in the row-path shape (tech spec §8.3): its `list` items carry a
+ * `path`. An empty query is one when it has no `slicers`, which only the tree shape has.
+ */
+export function isPathRequest(body: unknown, list: 'rows' | 'edits' | 'cells'): boolean {
+  if (body === null || typeof body !== 'object') {
+    return false;
+  }
+  const items = (body as Record<string, unknown>)[list];
+  if (!Array.isArray(items)) {
+    return false;
+  }
+  if (items.length === 0) {
+    return list === 'rows' && !('slicers' in body);
+  }
+  return items.some((item) => item !== null && typeof item === 'object' && 'path' in item);
+}
+
+/**
  * `POST /cells/query` (§8.3), `PATCH /cells` (§8.4) and `POST /holds` (§8.5) under the registered
- * prefix (`/api`).
+ * prefix (`/api`). A body in the row-path shape goes to the attribute services.
  */
 export const cellRoutes: FastifyPluginAsync<CellRoutesOptions> = async (
   app: FastifyInstance,
@@ -65,27 +102,36 @@ export const cellRoutes: FastifyPluginAsync<CellRoutesOptions> = async (
     return reply.code(500).send(createErrorEnvelope('internal_error', 'Internal server error'));
   });
 
+  const { attributeService } = options;
   app.post('/cells/query', async (request, reply) => {
-    const query = CellQuerySchema.parse(request.body);
     reply.header('cache-control', 'no-store');
-    return options.service.query(query);
+    if (attributeService !== undefined && isPathRequest(request.body, 'rows')) {
+      return attributeService.query(AttributeCellQuerySchema.parse(request.body));
+    }
+    return options.service.query(CellQuerySchema.parse(request.body));
   });
 
   const { editService } = options;
   if (editService !== undefined) {
     app.patch('/cells', async (request, reply) => {
-      const edit = CellEditRequestSchema.parse(request.body);
       reply.header('cache-control', 'no-store');
-      return editService.edit(edit, options.resolveUser?.(request));
+      const user = options.resolveUser?.(request);
+      if (attributeService !== undefined && isPathRequest(request.body, 'edits')) {
+        return attributeService.edit(AttributeCellEditRequestSchema.parse(request.body), user);
+      }
+      return editService.edit(CellEditRequestSchema.parse(request.body), user);
     });
   }
 
   const { holdService } = options;
   if (holdService !== undefined) {
     app.post('/holds', async (request, reply) => {
-      const hold = HoldRequestSchema.parse(request.body);
       reply.header('cache-control', 'no-store');
-      return holdService.setHeld(hold, options.resolveUser?.(request));
+      const user = options.resolveUser?.(request);
+      if (attributeService !== undefined && isPathRequest(request.body, 'cells')) {
+        return attributeService.setHeld(AttributeHoldRequestSchema.parse(request.body), user);
+      }
+      return holdService.setHeld(HoldRequestSchema.parse(request.body), user);
     });
   }
 };

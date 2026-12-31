@@ -596,6 +596,12 @@ Then:
 - **Measures** lose `editableLevels`.
 - **Browser view state** (D8) saved for a worksheet is dropped when its row
   attributes change, since its paths no longer match.
+- **Cell requests** in the release that reads both formats: the cell
+  endpoints (§8.3 to §8.5) take member tuples while a scenario is on the tree
+  format and row paths once it is converted, telling them apart by whether
+  the rows, edits or cells carry a `path` (`GET /cells/history`: a `path`
+  parameter). A request in the other shape answers `409 model_changed`, so a
+  client loaded before the conversion reloads.
 - The change's `summary` lists everything that was dropped or cut: worksheets
   cut to 10 row attributes, slicers that were not "All", measures that had
   editable levels, and attributes of non-leaf members.

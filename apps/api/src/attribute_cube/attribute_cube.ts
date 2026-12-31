@@ -20,6 +20,11 @@ import type { AttributeCubeStructure, ResolvedStep } from './structure';
 export interface AttributeCubeMeasure {
   readonly id: string;
   readonly aggregation: Aggregation;
+  /**
+   * D21: the id of the baseline measure when this measure overrides one. Its values are then the
+   * sparse overrides (NaN = none); aggregates read the effective values (override, else baseline).
+   */
+  readonly overrideOf?: string | undefined;
 }
 
 export interface AttributeCubeOptions {
@@ -79,6 +84,11 @@ export function scopeKey(steps: readonly ResolvedStep[]): string {
 export class AttributeScenarioCube {
   public readonly dimensionCount: number;
   private readonly values = new Map<string, Float64Array>();
+  /** Effective columns (override, else baseline) of the override measures. */
+  private readonly effective = new Map<string, Float64Array>();
+  /** Override measures by the id of their baseline. */
+  private readonly overridesOfBaseline = new Map<string, string[]>();
+  private currentVersion = 0;
   private readonly plans = new Map<string, MeasurePlan>();
   private readonly scopes: LruCache<string, Int32Array>;
   private readonly cache: LruCache<string, CachedValue>;
@@ -111,6 +121,27 @@ export class AttributeScenarioCube {
       this.values.set(measure.id, column);
     }
     for (const measure of measures) {
+      if (measure.overrideOf === undefined) {
+        continue;
+      }
+      const baseline = this.values.get(measure.overrideOf);
+      if (baseline === undefined) {
+        throw new RangeError(
+          `measure "${measure.id}" overrides "${measure.overrideOf}", which is not loaded`,
+        );
+      }
+      const stored = this.values.get(measure.id) as Float64Array;
+      const effective = new Float64Array(baseline.length);
+      for (let at = 0; at < effective.length; at += 1) {
+        const override = stored[at] as number;
+        effective[at] = Number.isNaN(override) ? (baseline[at] as number) : override;
+      }
+      this.effective.set(measure.id, effective);
+      const dependents = this.overridesOfBaseline.get(measure.overrideOf) ?? [];
+      dependents.push(measure.id);
+      this.overridesOfBaseline.set(measure.overrideOf, dependents);
+    }
+    for (const measure of measures) {
       const plan = planEvaluation(
         measure.aggregation,
         { cubeDimensionIds: structure.dimensionIds, timeDimensionId: structure.timeDimensionId },
@@ -140,13 +171,106 @@ export class AttributeScenarioCube {
     return [...this.values.keys()];
   }
 
+  /** Changes applied since construction; the replica pairs it with the scenario version. */
+  public get version(): number {
+    return this.currentVersion;
+  }
+
+  public set version(value: number) {
+    this.currentVersion = value;
+  }
+
+  /** Bytes held by the stored and effective value arrays and the positions. */
+  public memoryBytes(): number {
+    let bytes = this.structure.positions.byteLength;
+    for (const column of this.values.values()) {
+      bytes += column.byteLength;
+    }
+    for (const column of this.effective.values()) {
+      bytes += column.byteLength;
+    }
+    return bytes;
+  }
+
   public get cachedAggregates(): number {
     return this.cache.size;
   }
 
+  /**
+   * The stored value of a base cell, or null. For an override measure it is the override (null
+   * when the leaf has none): what edits write and what is persisted.
+   */
   public baseValue(measureId: string, row: number, week: number): number | null {
+    const value = this.storedColumn(measureId)[row * this.structure.weekCount + week] as number;
+    return Number.isNaN(value) ? null : value;
+  }
+
+  /** The value of a leaf as aggregates see it: the override if there is one, else the baseline. */
+  public effectiveValue(measureId: string, row: number, week: number): number | null {
     const value = this.column(measureId)[row * this.structure.weekCount + week] as number;
     return Number.isNaN(value) ? null : value;
+  }
+
+  /** The baseline measure of an override measure, or undefined. */
+  public baselineOf(measureId: string): string | undefined {
+    return this.effective.has(measureId)
+      ? this.plans.get(measureId)?.measure.overrideOf
+      : undefined;
+  }
+
+  /** Whether the measure overrides a baseline (D21). */
+  public isOverrideMeasure(measureId: string): boolean {
+    return this.effective.has(measureId);
+  }
+
+  /**
+   * The override bits of a cell (tech spec §8.3): 1 when some leaf in the scope and weeks is
+   * overridden, 3 when every leaf is, 0 when none is or the measure is no override.
+   */
+  public overrideFlags(measureId: string, scope: Scope, weekLo: number, weekHi: number): number {
+    if (!this.effective.has(measureId)) {
+      return 0;
+    }
+    const stored = this.storedColumn(measureId);
+    const { weekCount } = this.structure;
+    let overridden = 0;
+    for (const row of scope.rows) {
+      for (let week = weekLo; week < weekHi; week += 1) {
+        overridden += Number.isNaN(stored[row * weekCount + week] as number) ? 0 : 1;
+      }
+    }
+    if (overridden === 0) {
+      return 0;
+    }
+    return overridden === scope.rows.length * (weekHi - weekLo) ? 3 : 1;
+  }
+
+  /** Every held leaf, by measure id. */
+  public heldCells(): Map<string, { row: number; week: number }[]> {
+    const byMeasure = new Map<string, { row: number; week: number }[]>();
+    for (const key of this.held) {
+      const [measureId, row, week] = key.split('|') as [string, string, string];
+      const cells = byMeasure.get(measureId) ?? [];
+      cells.push({ row: Number(row), week: Number(week) });
+      byMeasure.set(measureId, cells);
+    }
+    for (const cells of byMeasure.values()) {
+      cells.sort((a, b) => a.row - b.row || a.week - b.week);
+    }
+    return byMeasure;
+  }
+
+  /** Replaces the hold set, as a base load does. */
+  public replaceHolds(
+    holds: ReadonlyMap<string, readonly { readonly row: number; readonly week: number }[]>,
+  ): void {
+    this.held.clear();
+    for (const [measureId, cells] of holds) {
+      this.column(measureId);
+      for (const cell of cells) {
+        this.held.add(holdKey(measureId, cell.row, cell.week));
+      }
+    }
   }
 
   public isHeld(measureId: string, row: number, week: number): boolean {
@@ -344,10 +468,13 @@ export class AttributeScenarioCube {
     const { weekCount } = this.structure;
     const touched = new Set<string>();
     for (const change of changes) {
-      const column = this.column(change.measureId);
-      column[change.row * weekCount + change.week] = change.value ?? Number.NaN;
+      const column = this.storedColumn(change.measureId);
+      const at = change.row * weekCount + change.week;
+      column[at] = change.value ?? Number.NaN;
       touched.add(change.measureId);
+      this.syncEffective(change.measureId, at, touched);
     }
+    this.currentVersion += 1;
     const rows = [...new Set(changes.map((change) => change.row))];
     this.cache.deleteWhere((entry) => {
       if (!touched.has(entry.measureId) && !touched.has(entry.weightMeasureId ?? '')) {
@@ -401,12 +528,45 @@ export class AttributeScenarioCube {
     return plan;
   }
 
+  /** The values aggregates read: effective for an override measure, stored otherwise. */
   public column(measureId: string): Float64Array {
+    const column = this.effective.get(measureId) ?? this.values.get(measureId);
+    if (column === undefined) {
+      throw new RangeError(`unknown measure "${measureId}"`);
+    }
+    return column;
+  }
+
+  /** The values as stored and persisted (the overrides of an override measure). */
+  public storedColumn(measureId: string): Float64Array {
     const column = this.values.get(measureId);
     if (column === undefined) {
       throw new RangeError(`unknown measure "${measureId}"`);
     }
     return column;
+  }
+
+  /**
+   * Keeps the effective columns in step after stored cell `at` of a measure changed: an override
+   * measure shows its override or else the baseline, and a baseline change reaches the leaves of
+   * its override measures that have no override. Marks the measures it touched.
+   */
+  private syncEffective(measureId: string, at: number, touched: Set<string>): void {
+    const effective = this.effective.get(measureId);
+    if (effective !== undefined) {
+      const override = (this.values.get(measureId) as Float64Array)[at] as number;
+      const baselineId = this.plans.get(measureId)?.measure.overrideOf as string;
+      effective[at] = Number.isNaN(override)
+        ? ((this.values.get(baselineId) as Float64Array)[at] as number)
+        : override;
+    }
+    const stored = (this.values.get(measureId) as Float64Array)[at] as number;
+    for (const dependent of this.overridesOfBaseline.get(measureId) ?? []) {
+      if (Number.isNaN((this.values.get(dependent) as Float64Array)[at] as number)) {
+        (this.effective.get(dependent) as Float64Array)[at] = stored;
+      }
+      touched.add(dependent);
+    }
   }
 
   private partials(plan: MeasurePlan, scope: Scope): WeeklyPartials {

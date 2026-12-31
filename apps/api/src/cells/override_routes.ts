@@ -1,4 +1,5 @@
 import {
+  AttributeHistoryQuerySchema,
   CellHistoryQuerySchema,
   CreateOverrideReasonSchema,
   DbIdSchema,
@@ -14,11 +15,20 @@ import type {
   preHandlerAsyncHookHandler,
 } from 'fastify';
 import { z } from 'zod';
+import {
+  AttributeHistoryError,
+  type AttributeHistoryService,
+} from '../attribute_history/history_service';
 import { CellRequestError } from './errors';
 import type { OverridePort } from './document_override_service';
 
 export interface OverrideRoutesOptions {
   service: OverridePort;
+  /**
+   * Serves `GET /cells/history` for a row path (tech spec D30): a query with a `path` goes here,
+   * one with `members` to the tree history of `service`.
+   */
+  attributeHistory?: Pick<AttributeHistoryService, 'history'>;
   /** Runs before the admin routes only (reason code management is admin-only, D12). */
   adminPreHandler?: preHandlerAsyncHookHandler;
 }
@@ -26,20 +36,20 @@ export interface OverrideRoutesOptions {
 const IdParams = z.strictObject({ id: DbIdSchema });
 
 /**
- * `GET /cells/history`, `GET /override-reasons` and the admin management of reason codes
- * (tech spec §8.5), under the registered prefix (`/api`). Codes are deactivated, never deleted.
+ * `GET /cells/history` (on members or on a row path), `GET /override-reasons` and the admin
+ * management of reason codes (tech spec §8.5), under the registered prefix (`/api`). Codes are deactivated, never deleted.
  */
 export const overrideRoutes: FastifyPluginAsync<OverrideRoutesOptions> = async (
   app: FastifyInstance,
   options: OverrideRoutesOptions,
 ) => {
-  const { service, adminPreHandler } = options;
+  const { service, adminPreHandler, attributeHistory } = options;
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof z.ZodError) {
       return reply.code(400).send(validationErrorEnvelope(error));
     }
-    if (error instanceof CellRequestError) {
+    if (error instanceof CellRequestError || error instanceof AttributeHistoryError) {
       return reply.code(error.statusCode).send(createErrorEnvelope(error.code, error.message));
     }
     const status = (error as { statusCode?: number }).statusCode;
@@ -52,9 +62,17 @@ export const overrideRoutes: FastifyPluginAsync<OverrideRoutesOptions> = async (
 
   // The history trails a commit by about a second (see CellHistoryResultSchema).
   app.get('/cells/history', async (request: FastifyRequest, reply: FastifyReply) => {
-    const query = CellHistoryQuerySchema.parse(request.query);
     reply.header('cache-control', 'no-store');
-    return service.history(query);
+    const raw = request.query;
+    if (
+      attributeHistory !== undefined &&
+      raw !== null &&
+      typeof raw === 'object' &&
+      'path' in raw
+    ) {
+      return attributeHistory.history(AttributeHistoryQuerySchema.parse(raw));
+    }
+    return service.history(CellHistoryQuerySchema.parse(raw));
   });
 
   app.get('/override-reasons', async (_request, reply) => {

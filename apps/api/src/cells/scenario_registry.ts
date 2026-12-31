@@ -13,7 +13,12 @@ import {
   type ReplicaView,
 } from '../event_log/scenario_replica';
 import { LruCache } from '../cube/lru';
-import type { ScenarioCubesMachine, ScenarioCubesState } from '../cube';
+import type {
+  AttributeScenarioState,
+  ScenarioCubesMachine,
+  ScenarioCubesState,
+  TreeScenarioState,
+} from '../cube';
 import {
   COMPACTION_REQUEST_CELLS,
   type CompactionRequester,
@@ -175,4 +180,34 @@ function translate(scenarioId: string, error: unknown): unknown {
     );
   }
   return error;
+}
+
+/**
+ * The state of a scenario on the tree model. A request with member tuples on a scenario that is
+ * on the attribute model answers `409 model_changed`: the client reloads and sends row paths.
+ */
+export function treeStateOf(state: ScenarioCubesState): TreeScenarioState {
+  if (state.kind !== 'tree') {
+    throw new CellRequestError(
+      409,
+      'model_changed',
+      'The model now uses attribute dimensions; reload the worksheet and try again',
+    );
+  }
+  return state;
+}
+
+/**
+ * The state of a scenario on the attribute model. A request with row paths on a scenario that is
+ * still on the tree model answers `409 model_changed`: the client reloads and sends members.
+ */
+export function attributeStateOf(state: ScenarioCubesState): AttributeScenarioState {
+  if (state.kind !== 'attribute') {
+    throw new CellRequestError(
+      409,
+      'model_changed',
+      'The model uses tree dimensions; reload the worksheet and try again',
+    );
+  }
+  return state;
 }

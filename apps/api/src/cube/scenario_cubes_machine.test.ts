@@ -171,7 +171,7 @@ describe('the scenario cubes machine', () => {
     expect(cube?.cube.baseValue(forecast, 0, 0)).toBeNull();
     expect(cube?.cube.isHeld(forecast, 2, 3)).toBe(true);
     expect(cube?.cube.heldLeafCount(forecast)).toBe(1);
-    expect(decoded.model.document.modelVersion).toBe(1);
+    expect(decoded.kind === 'tree' && decoded.model.document.modelVersion).toBe(1);
   });
 
   it('refuses a base that is not one', () => {
@@ -211,7 +211,7 @@ describe('the scenario cubes machine', () => {
     });
     const rebased = machine.rebase(state, await encodeDocument(next));
     const cube = rebased.cubes.get(cubeId);
-    expect(rebased.model.document.modelVersion).toBe(2);
+    expect(rebased.kind === 'tree' && rebased.model.document.modelVersion).toBe(2);
     expect(cube?.measures).toHaveLength(4);
     expect(cube?.cube.baseValue(forecast, 4, 9)).toBe(21);
     expect(cube?.cube.isHeld(forecast, 4, 9)).toBe(true);
