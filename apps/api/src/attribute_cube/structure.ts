@@ -66,6 +66,7 @@ export class AttributeCubeStructure {
   private readonly foreign: ReadonlyMap<string, ReadonlySet<string>>;
   private readonly postings = new Map<string, Int32Array>();
   private readonly everyRow: Int32Array;
+  private weekOf: Map<string, number> | undefined;
 
   public constructor(document: AttributeModelDocument, cubeId: string) {
     const cube = document.cubes.find((candidate) => candidate.id === cubeId);
@@ -227,6 +228,22 @@ export class AttributeCubeStructure {
 
   public get allRows(): Int32Array {
     return this.everyRow;
+  }
+
+  /** The position of a main item in cube dimension `dimension`, or -1 when it has none. */
+  public mainItemPosition(dimension: number, mainItemId: string): number {
+    return this.mainItemOf[dimension]?.get(mainItemId) ?? -1;
+  }
+
+  /** The attribute id that names the main item of cube dimension `dimension`. */
+  public mainItemAttributeOf(dimension: number): string | undefined {
+    return this.mainItemAttribute[dimension];
+  }
+
+  /** The position of a week, or -1 when the model has no such week. */
+  public weekPosition(weekId: string): number {
+    this.weekOf ??= new Map(this.weekIds.map((id, at) => [id, at]));
+    return this.weekOf.get(weekId) ?? -1;
   }
 
   /** The value position a main item has for an attribute of its dimension. */

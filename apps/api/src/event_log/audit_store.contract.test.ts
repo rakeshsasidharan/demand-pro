@@ -78,6 +78,25 @@ describe.each(auditSubjects)('the audit store on $name', ({ create }) => {
     expect((await store.queryAudit('1', '8', { limit: 5 })).items).toEqual([]);
   });
 
+  it('keeps an inline change summary as bytes and a summary blob key (#231)', async (context) => {
+    const store = create();
+    if (store === undefined) {
+      context.skip();
+      return;
+    }
+    const inline = { ...item(40, 0), changes: new Uint8Array([1, 2, 3, 250]) };
+    const blob = { ...item(40, 1), changesKey: 'audit-changes/1/000000000040-00001.bin' };
+    const none = item(40, 2);
+    await store.putAudit([inline, blob, none]);
+    const page = await store.queryAudit('1', '7', { limit: 3 });
+    const byIndex = new Map(page.items.map((found) => [found.index, found]));
+    expect(new Uint8Array(byIndex.get(0)?.changes as Uint8Array)).toEqual(inline.changes);
+    expect(byIndex.get(0)?.changesKey).toBeUndefined();
+    expect(byIndex.get(1)?.changesKey).toBe(blob.changesKey);
+    expect(byIndex.get(1)?.changes).toBeUndefined();
+    expect(byIndex.get(2)).toEqual(none);
+  });
+
   it('keeps the model log', async (context) => {
     const store = create();
     if (store === undefined) {

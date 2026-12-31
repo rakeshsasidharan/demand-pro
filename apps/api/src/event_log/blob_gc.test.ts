@@ -1,6 +1,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { AUDIT_CHANGES_PREFIX, auditChangesKey } from '../attribute_history/change_summary';
 import {
+  BLOB_PREFIXES,
   collectGarbage,
   DAY_MS,
   referencedBlobs,
@@ -59,6 +61,21 @@ describe('blob garbage collection, rule by rule', () => {
     expect(result.deleted).toEqual(['bases/orphan.bin']);
     expect(s.blobs.has('bases/orphan.bin')).toBe(false);
     expect(s.blobs.has(s.modelKey)).toBe(true);
+  });
+
+  it('never retires or deletes change summaries, which live as long as the audit trail (#231)', async () => {
+    const s = await setup();
+    const key = auditChangesKey(s.scenarioId, 1, 0);
+    await s.blobs.putIfAbsent(key, new Uint8Array([1]));
+    for (let day = 0; day < 40; day += 1) {
+      s.clock.now += DAY_MS;
+      const result = await s.gc();
+      expect(result.retired).not.toContain(key);
+      expect(result.deleted).not.toContain(key);
+    }
+    expect(s.blobs.has(key)).toBe(true);
+    expect(await s.blobs.retiredAt(key)).toBeUndefined();
+    expect(BLOB_PREFIXES.some((prefix) => AUDIT_CHANGES_PREFIX.startsWith(prefix))).toBe(false);
   });
 
   it('un-retires an object that is referenced again, as after a restore', async () => {

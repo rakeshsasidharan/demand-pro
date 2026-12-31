@@ -12,7 +12,10 @@ import type { BlobStore, LogStore } from './log_store';
  * T. Both cannot hold. The argument needs no clock agreement beyond the two days of margin.
  */
 
-/** Prefixes of the blobs the log names (design §2). */
+/**
+ * Prefixes of the blobs the log names (design §2). Change summaries under `audit-changes/` are
+ * not among them: the audit trail keeps them as long as its rows, so the collector never lists them.
+ */
 export const BLOB_PREFIXES = ['bases/', 'deltas/', 'models/'] as const;
 
 export const DAY_MS = 24 * 60 * 60 * 1000;

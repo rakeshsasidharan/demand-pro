@@ -1,6 +1,6 @@
 import type { BlobStore, LogStore } from './log_store';
 import { CorruptLogError, type LogEntry } from './log_types';
-import { openBody } from './stored_format';
+import { ENTRY_FORMAT_POLICY, openBody } from './stored_format';
 
 /**
  * How many non-null cells each measure holds on each intersection, summed over the weeks. The
@@ -256,9 +256,15 @@ export async function frozenCounts(
 async function bodyOf(entry: LogEntry, blobs: BlobStore): Promise<Uint8Array | undefined> {
   const what = `${entry.blobKey ?? 'payload'} of scenario ${entry.scenarioId} version ${String(entry.version)}`;
   if (entry.blobKey === undefined) {
-    return entry.payload === undefined ? undefined : openBody(what, entry.payload).body;
+    return entry.payload === undefined
+      ? undefined
+      : openBody(what, entry.payload, ENTRY_FORMAT_POLICY).body;
   }
-  return openBody(what, await requiredBlob(blobs, entry.blobKey, entry.scenarioId)).body;
+  return openBody(
+    what,
+    await requiredBlob(blobs, entry.blobKey, entry.scenarioId),
+    ENTRY_FORMAT_POLICY,
+  ).body;
 }
 
 async function requiredBlob(

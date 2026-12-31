@@ -181,6 +181,20 @@ describe('the daily DR bundle', () => {
     expect(keys).toContain((await h.log.modelHead()).modelKey);
     expect(keys.every((key) => /^(bases|deltas|models)\//.test(key))).toBe(true);
   });
+
+  it('includes the change summary blobs that audit rows name (#231)', async () => {
+    const dr = new MemoryDrBucket();
+    const lines = [
+      { pk: { S: 'AUDIT#s1#units' }, sk: { S: 'a' }, changesKey: { S: 'audit-changes/s1/x.bin' } },
+      { pk: { S: 'AUDIT#s1#units' }, sk: { S: 'b' }, changes: { B: 'AAEC' } },
+    ]
+      .map((Item) => JSON.stringify({ Item }))
+      .join('\n');
+    await dr.put(`${exportPrefixOf(8)}AWSDynamoDB/01/data/part.json.gz`, gzipSync(lines));
+    expect(await referencedKeysFromExport(dr, exportPrefixOf(8))).toEqual([
+      'audit-changes/s1/x.bin',
+    ]);
+  });
 });
 
 describe('restoring a bundle (the drill, on the memory stores)', () => {

@@ -33,6 +33,8 @@ export function auditAttributes(item: AuditItem): Item {
     ...(item.user === null ? {} : { user: { S: item.user } }),
     // The row is read whole and never searched, so it is one JSON string.
     row: { S: JSON.stringify(item.row) },
+    ...(item.changes === undefined ? {} : { changes: { B: item.changes } }),
+    ...(item.changesKey === undefined ? {} : { changesKey: { S: item.changesKey } }),
   };
 }
 
@@ -47,6 +49,8 @@ function itemAudit(item: Item): AuditItem {
     at: Number(item['at']?.N),
     user: item['user']?.S ?? null,
     row: JSON.parse(item['row']?.S as string) as DeltaAuditRow,
+    ...(item['changes']?.B === undefined ? {} : { changes: item['changes'].B }),
+    ...(item['changesKey']?.S === undefined ? {} : { changesKey: item['changesKey'].S }),
   };
 }
 

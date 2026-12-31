@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { baseBlobKey, deltaBlobKey, type BlobStore, type LogStore } from './log_store';
-import { openBody, sealBody, type FormatPolicy } from './stored_format';
+import { ENTRY_FORMAT_POLICY, openBody, sealBody, type FormatPolicy } from './stored_format';
 import {
   CorruptLogError,
   ModelChangingError,
@@ -45,8 +45,10 @@ export interface ReplicaOptions {
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
   readonly newId?: () => string;
-  /** Formats the replica reads from the log and from blobs. Default: the current release's. */
+  /** Formats the replica reads from bases. Default: the current release's. */
   readonly formats?: FormatPolicy;
+  /** Formats the replica reads from log entry bodies. Default: `ENTRY_FORMAT_POLICY`. */
+  readonly entryFormats?: FormatPolicy;
 }
 
 /** DynamoDB items hold 400 KB; a payload past this is written to a blob instead. */
@@ -467,7 +469,7 @@ export class ScenarioReplica<S> {
     if (entry.blobKey === undefined) {
       return entry.payload === undefined
         ? undefined
-        : openBody(what, entry.payload, this.options.formats).body;
+        : openBody(what, entry.payload, this.entryFormats()).body;
     }
     const body = await this.blobs.get(entry.blobKey);
     if (body === undefined) {
@@ -475,7 +477,11 @@ export class ScenarioReplica<S> {
         `blob ${entry.blobKey} of scenario ${this.scenarioId} version ${entry.version} is missing`,
       );
     }
-    return openBody(what, body, this.options.formats).body;
+    return openBody(what, body, this.entryFormats()).body;
+  }
+
+  private entryFormats(): FormatPolicy {
+    return this.options.entryFormats ?? this.options.formats ?? ENTRY_FORMAT_POLICY;
   }
 
   /** The model document a genesis or an epoch-raising thaw names, fetched like any blob. */

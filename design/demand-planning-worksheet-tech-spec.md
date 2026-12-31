@@ -1130,16 +1130,23 @@ periods fail the whole request with `404` or `400`.
 History is read from the audit projection: a query on
 `AUDIT#<scenario>#<measure>`, newest first, with the sort key as the cursor,
 and reason names from `CONFIG/REASONS`. For each audit row, the endpoint first
-applies the cheap overlap test of §6.3 (an attribute on both paths with
-different values, or periods that do not meet, rules the row out). For the
-rest, it reads the row's change summary (§4.3) and keeps the row only if some
+applies a cheap test that today's attribute values cannot change (periods
+that do not meet, or two different main items of one dimension, rule the row
+out; a step on any other attribute may name a value its main items no longer
+have, D29, so it does not). For the rest, it reads the row's change summary
+(§4.3) and keeps the row only if some
 changed cell lies in the cell's scope **under today's attribute values**
 (D29), summing that row's `share` on the way. A page scans at most 500 audit
 rows and returns a cursor when it stops early, so a long history of
 unrelated edits never makes one request slow. Audit rows written before the
 conversion (§4.6), and any other row without a change summary, resolve their
 scope through `legacyScopes`, are kept when that scope passes the overlap
-test, and show the whole edit with no share. Because a stream consumer writes the
+test of §6.3 (an attribute on both paths with different values, or periods
+that do not meet, rules the row out), and show the whole edit with no share.
+Holds have no change summary either and are matched the same way. A
+summary is carried in the delta, which is sealed in entry format 2; readers
+accept formats 1 and 2, and the attribute edit writer moves to format 2 one
+release after the readers. Because a stream consumer writes the
 projection, **history lags a commit by about a second** (accepted, SP §11,
 decision 3). The grid shows a user's own edit at once, and the log remains the
 complete audit trail. Reason codes are one `CONFIG/REASONS` item. An update is

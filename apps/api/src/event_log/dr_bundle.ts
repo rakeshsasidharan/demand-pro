@@ -101,7 +101,8 @@ export async function somethingMoved(
 /**
  * Step 4's input: every blob the exported table names, read from the export itself rather than
  * from the live table, so the list matches the moment T exactly. Entries (`SCN#…`) name `blobKey`
- * and `modelKey`; base pointers (sk `BASE`) name `blobKey`; the head names `modelKey`.
+ * and `modelKey`; base pointers (sk `BASE`) name `blobKey`; the head names `modelKey`; audit
+ * rows (`AUDIT#…`) with a large change summary name `changesKey` (`audit-changes/`).
  */
 export async function referencedKeysFromExport(
   dr: DrBucket,
@@ -121,7 +122,7 @@ export async function referencedKeysFromExport(
         continue;
       }
       const item = (JSON.parse(line) as { Item?: Record<string, { S?: string }> }).Item;
-      for (const name of ['blobKey', 'modelKey'] as const) {
+      for (const name of ['blobKey', 'modelKey', 'changesKey'] as const) {
         const value = item?.[name]?.S;
         if (value !== undefined) {
           keys.add(value);
