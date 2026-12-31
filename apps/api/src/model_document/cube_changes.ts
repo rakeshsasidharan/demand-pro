@@ -31,7 +31,11 @@ function view(cube: DocumentCube): CubeView {
   return { id: cube.id, code: cube.code, name: cube.name, dimensionIds: [...cube.dimensionIds] };
 }
 
-function requireStandardDimensions(document: ModelDocument, dimensionIds: readonly string[]): void {
+/** Every id names a standard dimension of the document, in either format (D14: never time). */
+export function requireStandardDimensions(
+  document: { readonly dimensions: readonly { readonly id: string; readonly kind: string }[] },
+  dimensionIds: readonly string[],
+): void {
   const kinds = new Map(document.dimensions.map((d) => [d.id, d.kind]));
   dimensionIds.forEach((id, index) => {
     const kind = kinds.get(id);
@@ -121,54 +125,66 @@ export function updateCube(
     ),
     change: { entity: 'cube', entityId: id, action: 'update', summary: { changes } },
     ...(dimensionsChanged && intersections > 0
-      ? {
-          guard: (counts: ValueCounts) => {
-            const totals = counts.totals();
-            const blocking: BlockingData[] = [
-              {
-                kind: 'intersections',
-                id,
-                code: before.code,
-                count: intersections,
-                description: `cube ${before.code} has ${intersections.toLocaleString('en-US')} intersections`,
-              },
-            ];
-            for (const measure of measures) {
-              const values = totals.get(measure.id) ?? 0;
-              if (values > 0) {
-                blocking.push({
-                  kind: 'measure_values',
-                  id: measure.id,
-                  code: measure.code,
-                  count: values,
-                  description: `measure ${measure.code} has ${values.toLocaleString('en-US')} values`,
-                });
-              }
-            }
-            const removed = before.dimensionIds.filter((d) => !dimensionIds.includes(d));
-            throw new ModelConstraintError(
-              removed.length > 0
-                ? `A dimension cannot be removed from cube ${before.code} while it has data`
-                : `The dimensions of cube ${before.code} cannot change while it has data`,
-              blocking,
-            );
-          },
-        }
+      ? { guard: dimensionChangeGuard(before, dimensionIds, measures) }
       : {}),
   };
 }
 
-/** A cube can be deleted while it has no measures; its (value-less) intersections go with it. */
-export function deleteCube(model: LoadedModel, id: string): DocumentChange<null> {
-  const index = cubeIndex(model, id);
-  const cube = model.document.cubes[index] as DocumentCube;
-  const measures = model.document.measures
-    .filter((measure) => measure.cubeId === id)
+/**
+ * The D16 answer to a dimension change on a cube that has intersections: they name one member
+ * per dimension, so the change is refused, listing the intersections and the measures' values.
+ */
+export function dimensionChangeGuard(
+  before: DocumentCube,
+  dimensionIds: readonly string[],
+  measures: readonly { readonly id: string; readonly code: string }[],
+): (counts: ValueCounts) => void {
+  const intersections = before.intersections.ids.length;
+  return (counts) => {
+    const totals = counts.totals();
+    const blocking: BlockingData[] = [
+      {
+        kind: 'intersections',
+        id: before.id,
+        code: before.code,
+        count: intersections,
+        description: `cube ${before.code} has ${intersections.toLocaleString('en-US')} intersections`,
+      },
+    ];
+    for (const measure of measures) {
+      const values = totals.get(measure.id) ?? 0;
+      if (values > 0) {
+        blocking.push({
+          kind: 'measure_values',
+          id: measure.id,
+          code: measure.code,
+          count: values,
+          description: `measure ${measure.code} has ${values.toLocaleString('en-US')} values`,
+        });
+      }
+    }
+    const removed = before.dimensionIds.filter((d) => !dimensionIds.includes(d));
+    throw new ModelConstraintError(
+      removed.length > 0
+        ? `A dimension cannot be removed from cube ${before.code} while it has data`
+        : `The dimensions of cube ${before.code} cannot change while it has data`,
+      blocking,
+    );
+  };
+}
+
+/** A cube with measures cannot be deleted: `409 model_constraint` names them. */
+export function requireNoMeasures(
+  cube: DocumentCube,
+  measures: readonly { readonly id: string; readonly code: string; readonly cubeId: string }[],
+): void {
+  const owned = measures
+    .filter((measure) => measure.cubeId === cube.id)
     .sort((a, b) => Number(a.id) - Number(b.id));
-  if (measures.length > 0) {
+  if (owned.length > 0) {
     throw new ModelConstraintError(
       `Cube ${cube.code} still has measures`,
-      measures.map((measure) => ({
+      owned.map((measure) => ({
         kind: 'measure',
         id: measure.id,
         code: measure.code,
@@ -177,6 +193,13 @@ export function deleteCube(model: LoadedModel, id: string): DocumentChange<null>
       })),
     );
   }
+}
+
+/** A cube can be deleted while it has no measures; its (value-less) intersections go with it. */
+export function deleteCube(model: LoadedModel, id: string): DocumentChange<null> {
+  const index = cubeIndex(model, id);
+  const cube = model.document.cubes[index] as DocumentCube;
+  requireNoMeasures(cube, model.document.measures);
   return {
     result: null,
     document: withCubes(

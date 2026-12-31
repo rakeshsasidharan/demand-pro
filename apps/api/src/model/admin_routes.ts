@@ -48,9 +48,10 @@ export interface AdminRoutesOptions {
   preHandler?: preHandlerAsyncHookHandler;
   /**
    * The attribute model's admin changes (tech spec §4.6, D27). With it, the routes the two
-   * models share (dimensions and members) serve whichever format the head is in, and the
-   * attribute-only routes (attributes, the main items file) are registered too. A tree-only
-   * route on an attribute head answers `409 model_converted`.
+   * models share (dimensions, members, time, cubes, measures, worksheets and scenarios) serve
+   * whichever format the head is in, and the attribute-only routes (attributes, the main items
+   * file) are registered too. A tree-only route (levels, member reorder) on an attribute head
+   * answers `409 model_converted`.
    */
   attribute?: { readonly service: AttributeModelChangeService };
 }
@@ -173,76 +174,118 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
   );
 
   // Time
-  app.put('/api/admin/time-configuration', async (request) => {
-    const input = UpdateTimeConfigurationSchema.parse(request.body);
-    return reply(await service.updateTimeConfiguration(getActor(request), input));
-  });
+  app.put(
+    '/api/admin/time-configuration',
+    either('PUT', '/api/admin/time-configuration', async (request) => {
+      const input = UpdateTimeConfigurationSchema.parse(request.body);
+      return reply(await service.updateTimeConfiguration(getActor(request), input));
+    }),
+  );
 
   // Cubes
-  app.post('/api/admin/cubes', async (request, res) => {
-    const input = CreateCubeSchema.parse(request.body);
-    return res.code(201).send(reply(await service.createCube(getActor(request), input)));
-  });
-  app.patch('/api/admin/cubes/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    const input = UpdateCubeSchema.parse(request.body);
-    return reply(await service.updateCube(getActor(request), id, input));
-  });
-  app.delete('/api/admin/cubes/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    return reply(await service.deleteCube(getActor(request), id));
-  });
-  app.post('/api/admin/cubes/:id/intersections::generate', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    const input = GenerateIntersectionsSchema.parse(request.body);
-    return reply(await service.generateIntersections(getActor(request), id, input));
-  });
+  app.post(
+    '/api/admin/cubes',
+    either('POST', '/api/admin/cubes', async (request, res) => {
+      const input = CreateCubeSchema.parse(request.body);
+      return res.code(201).send(reply(await service.createCube(getActor(request), input)));
+    }),
+  );
+  app.patch(
+    '/api/admin/cubes/:id',
+    either('PATCH', '/api/admin/cubes/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      const input = UpdateCubeSchema.parse(request.body);
+      return reply(await service.updateCube(getActor(request), id, input));
+    }),
+  );
+  app.delete(
+    '/api/admin/cubes/:id',
+    either('DELETE', '/api/admin/cubes/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      return reply(await service.deleteCube(getActor(request), id));
+    }),
+  );
+  app.post(
+    '/api/admin/cubes/:id/intersections::generate',
+    either('POST', '/api/admin/cubes/:id/intersections::generate', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      const input = GenerateIntersectionsSchema.parse(request.body);
+      return reply(await service.generateIntersections(getActor(request), id, input));
+    }),
+  );
 
   // Measures
-  app.post('/api/admin/measures', async (request, res) => {
-    const input = CreateMeasureSchema.parse(request.body);
-    return res.code(201).send(reply(await service.createMeasure(getActor(request), input)));
-  });
-  app.patch('/api/admin/measures/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    const input = UpdateMeasureSchema.parse(request.body);
-    return reply(await service.updateMeasure(getActor(request), id, input));
-  });
-  app.delete('/api/admin/measures/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    return reply(await service.deleteMeasure(getActor(request), id));
-  });
+  app.post(
+    '/api/admin/measures',
+    either('POST', '/api/admin/measures', async (request, res) => {
+      const input = CreateMeasureSchema.parse(request.body);
+      return res.code(201).send(reply(await service.createMeasure(getActor(request), input)));
+    }),
+  );
+  app.patch(
+    '/api/admin/measures/:id',
+    either('PATCH', '/api/admin/measures/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      const input = UpdateMeasureSchema.parse(request.body);
+      return reply(await service.updateMeasure(getActor(request), id, input));
+    }),
+  );
+  app.delete(
+    '/api/admin/measures/:id',
+    either('DELETE', '/api/admin/measures/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      return reply(await service.deleteMeasure(getActor(request), id));
+    }),
+  );
 
   // Worksheets
-  app.post('/api/admin/worksheets', async (request, res) => {
-    const input = CreateWorksheetSchema.parse(request.body);
-    return res.code(201).send(reply(await service.createWorksheet(getActor(request), input)));
-  });
-  app.patch('/api/admin/worksheets/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    const input = UpdateWorksheetSchema.parse(request.body);
-    return reply(await service.updateWorksheet(getActor(request), id, input));
-  });
-  app.delete('/api/admin/worksheets/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    return reply(await service.deleteWorksheet(getActor(request), id));
-  });
+  app.post(
+    '/api/admin/worksheets',
+    either('POST', '/api/admin/worksheets', async (request, res) => {
+      const input = CreateWorksheetSchema.parse(request.body);
+      return res.code(201).send(reply(await service.createWorksheet(getActor(request), input)));
+    }),
+  );
+  app.patch(
+    '/api/admin/worksheets/:id',
+    either('PATCH', '/api/admin/worksheets/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      const input = UpdateWorksheetSchema.parse(request.body);
+      return reply(await service.updateWorksheet(getActor(request), id, input));
+    }),
+  );
+  app.delete(
+    '/api/admin/worksheets/:id',
+    either('DELETE', '/api/admin/worksheets/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      return reply(await service.deleteWorksheet(getActor(request), id));
+    }),
+  );
 
   // Scenarios
-  app.post('/api/admin/scenarios', async (request, res) => {
-    const input = CreateScenarioSchema.parse(request.body);
-    return res.code(201).send(reply(await service.createScenario(getActor(request), input)));
-  });
-  app.patch('/api/admin/scenarios/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    const input = UpdateScenarioSchema.parse(request.body);
-    return reply(await service.updateScenario(getActor(request), id, input));
-  });
-  app.post('/api/admin/scenarios/:id(\\d+)::copy', async (request, res) => {
-    const { id } = IdParams.parse(request.params);
-    const input = CopyScenarioSchema.parse(request.body);
-    return res.code(201).send(reply(await service.copyScenario(getActor(request), id, input)));
-  });
+  app.post(
+    '/api/admin/scenarios',
+    either('POST', '/api/admin/scenarios', async (request, res) => {
+      const input = CreateScenarioSchema.parse(request.body);
+      return res.code(201).send(reply(await service.createScenario(getActor(request), input)));
+    }),
+  );
+  app.patch(
+    '/api/admin/scenarios/:id',
+    either('PATCH', '/api/admin/scenarios/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      const input = UpdateScenarioSchema.parse(request.body);
+      return reply(await service.updateScenario(getActor(request), id, input));
+    }),
+  );
+  app.post(
+    '/api/admin/scenarios/:id(\\d+)::copy',
+    either('POST', '/api/admin/scenarios/:id(\\d+)::copy', async (request, res) => {
+      const { id } = IdParams.parse(request.params);
+      const input = CopyScenarioSchema.parse(request.body);
+      return res.code(201).send(reply(await service.copyScenario(getActor(request), id, input)));
+    }),
+  );
 
   // The routes only the attribute model has (attributes, the main items file).
   for (const route of attributeRoutes.filter((candidate) => !candidate.shared)) {

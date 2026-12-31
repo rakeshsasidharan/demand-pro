@@ -9,6 +9,7 @@ import { historyFixture } from './attribute_history/test_support';
 import { registerAuthorization, requireAdmin } from './auth/authorization';
 import { registerSessionAuth } from './auth/session_auth';
 import { MemoryReasonStore } from './cells/reason_store';
+import { attributeStateOf } from './cells';
 import { createDocumentServices, type DocumentStores } from './document_app';
 import { memoryStores } from './document_test_support';
 import { MemoryAuditStore, MemoryBlobStore, MemoryLogStore } from './event_log/memory_stores';
@@ -22,6 +23,7 @@ import {
   encodeAttributeDocument,
   type AttributeModelDocument,
   type StandardAttributeDimension,
+  type TimeAttributeDimension,
 } from './model_document/attribute_document';
 import { convertToAttributes } from './model_document/convert_attributes';
 import { encodeDocument, modelDocumentKey } from './model_document/document';
@@ -390,12 +392,12 @@ describe('the attribute admin routes in the running API (#244)', () => {
     });
     expect(levels.status).toBe(409);
     expect(levels.body.error?.code).toBe('model_converted');
-    const cube = await call(e, 'POST', '/api/admin/cubes', {
-      code: 'NEW',
-      name: 'New',
-      dimensionIds: [product.id],
+    const reorder = await call(e, 'POST', `/api/admin/dimensions/${product.id}/members:reorder`, {
+      parentId: product.mainItems.ids[0],
+      memberIds: product.mainItems.ids.slice(1, 3),
     });
-    expect(cube.body.error?.code).toBe('model_converted');
+    expect(reorder.status).toBe(409);
+    expect(reorder.body.error?.code).toBe('model_converted');
 
     const time = document.dimensions.find((dimension) => dimension.kind === 'time');
     if (time?.kind !== 'time') {
@@ -526,5 +528,332 @@ describe('values and holds imports in the running API on a converted model (#249
     // Bit 4: some leaf in scope is held, bit 8: every leaf is (FORECAST values are overrides).
     expect(result.cellFlags[0]?.[0]?.map((flags) => flags & 12)).toEqual([0, 4]);
     expect(result.cellFlags[1]?.[0]?.map((flags) => flags & 12)).toEqual([0, 12]);
+  });
+});
+
+/** The converted demo model with UNITS holding 5 in every week of the cube's first intersection. */
+async function demoWithValues(): Promise<{
+  document: AttributeModelDocument;
+  stores: Env['stores'];
+  weeks: number;
+}> {
+  const document = convertToAttributes(buildDemoDocument()).document;
+  const cube = document.cubes[0];
+  const units = document.measures.find((measure) => measure.code === 'UNITS');
+  if (cube === undefined || units === undefined) {
+    throw new Error('the demo model has no cube');
+  }
+  const loaded = buildAttributeLoadedCube(document, cube.id);
+  const column = Float64Array.from(loaded.values.get(units.id) as Float64Array);
+  column.fill(5, 0, loaded.structure.weekCount);
+  return {
+    document,
+    stores: await attributeStores(document, new Map([[cube.id, new Map([[units.id, column]])]])),
+    weeks: loaded.structure.weekCount,
+  };
+}
+
+function timeOf(document: AttributeModelDocument): TimeAttributeDimension {
+  const time = document.dimensions.find(
+    (dimension): dimension is TimeAttributeDimension => dimension.kind === 'time',
+  );
+  if (time === undefined) {
+    throw new Error('no time dimension');
+  }
+  return time;
+}
+
+describe('cube, measure, worksheet, scenario and time admin on the attribute model (#253)', () => {
+  it('changes cubes, intersections, measures and worksheets of the converted demo model', async () => {
+    const { document, stores } = await demoWithValues();
+    const e = await start(stores);
+    const [product, location] = standard(document) as [
+      StandardAttributeDimension,
+      StandardAttributeDimension,
+    ];
+    const periods = timeOf(document).members.ids;
+
+    const cube = await call(e, 'POST', '/api/admin/cubes', {
+      code: 'PRICING',
+      name: 'Pricing',
+      dimensionIds: [product.id, location.id],
+    });
+    expect(cube).toMatchObject({ status: 201, body: { modelVersion: 2 } });
+    const cubeId = (cube.body['data'] as { id: string }).id;
+    expect((await e.stores.log.modelHead()).change).toMatchObject({
+      user: ADMIN,
+      entity: 'cube',
+      entityId: cubeId,
+      action: 'create',
+    });
+
+    const renamed = await call(e, 'PATCH', `/api/admin/cubes/${cubeId}`, { name: 'Price plan' });
+    expect(renamed).toMatchObject({ status: 200, body: { data: { name: 'Price plan' } } });
+
+    const generated = await call(e, 'POST', `/api/admin/cubes/${cubeId}/intersections:generate`, {
+      selections: [product.mainItems.ids.slice(0, 2), location.mainItems.ids.slice(0, 2)],
+    });
+    expect(generated).toMatchObject({
+      status: 200,
+      body: { data: { combinations: 4, created: 4, alreadyExisting: 0 } },
+    });
+    const notAnItem = await call(e, 'POST', `/api/admin/cubes/${cubeId}/intersections:generate`, {
+      selections: [location.mainItems.ids.slice(0, 1), location.mainItems.ids.slice(0, 1)],
+    });
+    expect(notAnItem.status).toBe(422);
+    expect(notAnItem.body.error?.code).toBe('model_invalid');
+
+    const measure = await call(e, 'POST', '/api/admin/measures', {
+      code: 'LIST',
+      name: 'List price',
+      cubeId,
+      aggregation: { default: 'average' },
+      editable: true,
+      numberFormat: {
+        decimals: 2,
+        thousandsSeparator: true,
+        negativeStyle: 'minus',
+        nullDisplay: '—',
+      },
+    });
+    expect(measure.status).toBe(201);
+    const measureId = (measure.body['data'] as { id: string }).id;
+    const levels = await call(e, 'POST', '/api/admin/measures', {
+      code: 'LEVELS',
+      name: 'Levels',
+      cubeId,
+      aggregation: { default: 'sum' },
+      editableLevels: { [product.id]: ['1'] },
+      numberFormat: {
+        decimals: 0,
+        thousandsSeparator: true,
+        negativeStyle: 'minus',
+        nullDisplay: '—',
+      },
+    });
+    expect(levels.status).toBe(400);
+    const patched = await call(e, 'PATCH', `/api/admin/measures/${measureId}`, {
+      name: 'List price (EUR)',
+      validation: { min: 0 },
+    });
+    expect(patched).toMatchObject({
+      status: 200,
+      body: { data: { name: 'List price (EUR)', validation: { min: 0 } } },
+    });
+
+    const worksheet = await call(e, 'POST', '/api/admin/worksheets', {
+      name: 'Prices by family',
+      rows: [
+        { dimensionId: product.id, attributeId: product.attributes[1]?.id },
+        { dimensionId: location.id, attributeId: location.mainItem.attributeId },
+      ],
+      measureIds: [measureId],
+      horizon: { startPeriodId: periods[0], endPeriodId: periods.at(-1) },
+      defaultView: { rowDepth: 1, timeDepth: 2 },
+    });
+    expect(worksheet.status).toBe(201);
+    const worksheetId = (worksheet.body['data'] as { id: string }).id;
+    const reordered = await call(e, 'PATCH', `/api/admin/worksheets/${worksheetId}`, {
+      rows: [
+        { dimensionId: location.id, attributeId: location.mainItem.attributeId },
+        { dimensionId: product.id, attributeId: product.attributes[1]?.id },
+      ],
+    });
+    expect(reordered.status).toBe(200);
+    expect((reordered.body['data'] as { rows: { dimensionId: string }[] }).rows[0]).toMatchObject({
+      dimensionId: location.id,
+    });
+    const badRow = await call(e, 'PATCH', `/api/admin/worksheets/${worksheetId}`, {
+      rows: [{ dimensionId: product.id, attributeId: location.attributes[0]?.id }],
+    });
+    expect(badRow.status).toBe(422);
+    expect(badRow.body.error?.code).toBe('model_invalid');
+    const treeShape = await call(e, 'POST', '/api/admin/worksheets', {
+      name: 'Tree shape',
+      rowDimensionIds: [product.id],
+      measureIds: [measureId],
+      horizon: { startPeriodId: periods[0], endPeriodId: periods.at(-1) },
+      defaultView: { rowDepths: {}, timeDepth: 1 },
+    });
+    expect(treeShape.status).toBe(400);
+
+    // D16: the measure a worksheet shows, and the cube that still has a measure.
+    const shown = await call(e, 'DELETE', `/api/admin/measures/${measureId}`);
+    expect(shown.status).toBe(409);
+    expect(shown.body.error?.code).toBe('model_constraint');
+    const withMeasure = await call(e, 'DELETE', `/api/admin/cubes/${cubeId}`);
+    expect(withMeasure.status).toBe(409);
+    expect(withMeasure.body.error?.code).toBe('model_constraint');
+
+    expect((await call(e, 'DELETE', `/api/admin/worksheets/${worksheetId}`)).status).toBe(200);
+    expect((await call(e, 'DELETE', `/api/admin/measures/${measureId}`)).status).toBe(200);
+    // The cube has intersections but no values: its dimensions still cannot change (D16).
+    const dimensions = await call(e, 'PATCH', `/api/admin/cubes/${cubeId}`, {
+      dimensionIds: [product.id],
+    });
+    expect(dimensions.status).toBe(409);
+    expect(dimensions.body.error?.code).toBe('model_constraint');
+    expect((await call(e, 'DELETE', `/api/admin/cubes/${cubeId}`)).status).toBe(200);
+    expect((await e.stores.log.modelHead()).change).toMatchObject({
+      entity: 'cube',
+      action: 'delete',
+      user: ADMIN,
+    });
+  });
+
+  it('answers each D16 rule on measures, cubes and the calendar with values', async () => {
+    const { document, stores } = await demoWithValues();
+    const e = await start(stores);
+    const cube = document.cubes[0] as AttributeModelDocument['cubes'][number];
+    const units = document.measures.find((measure) => measure.code === 'UNITS');
+    const price = document.measures.find((measure) => measure.code === 'PRICE');
+
+    const withValues = await call(e, 'DELETE', `/api/admin/measures/${units?.id ?? ''}`);
+    expect(withValues.status).toBe(409);
+    expect(withValues.body.error?.code).toBe('model_constraint');
+    expect(JSON.stringify(withValues.body.error)).toMatch(/measure_values/);
+
+    const removeDimension = await call(e, 'PATCH', `/api/admin/cubes/${cube.id}`, {
+      dimensionIds: [cube.dimensionIds[0]],
+    });
+    expect(removeDimension.status).toBe(409);
+    expect(removeDimension.body.error?.code).toBe('model_constraint');
+
+    const other = await call(e, 'POST', '/api/admin/cubes', {
+      code: 'OTHER',
+      name: 'Other',
+      dimensionIds: cube.dimensionIds,
+    });
+    const move = await call(e, 'PATCH', `/api/admin/measures/${units?.id ?? ''}`, {
+      cubeId: (other.body['data'] as { id: string }).id,
+    });
+    expect(move.status).toBe(409);
+    expect(move.body.error?.code).toBe('model_constraint');
+
+    const calendar = await call(e, 'PUT', '/api/admin/time-configuration', {
+      ...document.time,
+      type: 'fiscal_445',
+      fiscalYearStart: { month: 2, weekday: 1 },
+    });
+    expect(calendar.status).toBe(409);
+    expect(calendar.body.error?.code).toBe('model_constraint');
+
+    const shrink = await call(e, 'PUT', '/api/admin/time-configuration', {
+      ...document.time,
+      horizonEndYear: document.time.horizonEndYear - 1,
+    });
+    expect(shrink.status).toBe(409);
+
+    const badWeight = await call(e, 'PATCH', `/api/admin/measures/${price?.id ?? ''}`, {
+      aggregation: { default: 'weightedAverage', weightMeasureId: '999' },
+    });
+    expect(badWeight.status).toBe(422);
+    expect(badWeight.body.error?.code).toBe('model_invalid');
+
+    // A change D16 allows goes through: a measure without values can be deleted.
+    const head = (await e.stores.log.modelHead()).version;
+    const deleted = await call(e, 'DELETE', `/api/admin/measures/${price?.id ?? ''}`);
+    expect(deleted).toMatchObject({ status: 200, body: { modelVersion: head + 1 } });
+  });
+
+  it('creates, renames and copies scenarios on attribute bases, and sets the time configuration', async () => {
+    const { document, stores, weeks } = await demoWithValues();
+    const e = await start(stores);
+    const source = document.scenarios[0] as AttributeModelDocument['scenarios'][number];
+
+    const created = await call(e, 'POST', '/api/admin/scenarios', {
+      code: 'WORK',
+      name: 'Working',
+    });
+    expect(created).toMatchObject({
+      status: 201,
+      body: { data: { code: 'WORK', isDefault: false, status: 'active' } },
+    });
+    const createdId = (created.body['data'] as { id: string }).id;
+    const renamed = await call(e, 'PATCH', `/api/admin/scenarios/${createdId}`, {
+      name: 'Working plan',
+    });
+    expect(renamed).toMatchObject({ status: 200, body: { data: { name: 'Working plan' } } });
+    const archiveDefault = await call(e, 'PATCH', `/api/admin/scenarios/${source.id}`, {
+      status: 'archived',
+    });
+    expect(archiveDefault.status).toBe(409);
+    expect(archiveDefault.body.error?.code).toBe('model_constraint');
+
+    const copied = await call(e, 'POST', `/api/admin/scenarios/${source.id}:copy`, {
+      code: 'COPY',
+      name: 'Copy of baseline',
+    });
+    expect(copied).toMatchObject({ status: 201, body: { data: { copiedValues: weeks } } });
+    const copyId = (copied.body['data'] as { scenario: { id: string } }).scenario.id;
+    expect((await e.stores.log.modelHead()).change).toMatchObject({
+      entity: 'scenario',
+      action: 'copy',
+      user: ADMIN,
+      summary: { sourceId: source.id, copiedValues: weeks },
+    });
+
+    // Both new scenarios are on the attribute model: the copy has the source's values.
+    const services = createDocumentServices(e.stores);
+    const cube = document.cubes[0] as AttributeModelDocument['cubes'][number];
+    const units = document.measures.find((measure) => measure.code === 'UNITS')?.id as string;
+    const valuesOf = (scenarioId: string): Promise<number> =>
+      services.scenarios.read(scenarioId, (view) => {
+        const column = attributeStateOf(view.state).cubes.get(cube.id)?.values.get(units);
+        return Array.from(column ?? []).filter((value) => !Number.isNaN(value)).length;
+      });
+    expect(await valuesOf(copyId)).toBe(weeks);
+    expect(await valuesOf(createdId)).toBe(0);
+
+    // Time: extend the horizon (allowed with values, D16) and set the closed-through date.
+    const extended = await call(e, 'PUT', '/api/admin/time-configuration', {
+      ...document.time,
+      horizonEndYear: document.time.horizonEndYear + 1,
+      closedThrough: `${String(document.time.horizonStartYear)}-03-31`,
+    });
+    expect(extended.status).toBe(200);
+    const result = extended.body['data'] as { addedMembers: number; statusChanges: number };
+    expect(result.addedMembers).toBeGreaterThan(60);
+    expect(result.statusChanges).toBeGreaterThan(0);
+    expect((await e.stores.log.modelHead()).change).toMatchObject({
+      entity: 'time_configuration',
+      action: 'update',
+    });
+    // The values survive the rebase onto the longer calendar.
+    expect(await valuesOf(source.id)).toBe(weeks);
+    const members = await e.app.inject({
+      method: 'GET',
+      url: `/api/dimensions/${timeOf(document).id}/members`,
+      headers: ADMIN_HEADERS,
+    });
+    expect((members.json() as { members: { ids: string[] } }).members.ids.length).toBe(
+      timeOf(document).members.ids.length + result.addedMembers,
+    );
+  });
+
+  it('keeps the tree behaviour of the same routes on a tree head', async () => {
+    const tree = buildDemoDocument();
+    const e = await start(await memoryStores(tree));
+    const cube = await call(e, 'POST', '/api/admin/cubes', {
+      code: 'PRICING',
+      name: 'Pricing',
+      dimensionIds: [tree.dimensions.find((dimension) => dimension.kind === 'standard')?.id],
+    });
+    expect(cube.status).toBe(201);
+    const scenario = await call(e, 'POST', '/api/admin/scenarios', { code: 'WORK', name: 'Work' });
+    expect(scenario.status).toBe(201);
+    // A worksheet with row attributes is the attribute model's shape: the tree route refuses it.
+    const rows = await call(e, 'POST', '/api/admin/worksheets', {
+      name: 'Rows',
+      rows: [{ dimensionId: '1', attributeId: '1' }],
+      measureIds: ['1'],
+      horizon: { startPeriodId: '1', endPeriodId: '1' },
+      defaultView: { rowDepth: 1, timeDepth: 1 },
+    });
+    expect(rows.status).toBe(400);
+    const level = await call(e, 'PATCH', `/api/admin/measures/${tree.measures[0]?.id ?? ''}`, {
+      editableLevels: null,
+    });
+    expect(level.status).toBe(200);
   });
 });

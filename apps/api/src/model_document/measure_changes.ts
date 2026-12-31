@@ -11,7 +11,7 @@ import {
 } from '@demandpro/domain';
 import type { ValueCounts } from '../event_log/value_counts';
 import { ModelConstraintError, ModelValidationError, NotFoundError } from '../model/errors';
-import { allocateIds, type ModelDocument } from './document';
+import { allocateIds, type DocumentCube, type ModelDocument } from './document';
 import { diffFields, unchanged, type DocumentChange } from './document_change';
 import type { LoadedModel } from './loaded_model';
 
@@ -24,6 +24,20 @@ import type { LoadedModel } from './loaded_model';
 
 /** Whether a custom aggregator name is registered on the server. */
 export type AggregatorRegistry = (name: string) => boolean;
+
+/**
+ * What the measure checks read of a model document, in either format: its cubes, its dimensions
+ * (levels only in the tree format), and its measures.
+ */
+export interface MeasureDocument {
+  readonly cubes: readonly DocumentCube[];
+  readonly dimensions: readonly {
+    readonly id: string;
+    readonly kind: string;
+    readonly levels?: readonly { readonly id: string }[];
+  }[];
+  readonly measures: readonly MeasureDefinition[];
+}
 
 interface CubeContext {
   readonly dimensionIds: readonly string[];
@@ -41,7 +55,7 @@ function measureIndex(model: LoadedModel, id: string): number {
 
 /** The cube, its dimensions and measures, as `checkMeasure` needs them. */
 export function cubeContext(
-  document: ModelDocument,
+  document: MeasureDocument,
   cubeId: string,
   dimensionIds?: readonly string[],
 ): CubeContext {
@@ -72,8 +86,8 @@ function hasCustomRule(aggregation: Aggregation): boolean {
 }
 
 /** Everything about a measure that needs more than its own fields: cube, weight, registry, levels. */
-function checkMeasure(
-  document: ModelDocument,
+export function checkMeasure(
+  document: MeasureDocument,
   measure: MeasureDefinition,
   context: CubeContext,
   isRegistered: AggregatorRegistry,
@@ -104,7 +118,7 @@ function checkMeasure(
 
   for (const [dimensionId, levelIds] of Object.entries(measure.editableLevels ?? {})) {
     const dimension = document.dimensions.find((candidate) => candidate.id === dimensionId);
-    const found = new Set(dimension?.levels.map((level) => level.id) ?? []);
+    const found = new Set(dimension?.levels?.map((level) => level.id) ?? []);
     for (const levelId of levelIds) {
       if (!found.has(levelId)) {
         issues.push({
@@ -158,7 +172,7 @@ function checkMeasure(
 }
 
 /** The values of one measure, as today's blocking entry, or nothing when it holds none. */
-function valueBlocking(counts: ValueCounts, measure: MeasureDefinition): BlockingData[] {
+export function valueBlocking(counts: ValueCounts, measure: MeasureDefinition): BlockingData[] {
   const values = counts.totals().get(measure.id) ?? 0;
   return values > 0
     ? [
@@ -174,7 +188,10 @@ function valueBlocking(counts: ValueCounts, measure: MeasureDefinition): Blockin
 }
 
 /** Measures of the same cube that use `id` as their weight or their override baseline. */
-function referenceBlocking(document: ModelDocument, measure: MeasureDefinition): BlockingData[] {
+export function referenceBlocking(
+  document: MeasureDocument,
+  measure: MeasureDefinition,
+): BlockingData[] {
   const blocking: BlockingData[] = [];
   for (const other of cubeContext(document, measure.cubeId).measures) {
     if (other.aggregation.weightMeasureId === measure.id) {
@@ -362,7 +379,7 @@ export function deleteMeasure(model: LoadedModel, id: string): DocumentChange<nu
  * a cube change can name the measures it would break.
  */
 export function measuresBrokenByDimensions(
-  document: ModelDocument,
+  document: MeasureDocument,
   cubeId: string,
   dimensionIds: readonly string[],
 ): BlockingData[] {

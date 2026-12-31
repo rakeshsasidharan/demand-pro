@@ -15,7 +15,8 @@ import type { LoadedModel } from './loaded_model';
  * and is blocked while values or worksheet horizons exist; the horizon can only grow.
  */
 
-function structureOf(config: TimeConfiguration): string {
+/** The parts of a time configuration that move every period: type, fiscal start, week start. */
+export function structureOf(config: TimeConfiguration): string {
   return JSON.stringify([
     config.type,
     config.fiscalYearStart?.month ?? null,
@@ -25,7 +26,7 @@ function structureOf(config: TimeConfiguration): string {
 }
 
 /** The time configuration as stored, without the keys the input leaves out. */
-function normalised(config: TimeConfiguration): TimeConfiguration {
+export function normalised(config: TimeConfiguration): TimeConfiguration {
   return {
     type: config.type,
     ...(config.fiscalYearStart === undefined ? {} : { fiscalYearStart: config.fiscalYearStart }),
@@ -80,13 +81,7 @@ export function updateTimeConfiguration(
     (input.horizonStartYear > previous.horizonStartYear ||
       input.horizonEndYear < previous.horizonEndYear)
   ) {
-    throw new ModelConstraintError('The horizon can only be extended', [
-      {
-        kind: 'horizon',
-        count: 1,
-        description: `periods already exist for ${previous.horizonStartYear}–${previous.horizonEndYear}`,
-      },
-    ]);
+    throw horizonShrinkError(previous);
   }
 
   const rootRow = dimension.members.parentIds.indexOf(null);
@@ -156,15 +151,6 @@ export function updateTimeConfiguration(
     ...dimension,
     members: columns,
   });
-  const worksheets: BlockingData[] = [...document.worksheets]
-    .sort((a, b) => Number(a.id) - Number(b.id))
-    .map((worksheet) => ({
-      kind: 'worksheet',
-      id: worksheet.id,
-      count: 1,
-      description: `worksheet "${worksheet.name}" has a horizon on the current calendar`,
-    }));
-  const measures = [...document.measures].sort((a, b) => Number(a.id) - Number(b.id));
   return {
     result,
     document: next,
@@ -179,32 +165,59 @@ export function updateTimeConfiguration(
         statusChanges,
       },
     },
-    ...(structureChanged
-      ? {
-          guard: (counts: ValueCounts) => {
-            const totals = counts.totals();
-            const blocking: BlockingData[] = [];
-            for (const measure of measures) {
-              const values = totals.get(measure.id) ?? 0;
-              if (values > 0) {
-                blocking.push({
-                  kind: 'measure_values',
-                  id: measure.id,
-                  code: measure.code,
-                  count: values,
-                  description: `measure ${measure.code} has ${values.toLocaleString('en-US')} values`,
-                });
-              }
-            }
-            blocking.push(...worksheets);
-            if (blocking.length > 0) {
-              throw new ModelConstraintError(
-                'The calendar type, fiscal year start and week start cannot change while values or worksheet horizons exist',
-                blocking,
-              );
-            }
-          },
-        }
-      : {}),
+    ...(structureChanged ? { guard: calendarStructureGuard(document) } : {}),
   };
+}
+
+/**
+ * The D16 guard of a calendar structure change, in either format: it moves every period, so it
+ * is refused while any measure has values or any worksheet has a horizon on today's periods.
+ */
+export function calendarStructureGuard(document: {
+  readonly measures: readonly { readonly id: string; readonly code: string }[];
+  readonly worksheets: readonly { readonly id: string; readonly name: string }[];
+}): (counts: ValueCounts) => void {
+  const worksheets: BlockingData[] = [...document.worksheets]
+    .sort((a, b) => Number(a.id) - Number(b.id))
+    .map((worksheet) => ({
+      kind: 'worksheet',
+      id: worksheet.id,
+      count: 1,
+      description: `worksheet "${worksheet.name}" has a horizon on the current calendar`,
+    }));
+  const measures = [...document.measures].sort((a, b) => Number(a.id) - Number(b.id));
+  return (counts) => {
+    const totals = counts.totals();
+    const blocking: BlockingData[] = [];
+    for (const measure of measures) {
+      const values = totals.get(measure.id) ?? 0;
+      if (values > 0) {
+        blocking.push({
+          kind: 'measure_values',
+          id: measure.id,
+          code: measure.code,
+          count: values,
+          description: `measure ${measure.code} has ${values.toLocaleString('en-US')} values`,
+        });
+      }
+    }
+    blocking.push(...worksheets);
+    if (blocking.length > 0) {
+      throw new ModelConstraintError(
+        'The calendar type, fiscal year start and week start cannot change while values or worksheet horizons exist',
+        blocking,
+      );
+    }
+  };
+}
+
+/** The D16 answer to a horizon that would shrink: periods only ever get added. */
+export function horizonShrinkError(previous: TimeConfiguration): ModelConstraintError {
+  return new ModelConstraintError('The horizon can only be extended', [
+    {
+      kind: 'horizon',
+      count: 1,
+      description: `periods already exist for ${previous.horizonStartYear}–${previous.horizonEndYear}`,
+    },
+  ]);
 }

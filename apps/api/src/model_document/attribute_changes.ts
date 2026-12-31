@@ -17,7 +17,7 @@ import {
   type DocumentAttribute,
   type StandardAttributeDimension,
 } from './attribute_document';
-import type { ChangeEntry } from './document_change';
+import type { ChangeEntry, NewDocumentScenario } from './document_change';
 
 /**
  * Model changes on the attribute document (tech spec §4.5): dimensions with their main item
@@ -32,6 +32,8 @@ export interface AttributeChange<T> {
   readonly change: ChangeEntry | undefined;
   /** A value guard that needs the counts of the frozen scenarios (D16). */
   readonly guard?: (counts: ValueCounts) => void;
+  /** A scenario the change creates. It starts empty, or as a copy of `copyFrom`. */
+  readonly newScenario?: NewDocumentScenario<T>;
 }
 
 export function standardDimension(

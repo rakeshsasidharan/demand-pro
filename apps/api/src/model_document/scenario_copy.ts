@@ -3,6 +3,7 @@ import type { BlobStore, LogStore } from '../event_log/log_store';
 import { CorruptLogError } from '../event_log/log_types';
 import { ScenarioReplica, type StateMachine } from '../event_log/scenario_replica';
 import { openBody, sealBody } from '../event_log/stored_format';
+import type { ChangeEntry, NewDocumentScenario } from './document_change';
 
 /** What a scenario copy carried over: non-null cells and held cells (D23). */
 export interface ScenarioCopy {
@@ -33,6 +34,38 @@ export interface ScenarioCopier {
 export interface ReusableBase {
   readonly blobKey: string;
   readonly copied: ScenarioCopy;
+}
+
+/**
+ * The base of a copied scenario, from its source at the frozen version (§15.4), for a model
+ * change in either format: the source's own base when it is at that version, which moves no
+ * data, else a fresh one under `blobKey`. Returns the change's completed result and record.
+ */
+export async function copyBase<T>(
+  copier: ScenarioCopier | undefined,
+  created: NewDocumentScenario<T>,
+  frozenAt: ReadonlyMap<string, number>,
+  blobKey: string,
+  fallback: { result: T; change: ChangeEntry },
+): Promise<{ completed: { result: T; change: ChangeEntry }; blobKey: string }> {
+  const sourceId = created.copyFrom as string;
+  const version = frozenAt.get(sourceId);
+  if (copier === undefined || version === undefined) {
+    throw new Error(
+      copier === undefined
+        ? 'copying a scenario needs a scenario copier'
+        : `scenario ${sourceId} was not frozen by this change`,
+    );
+  }
+  const reused = await copier.reuse?.(sourceId, version);
+  if (reused !== undefined) {
+    return {
+      completed: created.complete?.(reused.copied) ?? fallback,
+      blobKey: reused.blobKey,
+    };
+  }
+  const copied = await copier.copy(sourceId, version, blobKey);
+  return { completed: created.complete?.(copied) ?? fallback, blobKey };
 }
 
 /**

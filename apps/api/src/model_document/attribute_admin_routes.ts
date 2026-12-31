@@ -1,13 +1,25 @@
 import { createHash } from 'node:crypto';
 import {
+  CopyScenarioSchema,
   CreateAttributeDimensionSchema,
+  CreateAttributeMeasureSchema,
+  CreateAttributeWorksheetSchema,
+  CreateCubeSchema,
+  CreateScenarioSchema,
+  DbIdSchema,
   encodeMembers,
+  GenerateIntersectionsSchema,
   type CompactMembers,
   CreateAttributeSchema,
   CreateMainItemSchema,
   UpdateAttributeDimensionSchema,
+  UpdateAttributeMeasureSchema,
   UpdateAttributeSchema,
+  UpdateAttributeWorksheetSchema,
+  UpdateCubeSchema,
   UpdateMainItemSchema,
+  UpdateScenarioSchema,
+  UpdateTimeConfigurationSchema,
   createErrorEnvelope,
   validationErrorEnvelope,
 } from '@demandpro/domain';
@@ -34,6 +46,7 @@ export interface AttributeAdminRoutesOptions {
 }
 
 const Id = z.string().min(1);
+const IdParams = z.strictObject({ id: DbIdSchema });
 const DimensionParams = z.strictObject({ id: Id });
 const AttributeParams = z.strictObject({ id: Id, attributeId: Id });
 const MemberParams = z.strictObject({ id: Id, memberId: Id });
@@ -43,7 +56,7 @@ export type AdminHandler = (request: FastifyRequest, reply: FastifyReply) => Pro
 
 /** One admin route of the attribute model. `shared` routes have a tree twin on the same path. */
 export interface AttributeAdminRoute {
-  readonly method: 'POST' | 'PATCH' | 'DELETE' | 'GET';
+  readonly method: 'POST' | 'PATCH' | 'PUT' | 'DELETE' | 'GET';
   readonly url: string;
   readonly shared: boolean;
   readonly handler: AdminHandler;
@@ -80,8 +93,9 @@ export function adminErrorHandler(
  * The admin endpoints of tech spec §8.1 for attribute dimensions, under `/api/admin`. Every
  * mutation answers `{ data, modelVersion }`; a change blocked by D16 answers `409
  * model_constraint` with the blocking data, a rule broken by the request `422 model_invalid`, a
- * duplicate code `409 duplicate`. The dimension and member routes share their paths with the
- * tree model's (`shared`); `adminModelRoutes` picks one by the head's format.
+ * duplicate code `409 duplicate`. Every route but the attribute and main items file routes
+ * shares its path with the tree model's (`shared`); `adminModelRoutes` picks one by the head's
+ * format.
  */
 export function attributeAdminTable(
   service: AttributeModelChangeService,
@@ -181,6 +195,147 @@ export function attributeAdminTable(
       handler: async (request) => {
         const { id, memberId } = MemberParams.parse(request.params);
         return answer(await service.deleteMainItem(getActor(request), id, memberId));
+      },
+    },
+    // Time
+    {
+      method: 'PUT',
+      url: '/api/admin/time-configuration',
+      shared: true,
+      handler: async (request) => {
+        const input = UpdateTimeConfigurationSchema.parse(request.body);
+        return answer(await service.updateTimeConfiguration(getActor(request), input));
+      },
+    },
+    // Cubes and intersections (D17: combinations of main items)
+    {
+      method: 'POST',
+      url: '/api/admin/cubes',
+      shared: true,
+      handler: async (request, reply) => {
+        const input = CreateCubeSchema.parse(request.body);
+        return reply.code(201).send(answer(await service.createCube(getActor(request), input)));
+      },
+    },
+    {
+      method: 'PATCH',
+      url: '/api/admin/cubes/:id',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        const input = UpdateCubeSchema.parse(request.body);
+        return answer(await service.updateCube(getActor(request), id, input));
+      },
+    },
+    {
+      method: 'DELETE',
+      url: '/api/admin/cubes/:id',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        return answer(await service.deleteCube(getActor(request), id));
+      },
+    },
+    {
+      method: 'POST',
+      url: '/api/admin/cubes/:id/intersections::generate',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        const input = GenerateIntersectionsSchema.parse(request.body);
+        return answer(await service.generateIntersections(getActor(request), id, input));
+      },
+    },
+    // Measures
+    {
+      method: 'POST',
+      url: '/api/admin/measures',
+      shared: true,
+      handler: async (request, reply) => {
+        const input = CreateAttributeMeasureSchema.parse(request.body);
+        return reply.code(201).send(answer(await service.createMeasure(getActor(request), input)));
+      },
+    },
+    {
+      method: 'PATCH',
+      url: '/api/admin/measures/:id',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        const input = UpdateAttributeMeasureSchema.parse(request.body);
+        return answer(await service.updateMeasure(getActor(request), id, input));
+      },
+    },
+    {
+      method: 'DELETE',
+      url: '/api/admin/measures/:id',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        return answer(await service.deleteMeasure(getActor(request), id));
+      },
+    },
+    // Worksheets (D28: row attributes)
+    {
+      method: 'POST',
+      url: '/api/admin/worksheets',
+      shared: true,
+      handler: async (request, reply) => {
+        const input = CreateAttributeWorksheetSchema.parse(request.body);
+        return reply
+          .code(201)
+          .send(answer(await service.createWorksheet(getActor(request), input)));
+      },
+    },
+    {
+      method: 'PATCH',
+      url: '/api/admin/worksheets/:id',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        const input = UpdateAttributeWorksheetSchema.parse(request.body);
+        return answer(await service.updateWorksheet(getActor(request), id, input));
+      },
+    },
+    {
+      method: 'DELETE',
+      url: '/api/admin/worksheets/:id',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        return answer(await service.deleteWorksheet(getActor(request), id));
+      },
+    },
+    // Scenarios
+    {
+      method: 'POST',
+      url: '/api/admin/scenarios',
+      shared: true,
+      handler: async (request, reply) => {
+        const input = CreateScenarioSchema.parse(request.body);
+        return reply.code(201).send(answer(await service.createScenario(getActor(request), input)));
+      },
+    },
+    {
+      method: 'PATCH',
+      url: '/api/admin/scenarios/:id',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        const input = UpdateScenarioSchema.parse(request.body);
+        return answer(await service.updateScenario(getActor(request), id, input));
+      },
+    },
+    {
+      method: 'POST',
+      url: '/api/admin/scenarios/:id(\\d+)::copy',
+      shared: true,
+      handler: async (request, reply) => {
+        const { id } = IdParams.parse(request.params);
+        const input = CopyScenarioSchema.parse(request.body);
+        return reply
+          .code(201)
+          .send(answer(await service.copyScenario(getActor(request), id, input)));
       },
     },
     /** A main items file as the body (`{ csv, fileName? }`); the import job runs the same code. */
