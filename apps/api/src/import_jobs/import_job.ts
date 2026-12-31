@@ -3,7 +3,10 @@ import type { ImportReport, ImportType } from '../import';
 export type ImportJobStatus = 'pending' | 'running' | 'succeeded' | 'failed';
 
 export interface ImportJobParams {
+  /** The cube of an intersections, values or holds file. */
   readonly cubeCode?: string;
+  /** The dimension of a main items file (`items`, tech spec §5). */
+  readonly dimensionCode?: string;
 }
 
 export interface ImportJob {

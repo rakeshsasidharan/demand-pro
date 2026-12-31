@@ -14,7 +14,7 @@ import { NotFoundError } from '../model/errors';
 import type { ReadModelService } from '../read/read_service';
 import { memberAttributes, type DocumentDimension } from './document';
 import { dimensionView } from './document_change';
-import type { LoadedModel, ModelCache } from './loaded_model';
+import { treeModelOf, type LoadedModel, type ModelCache } from './loaded_model';
 import { emptyLoadedModel } from './empty_document';
 
 export interface DocumentReadServiceOptions {
@@ -169,14 +169,14 @@ export class DocumentReadService implements ReadModelService {
   private async model(atVersion: number | undefined): Promise<LoadedModel> {
     const known = atVersion === undefined ? undefined : this.keys.get(atVersion);
     if (atVersion !== undefined && known !== undefined) {
-      return this.options.cache.get(atVersion, known);
+      return treeModelOf(this.options.cache.get(atVersion, known), 'This view');
     }
     const head = await this.options.log.modelHead();
     if (head.modelKey === undefined) {
       return emptyLoadedModel(head.version);
     }
     this.remember(head.version, head.modelKey);
-    return this.options.cache.get(head.version, head.modelKey);
+    return treeModelOf(this.options.cache.get(head.version, head.modelKey), 'This view');
   }
 
   /** Builds a response once per model version and resource. */

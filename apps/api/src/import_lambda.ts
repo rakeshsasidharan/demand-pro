@@ -36,6 +36,7 @@ function runnerOf(): ImportJobRunner {
         machine: services.machine,
         spillDirectory: '/tmp',
       }),
+      attributeModel: services.attributeModels,
       store: new S3ImportObjectStore(requireEnv('IMPORTS_BUCKET')),
       log,
     });

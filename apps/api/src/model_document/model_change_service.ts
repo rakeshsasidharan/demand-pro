@@ -37,7 +37,7 @@ import * as cubes from './cube_changes';
 import * as dimensions from './dimension_changes';
 import { encodeDocument, modelDocumentKey } from './document';
 import type { ChangeEntry, DocumentChange, NewDocumentScenario } from './document_change';
-import type { LoadedModel, ModelCache } from './loaded_model';
+import { treeModelOf, type LoadedModel, type ModelCache } from './loaded_model';
 import * as measures from './measure_changes';
 import type { AggregatorRegistry } from './measure_changes';
 import * as members from './member_changes';
@@ -107,7 +107,7 @@ export class ModelChangeService implements AdminModelService {
     if (head.modelKey === undefined) {
       return emptyLoadedModel(head.version);
     }
-    return this.options.cache.get(head.version, head.modelKey);
+    return treeModelOf(this.options.cache.get(head.version, head.modelKey));
   }
 
   // Dimensions and levels

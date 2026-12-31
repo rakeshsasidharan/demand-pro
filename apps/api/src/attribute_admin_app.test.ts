@@ -1,0 +1,454 @@
+import { CSRF_HEADER, SESSION_COOKIE, signSessionToken } from '@demandpro/auth';
+import type { AttributeMembersPayload } from '@demandpro/domain';
+import type { FastifyInstance } from 'fastify';
+import { generateKeyPairSync } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import { buildApp } from './app';
+import { registerAuthorization, requireAdmin } from './auth/authorization';
+import { registerSessionAuth } from './auth/session_auth';
+import { MemoryReasonStore } from './cells/reason_store';
+import { createDocumentServices, type DocumentStores } from './document_app';
+import { memoryStores } from './document_test_support';
+import { MemoryAuditStore, MemoryBlobStore, MemoryLogStore } from './event_log/memory_stores';
+import { genesis } from './event_log/test_support';
+import { MemoryStore } from './import_jobs/test_support';
+import { ImportJobRunner } from './import_pipeline/import_job_runner';
+import { ImportPipeline } from './import_pipeline/import_pipeline';
+import { MemoryImportJobStore } from './import_pipeline/memory_job_store';
+import { decodeIndexColumn } from './model_document/attribute_document';
+import {
+  encodeAttributeDocument,
+  type AttributeModelDocument,
+  type StandardAttributeDimension,
+} from './model_document/attribute_document';
+import { convertToAttributes } from './model_document/convert_attributes';
+import { encodeDocument, modelDocumentKey } from './model_document/document';
+import { exportMainItems } from './model_document/items_import';
+import { ModelCache } from './model_document/loaded_model';
+import { buildDemoDocument } from './model_document/test_support';
+import { modelDocumentFromCsv } from './seed/csv_model';
+import { buildAttributeLoadedCube } from './attribute_cube/attribute_state';
+import { ScenarioCubesMachine } from './cube';
+import { sealBody } from './event_log/stored_format';
+import { textSource } from './import';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+/**
+ * #244 through the running API (`buildApp` over the stores, with the session and admin checks):
+ * the attribute admin routes, the `items` import job and the main items payload are served when
+ * the head model is in the attribute format, next to the tree routes on the same paths.
+ */
+
+const KEYS = (() => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  return {
+    privatePem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+    publicPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
+  };
+})();
+const ORIGIN = 'https://demandpro.example.dev';
+const ADMIN = 'admin@example.test';
+const ADMIN_HEADERS = {
+  cookie: `${SESSION_COOKIE}=${signSessionToken(KEYS.privatePem, { email: ADMIN, role: 'admin' })}`,
+  [CSRF_HEADER]: '1',
+  origin: ORIGIN,
+};
+
+interface Env {
+  readonly app: FastifyInstance;
+  readonly stores: DocumentStores & { log: MemoryLogStore; blobs: MemoryBlobStore };
+  readonly uploads: MemoryStore;
+  readonly runner: ImportJobRunner;
+}
+
+let env: Env | undefined;
+afterEach(async () => {
+  await env?.app.close();
+  env = undefined;
+});
+
+/** The stores with `document` as model version 1, each scenario from a base with `values`. */
+async function attributeStores(
+  source: AttributeModelDocument,
+  values?: ReadonlyMap<string, ReadonlyMap<string, Float64Array>>,
+): Promise<Env['stores']> {
+  const document: AttributeModelDocument = { ...source, modelVersion: 1 };
+  const log = new MemoryLogStore({ initialModelVersion: 0 });
+  const blobs = new MemoryBlobStore();
+  const modelKey = modelDocumentKey('v1');
+  const modelBytes = await encodeAttributeDocument(document);
+  await blobs.putIfAbsent(modelKey, modelBytes);
+  const machine = new ScenarioCubesMachine();
+  const entries = [];
+  for (const scenario of document.scenarios) {
+    let blobKey: string | undefined;
+    if (values !== undefined) {
+      blobKey = `bases/${scenario.id}/seed.bin`;
+      const cubes = new Map(
+        document.cubes.map((cube) => [
+          cube.id,
+          buildAttributeLoadedCube(document, cube.id, values.get(cube.id)),
+        ]),
+      );
+      await blobs.putIfAbsent(
+        blobKey,
+        sealBody(
+          machine.encode({ kind: 'attribute', document, cubes, modelBytes, catchUpCells: 0 }),
+        ),
+      );
+    }
+    entries.push({ ...genesis(scenario.id, 1, blobKey), modelKey });
+  }
+  await log.switchModel({ expectedHead: 0, nextHead: { version: 1, modelKey }, entries });
+  return {
+    log,
+    blobs,
+    audit: new MemoryAuditStore(),
+    reasons: new MemoryReasonStore(),
+    jobs: new MemoryImportJobStore(),
+  };
+}
+
+/** The app as `server.ts` builds it, with the dev admin session and the import runner. */
+async function start(stores: Env['stores']): Promise<Env> {
+  const uploads = new MemoryStore();
+  const app = buildApp(
+    {},
+    {
+      stores,
+      imports: {
+        store: uploads,
+        authorize: requireAdmin,
+        resolveUser: (request) => request.user?.email ?? request.sessionUser?.email ?? null,
+      },
+    },
+  );
+  registerSessionAuth(app, { mode: 'session', publicKeyPem: KEYS.publicPem, appOrigin: ORIGIN });
+  registerAuthorization(app);
+  await app.ready();
+  const services = createDocumentServices(stores);
+  const runner = new ImportJobRunner({
+    jobs: stores.jobs,
+    pipeline: new ImportPipeline({
+      models: services.models,
+      scenarios: services.scenarios,
+      machine: services.machine,
+    }),
+    attributeModel: services.attributeModels,
+    store: uploads,
+  });
+  env = { app, stores, uploads, runner };
+  return env;
+}
+
+async function call(
+  e: Env,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT',
+  url: string,
+  payload?: unknown,
+): Promise<{ status: number; body: Record<string, unknown> & { error?: { code: string } } }> {
+  const response = await e.app.inject({
+    method,
+    url,
+    headers: ADMIN_HEADERS,
+    ...(payload === undefined ? {} : { payload: payload as object }),
+  });
+  return {
+    status: response.statusCode,
+    body: response.body === '' ? {} : (response.json() as Record<string, never>),
+  };
+}
+
+/** Uploads a file through `POST /api/admin/imports`, runs the job as the S3 event does, reads it. */
+async function importFile(
+  e: Env,
+  request: Record<string, unknown>,
+  text: string,
+): Promise<{ status: string; report: { ok: boolean; issues: { reason: string }[] } }> {
+  const created = await call(e, 'POST', '/api/admin/imports', {
+    ...request,
+    sizeBytes: Buffer.byteLength(text),
+  });
+  expect(created.status).toBe(201);
+  const importId = created.body['importId'] as string;
+  const job = await e.stores.jobs.get(importId);
+  e.uploads.files.set(job?.s3Key as string, text);
+  await e.runner.run(importId);
+  const read = await call(e, 'GET', `/api/admin/imports/${importId}`);
+  return read.body as never;
+}
+
+const HARDWARE = fileURLToPath(
+  new URL('../../../tools/datagen/fixtures/hardware/', import.meta.url),
+);
+
+/**
+ * The hardware demo's dimensions in the attribute format: the fixture model with its levels and
+ * members imported as the seed does, then converted. Its values are not needed here.
+ */
+async function hardwareDocument(): Promise<AttributeModelDocument> {
+  const stores: DocumentStores = {
+    log: new MemoryLogStore({ initialModelVersion: 0 }),
+    blobs: new MemoryBlobStore(),
+    audit: new MemoryAuditStore(),
+    reasons: new MemoryReasonStore(),
+    jobs: new MemoryImportJobStore(),
+  };
+  const head = await stores.log.modelHead();
+  const document = { ...modelDocumentFromCsv(HARDWARE), modelVersion: head.version + 1 };
+  const modelKey = modelDocumentKey('hardware');
+  await stores.blobs.putIfAbsent(modelKey, await encodeDocument(document));
+  await stores.log.switchModel({
+    expectedHead: head.version,
+    nextHead: { version: document.modelVersion, modelKey },
+    entries: document.scenarios.map((scenario) => ({
+      ...genesis(scenario.id, 1),
+      epoch: document.modelVersion,
+      modelKey,
+    })),
+  });
+  const services = createDocumentServices(stores);
+  const pipeline = new ImportPipeline({
+    models: services.models,
+    scenarios: services.scenarios,
+    machine: services.machine,
+  });
+  const text = (file: string): Promise<string> => readFile(join(HARDWARE, file), 'utf8');
+  const report = await pipeline.importMembers(
+    {
+      levels: textSource('levels.csv', await text('levels.csv')),
+      members: textSource('members.csv', await text('members.csv')),
+    },
+    { jobId: 'hardware-members', user: 'seed' },
+  );
+  expect(report.issues).toEqual([]);
+  const loaded = await stores.log.modelHead();
+  const tree = await new ModelCache(stores.blobs).get(loaded.version, loaded.modelKey as string);
+  return convertToAttributes(tree.document).document;
+}
+
+function standard(document: AttributeModelDocument): StandardAttributeDimension[] {
+  return document.dimensions.filter(
+    (dimension): dimension is StandardAttributeDimension => dimension.kind === 'standard',
+  );
+}
+
+/** The value code of each main item for an attribute code, from the compact payload. */
+function valueCodes(payload: AttributeMembersPayload, attributeCode: string): string[] {
+  const attribute = payload.attributes.find((candidate) => candidate.code === attributeCode);
+  if (attribute === undefined) {
+    throw new Error(`no attribute ${attributeCode}`);
+  }
+  return Array.from(
+    decodeIndexColumn(attribute.valueIndex),
+    (at) => attribute.values.codes[at] as string,
+  );
+}
+
+describe('the attribute admin routes in the running API (#244)', () => {
+  it('loads the hardware demo from a main items file per dimension', async () => {
+    const hardware = await hardwareDocument();
+    const files = standard(hardware).map((dimension) => ({
+      dimension,
+      file: exportMainItems(hardware, dimension.id),
+    }));
+    // A new environment: the hardware model's time and scenarios, without its dimensions.
+    const empty: AttributeModelDocument = {
+      ...hardware,
+      dimensions: hardware.dimensions.filter((dimension) => dimension.kind === 'time'),
+      cubes: [],
+      measures: [],
+      worksheets: [],
+      legacyScopes: [],
+    };
+    const e = await start(await attributeStores(empty));
+
+    for (const { dimension, file } of files) {
+      const created = await call(e, 'POST', '/api/admin/dimensions', {
+        code: dimension.code,
+        name: dimension.name,
+        mainItemName: dimension.mainItem.name,
+      });
+      expect(created, dimension.code).toMatchObject({ status: 201 });
+      const job = await importFile(
+        e,
+        {
+          type: 'items',
+          fileName: `${dimension.code.toLowerCase()}_items.csv`,
+          dimensionCode: dimension.code,
+        },
+        file,
+      );
+      expect(job.status, dimension.code).toBe('succeeded');
+      expect(job.report.ok).toBe(true);
+
+      const id = (created.body['data'] as { id: string }).id;
+      const members = await e.app.inject({
+        method: 'GET',
+        url: `/api/dimensions/${id}/members`,
+        headers: ADMIN_HEADERS,
+      });
+      expect(members.statusCode).toBe(200);
+      expect(members.headers['etag']).toEqual(expect.any(String));
+      const payload = members.json() as AttributeMembersPayload;
+      expect(payload.codes).toEqual(dimension.mainItems.codes);
+      expect(payload.names).toEqual(dimension.mainItems.names);
+      expect(payload.attributes.map((attribute) => attribute.code)).toEqual(
+        dimension.attributes.map((attribute) => attribute.code),
+      );
+      for (const attribute of dimension.attributes) {
+        const column = dimension.mainItems.valueIndex[attribute.id] as Int32Array;
+        expect(valueCodes(payload, attribute.code)).toEqual(
+          Array.from(column, (at) => attribute.values.codes[at] as string),
+        );
+      }
+    }
+    const server = files.find(({ dimension }) => dimension.code === 'SERVER');
+    expect(server?.file).toContain('ALTOS-COMPUTING');
+  });
+
+  it('answers every D16 rule on attributes, values and main items over HTTP', async () => {
+    const document = convertToAttributes(buildDemoDocument()).document;
+    const [product] = standard(document) as [StandardAttributeDimension];
+    const cube = document.cubes[0];
+    const units = document.measures.find((measure) => measure.code === 'UNITS');
+    if (cube === undefined || units === undefined) {
+      throw new Error('the demo model has no cube');
+    }
+    // Every cell of the first intersection holds a value, so its main item has values.
+    const loaded = buildAttributeLoadedCube(document, cube.id);
+    const column = Float64Array.from(loaded.values.get(units.id) as Float64Array);
+    column.fill(5, 0, loaded.structure.weekCount);
+    const e = await start(
+      await attributeStores(document, new Map([[cube.id, new Map([[units.id, column]])]])),
+    );
+    const firstItem = cube.intersections.members[
+      document.cubes[0]?.dimensionIds.indexOf(product.id) ?? 0
+    ]?.[0] as string;
+    const used = document.worksheets[0]?.rows.find(
+      (row) => row.dimensionId === product.id && row.attributeId !== product.mainItem.attributeId,
+    );
+    const attribute = product.attributes.find((candidate) => candidate.id === used?.attributeId);
+    if (attribute === undefined) {
+      throw new Error('the demo worksheet groups by no product attribute');
+    }
+    const base = `/api/admin/dimensions/${product.id}`;
+
+    const withValues = await call(e, 'DELETE', `${base}/members/${firstItem}`);
+    expect(withValues.status).toBe(409);
+    expect(withValues.body.error?.code).toBe('model_constraint');
+
+    const inWorksheet = await call(e, 'DELETE', `${base}/attributes/${attribute.id}`);
+    expect(inWorksheet.status).toBe(409);
+    expect(inWorksheet.body.error?.code).toBe('model_constraint');
+
+    const inCube = await call(e, 'DELETE', base);
+    expect(inCube.status).toBe(409);
+    expect(inCube.body.error?.code).toBe('model_constraint');
+
+    const badValue = await call(e, 'PATCH', `${base}/members/${firstItem}`, {
+      values: { [attribute.id]: 'no-such-value' },
+    });
+    expect(badValue.status).toBe(422);
+    expect(badValue.body.error?.code).toBe('model_invalid');
+
+    const duplicate = await call(e, 'POST', `${base}/members`, {
+      code: product.mainItems.codes[0],
+      name: 'Again',
+    });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error?.code).toBe('duplicate');
+
+    const duplicateAttribute = await call(e, 'POST', `${base}/attributes`, {
+      code: attribute.code,
+      name: 'Again',
+    });
+    expect(duplicateAttribute.status).toBe(409);
+
+    // Nothing above changed the model.
+    expect((await e.stores.log.modelHead()).version).toBe(1);
+
+    // A change D16 allows goes through: a new main item, then its rename.
+    const created = await call(e, 'POST', `${base}/members`, { code: 'P-NEW', name: 'New' });
+    expect(created).toMatchObject({ status: 201, body: { modelVersion: 2 } });
+    const id = (created.body['data'] as { id: string }).id;
+    const renamed = await call(e, 'PATCH', `${base}/members/${id}`, { name: 'Renamed' });
+    expect(renamed).toMatchObject({ status: 200, body: { modelVersion: 3 } });
+    expect((await e.stores.log.modelHead()).change?.user).toBe(ADMIN);
+  });
+
+  it('answers the tree-only routes with 409 model_converted and serves the time members', async () => {
+    const document = convertToAttributes(buildDemoDocument()).document;
+    const e = await start(await attributeStores(document));
+    const [product] = standard(document) as [StandardAttributeDimension];
+    const levels = await call(e, 'POST', `/api/admin/dimensions/${product.id}/levels`, {
+      name: 'Group',
+    });
+    expect(levels.status).toBe(409);
+    expect(levels.body.error?.code).toBe('model_converted');
+    const cube = await call(e, 'POST', '/api/admin/cubes', {
+      code: 'NEW',
+      name: 'New',
+      dimensionIds: [product.id],
+    });
+    expect(cube.body.error?.code).toBe('model_converted');
+
+    const time = document.dimensions.find((dimension) => dimension.kind === 'time');
+    if (time?.kind !== 'time') {
+      throw new Error('no time dimension');
+    }
+    const members = await e.app.inject({
+      method: 'GET',
+      url: `/api/dimensions/${time.id}/members`,
+      headers: ADMIN_HEADERS,
+    });
+    expect(members.statusCode).toBe(200);
+    const body = members.json() as { modelVersion: number; members: { ids: string[] } };
+    expect(body.modelVersion).toBe(1);
+    expect(body.members.ids).toEqual(time.members.ids);
+
+    const tree = await importFile(
+      e,
+      { type: 'members', fileName: 'members.csv' },
+      'dimension_code,code,name,parent_code,level\n',
+    );
+    expect(tree.status).toBe('failed');
+    expect(tree.report.issues[0]?.reason).toMatch(/main items file/);
+  });
+
+  it('keeps the tree routes on a tree head and refuses main items files there', async () => {
+    const e = await start(await memoryStores());
+    const created = await call(e, 'POST', '/api/admin/dimensions', {
+      code: 'CHANNEL',
+      name: 'Channel',
+      levels: ['Group', 'Channel'],
+    });
+    expect(created.status).toBe(201);
+    const attribute = await call(
+      e,
+      'POST',
+      `/api/admin/dimensions/${(created.body['data'] as { id: string }).id}/attributes`,
+      {
+        code: 'X',
+        name: 'X',
+      },
+    );
+    expect(attribute.status).toBe(409);
+    expect(attribute.body.error?.code).toBe('model_not_converted');
+    const job = await importFile(
+      e,
+      { type: 'items', fileName: 'channel_items.csv', dimensionCode: 'CHANNEL' },
+      'code,name\nC1,One\n',
+    );
+    expect(job.status).toBe('failed');
+    expect(job.report.issues[0]?.reason).toMatch(/tree format/);
+    const missing = await call(e, 'POST', '/api/admin/imports', {
+      type: 'items',
+      fileName: 'x.csv',
+      sizeBytes: 10,
+    });
+    expect(missing.status).toBe(400);
+  });
+});

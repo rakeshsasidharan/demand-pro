@@ -640,8 +640,10 @@ Then:
   only the entries after the version it merged from, and the file's cells win,
   as if the import had come after the edit.
 - **Main items file** (D29), one per dimension, import type `items` with the
-  dimension in the job's `params`. It replaces the `levels` and `members`
-  files of the tree model:
+  dimension's code in the job's `params` (`dimensionCode`). It replaces the
+  `levels` and `members` files of the tree model. On a model already in the
+  attribute format, a `members` job fails and names the `items` type; on a
+  tree model, an `items` job fails until the model is converted:
 
   ```csv
   code,name,FAMILY,VENDOR,CPU
@@ -1016,7 +1018,7 @@ Errors look like `{ error: { code, message, details? } }`.
 | `POST/PATCH/DELETE /admin/dimensions[/:id]` | Dimension management (code, name, main item name) |
 | `POST/PATCH/DELETE /admin/dimensions/:id/attributes[/:aid]` | Add (code, name), rename, delete an attribute (D16: `409 model_constraint` naming the worksheets that use it) |
 | `POST/PATCH/DELETE /admin/dimensions/:id/members[/:mid]` | Main items: add (`code`, `name`, `values`), rename, change values (`values: { [attributeId]: valueId }`, each from that attribute's list, D29), delete (D16) |
-| `POST /admin/imports` (`{ type, fileName }`) | Creates an import job (`JOB#<id>`) and returns `{ importId, uploadUrl }`, a presigned S3 PUT (15-minute expiry, 500 MB max). The upload itself starts the import. Locally, `uploadUrl` is a local API endpoint. |
+| `POST /admin/imports` (`{ type, fileName }`, plus `dimensionCode` for `items`) | Creates an import job (`JOB#<id>`) and returns `{ importId, uploadUrl }`, a presigned S3 PUT (15-minute expiry, 500 MB max). The upload itself starts the import. Locally, `uploadUrl` is a local API endpoint. |
 | `GET /admin/imports/:id` | Import status and validation report |
 | `PUT /admin/time-configuration` | Time configuration, horizon, closed-through date |
 | `POST/PATCH/DELETE /admin/cubes[/:id]`, `POST /admin/cubes/:id/intersections:generate` | Cube management |
@@ -1033,6 +1035,12 @@ role }` and logs each denial and each admin decision with the user and role.
 Every admin mutation is checked against D16. A violation returns `409
 model_constraint` and lists the blocking data, for example "measure X has
 12,400 values".
+
+The dimension and main item routes serve both formats: each request goes to the
+tree or the attribute handler by the format of the head model. A route of only
+one format answers `409` on a model in the other: `model_not_converted` for an
+attribute route on a tree model, and `model_converted` for a tree route (levels,
+for example) once the model is converted.
 
 ### 8.2 Compact payloads
 
