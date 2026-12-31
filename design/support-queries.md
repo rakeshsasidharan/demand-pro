@@ -164,6 +164,14 @@ Query a dump with DuckDB:
 SELECT measure_code, count(*) AS lines FROM read_csv('dump/BASE_DEMAND_values.csv') GROUP BY ALL;
 ```
 
+The dump reads a scenario on either model (tech spec §4.6), so it works before and after an
+environment is converted, and the layout of the files is the same. On the tree model a line
+names an intersection by the codes of its leaf members; on the attribute model by the codes of
+its main items, which the conversion carried over from those leaves. A line lists the same
+cells as `POST /cells/query` on the intersection's main item path (one main item step per cube
+dimension): for an override measure the dump has the overrides only, where the API shows the
+baseline on a leaf without one.
+
 The dump reads the scenario at one log version, so every line is from the same moment, even
 while users edit. It needs a replica's worth of memory (the scenario's cubes), so run it on a
 laptop, not in a Lambda.

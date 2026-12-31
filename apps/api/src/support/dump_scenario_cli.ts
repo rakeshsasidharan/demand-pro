@@ -6,7 +6,7 @@ import { ScenarioRegistry } from '../cells/scenario_registry';
 import { ScenarioCubesMachine } from '../cube';
 import { DynamoLogStore } from '../event_log/dynamo_log_store';
 import { S3BlobStore } from '../event_log/s3_blob_store';
-import { ModelCache } from '../model_document/loaded_model';
+import { HeadDocuments } from '../model_document/loaded_model';
 import { dumpScenario, type LineSink } from './scenario_dump';
 
 function requireEnv(name: string): string {
@@ -54,11 +54,11 @@ async function main(): Promise<void> {
     tableName: requireEnv('LOG_TABLE_NAME'),
   });
   const blobs = new S3BlobStore(requireEnv('DATA_BUCKET'));
-  const head = await log.modelHead();
-  if (head.modelKey === undefined) {
+  // The head in either format (tech spec §4.6): the dump reads the tree and the attribute model.
+  const head = await new HeadDocuments(log, blobs).current();
+  if (head === undefined) {
     throw new Error('the environment has no model yet');
   }
-  const model = await new ModelCache(blobs).get(head.version, head.modelKey);
   const registry = new ScenarioRegistry(log, blobs, new ScenarioCubesMachine(), {
     maxScenarios: 1,
   });
@@ -67,7 +67,7 @@ async function main(): Promise<void> {
   const valuesSink = new FileSink(`${stem}_values.csv`);
   const holdsSink = new FileSink(`${stem}_holds.csv`);
   try {
-    const result = await dumpScenario(registry, model, values.scenario, values.cube, {
+    const result = await dumpScenario(registry, head.document, values.scenario, values.cube, {
       values: valuesSink,
       holds: holdsSink,
     });
