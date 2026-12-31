@@ -32,7 +32,7 @@ const header = (...weekCodes: string[]): string =>
 async function heldCells(harness: ImportHarness, scenarioCode: string): Promise<string[]> {
   const model = await harness.models.current();
   const sink = new Lines();
-  await dumpScenario(harness.registry, model, scenarioCode, 'DEMAND', {
+  await dumpScenario(harness.registry, model.document, scenarioCode, 'DEMAND', {
     values: new Lines(),
     holds: sink,
   });
@@ -106,10 +106,16 @@ describe('holds import (#183)', () => {
     );
     expect(await heldCells(harness, 'BASELINE')).toHaveLength(2);
     const sink = new Lines();
-    await dumpScenario(harness.registry, await harness.models.current(), 'BASELINE', 'DEMAND', {
-      values: sink,
-      holds: new Lines(),
-    });
+    await dumpScenario(
+      harness.registry,
+      (await harness.models.current()).document,
+      'BASELINE',
+      'DEMAND',
+      {
+        values: sink,
+        holds: new Lines(),
+      },
+    );
     expect(sink.lines[1]).toContain('42');
   });
 
@@ -207,7 +213,7 @@ describe('holds import (#183)', () => {
     let compared = 0;
     for (const scenario of model.document.scenarios) {
       const dump = new Lines();
-      await dumpScenario(source.registry, model, scenario.code, 'DEMAND', {
+      await dumpScenario(source.registry, model.document, scenario.code, 'DEMAND', {
         values: new Lines(),
         holds: dump,
       });
