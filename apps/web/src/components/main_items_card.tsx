@@ -60,10 +60,7 @@ import {
 } from '@/components/ui/table';
 import { zodResolver } from '@/lib/zod_resolver';
 
-/**
- * Admin table rows are 40 px (UI spec §10.3), 39 px plus the 1 px row border; the virtualiser
- * lays them out at that height.
- */
+/** Admin table rows are 40 px (UI spec §10.3); the virtualiser lays them out at that height. */
 export const MAIN_ITEM_ROW_PX = 40;
 /** The rows the table draws beyond the visible ones, so a fast scroll shows no gap. */
 const OVERSCAN = 10;
@@ -239,7 +236,7 @@ export function MainItemsCard({ dimension, mainItems }: MainItemsCardProps) {
                     return null;
                   }
                   return (
-                    <TableRow key={item.id} aria-rowindex={virtual.index + 2} className="h-9.75">
+                    <TableRow key={item.id} aria-rowindex={virtual.index + 2} className="h-10">
                       <TableCell className="py-0.5">
                         <span className="block max-w-40 truncate font-mono text-xs">
                           {item.code}
