@@ -10,6 +10,11 @@ import { z } from 'zod';
 import { ModelError } from '../model/errors';
 import type { AttributeModelChangeService } from '../model_document/attribute_change_service';
 import { serveAttributeMembers } from '../model_document/attribute_admin_routes';
+import {
+  isAttributeDocument,
+  type AttributeModelDocument,
+} from '../model_document/attribute_document';
+import { AttributeReadService } from '../model_document/attribute_read_service';
 import { RESUMING_HEADER } from '../telemetry/emf_metrics';
 import type { HealthProbe } from './health';
 import type { ReadModelService } from './read_service';
@@ -24,8 +29,9 @@ export interface ReadRoutesOptions {
   /** Runs before every read route except /health; the authentication of #39 plugs in here. */
   preHandler?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
   /**
-   * The attribute model (tech spec §4.6): with it, `GET /dimensions/:id/members` answers the
-   * main items payload of §8.2 when the head is in the attribute format.
+   * The attribute model (tech spec §4.6): with it, `GET /model`, `GET /dimensions/:id/members`,
+   * `GET /cubes/:id/intersections` and the worksheet routes answer the attribute payloads of
+   * §8.1 and §8.2 when the head is in the attribute format.
    */
   attributeModel?: Pick<AttributeModelChangeService, 'current' | 'documents'>;
 }
@@ -120,9 +126,48 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       return body === undefined ? reply : body;
     }
 
-    scoped.get('/model', async (request, reply) =>
-      answer(reply, await serve(request, reply, 'model', (at) => service.getModel(at))),
-    );
+    const { attributeModel } = options;
+    const attributeReads = new AttributeReadService();
+
+    /** The head document when it is in the attribute format, else undefined (one head read). */
+    async function attributeHead(): Promise<AttributeModelDocument | undefined> {
+      if (attributeModel === undefined) {
+        return undefined;
+      }
+      const head = await attributeModel.documents.current();
+      return head !== undefined && isAttributeDocument(head.document) ? head.document : undefined;
+    }
+
+    /**
+     * `serve` on the attribute model: the head was read already, so 304 is answered from the
+     * document's version, else the resource is built from that document.
+     */
+    async function serveAttribute<T>(
+      request: FastifyRequest,
+      reply: FastifyReply,
+      resource: string,
+      document: AttributeModelDocument,
+      read: (head: AttributeModelDocument) => T,
+    ): Promise<T | FastifyReply> {
+      reply.header('cache-control', 'private, no-cache');
+      const etag = etagFor(resource, document.modelVersion);
+      if (matchesEtag(request.headers['if-none-match'], etag)) {
+        return reply.code(304).header('etag', etag).send();
+      }
+      const body = read(document);
+      reply.header('etag', etag);
+      return body;
+    }
+
+    scoped.get('/model', async (request, reply) => {
+      const attribute = await attributeHead();
+      if (attribute !== undefined) {
+        return serveAttribute(request, reply, 'model', attribute, (head) =>
+          attributeReads.getModel(head),
+        );
+      }
+      return answer(reply, await serve(request, reply, 'model', (at) => service.getModel(at)));
+    });
 
     // Registered in code, not in the model, so the model version cannot version this response.
     scoped.get('/aggregators', (_request, reply) => {
@@ -139,7 +184,6 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       };
     });
 
-    const { attributeModel } = options;
     scoped.get('/dimensions/:id/members', async (request, reply) => {
       if (attributeModel !== undefined && (await attributeModel.documents.isAttributeHead())) {
         return serveAttributeMembers(attributeModel, request, reply);
@@ -153,6 +197,12 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
 
     scoped.get('/cubes/:id/intersections', async (request, reply) => {
       const { id } = IdParams.parse(request.params);
+      const attribute = await attributeHead();
+      if (attribute !== undefined) {
+        return serveAttribute(request, reply, `cube-${id}`, attribute, (head) =>
+          attributeReads.getIntersections(head, id),
+        );
+      }
       return answer(
         reply,
         await serve(request, reply, `cube-${id}`, (at) => service.getIntersections(id, at)),
@@ -161,12 +211,24 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
 
     // The bodies are the plain definitions; the model version travels in the ETag.
     scoped.get('/worksheets', async (request, reply) => {
+      const attribute = await attributeHead();
+      if (attribute !== undefined) {
+        return serveAttribute(request, reply, 'worksheets', attribute, (head) =>
+          attributeReads.listWorksheets(head),
+        );
+      }
       const result = await serve(request, reply, 'worksheets', (at) => service.listWorksheets(at));
       return answer(reply, result?.worksheets);
     });
 
     scoped.get('/worksheets/:id', async (request, reply) => {
       const { id } = IdParams.parse(request.params);
+      const attribute = await attributeHead();
+      if (attribute !== undefined) {
+        return serveAttribute(request, reply, `worksheet-${id}`, attribute, (head) =>
+          attributeReads.getWorksheet(head, id),
+        );
+      }
       const result = await serve(request, reply, `worksheet-${id}`, (at) =>
         service.getWorksheet(id, at),
       );
