@@ -102,3 +102,18 @@ export function translateDatabaseError(error: unknown): unknown {
       return error;
   }
 }
+
+/**
+ * The head model is in the attribute format (tech spec §4.6) and the request is one of the tree
+ * model's: `409 model_converted`. The client reloads and uses the attribute routes.
+ */
+export class ModelConvertedError extends ModelError {
+  constructor(what = 'This change') {
+    super(
+      409,
+      'model_converted',
+      `${what} is not available: the model now uses attribute dimensions; reload and try again`,
+    );
+    this.name = 'ModelConvertedError';
+  }
+}

@@ -8,6 +8,8 @@ import {
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ModelError } from '../model/errors';
+import type { AttributeModelChangeService } from '../model_document/attribute_change_service';
+import { serveAttributeMembers } from '../model_document/attribute_admin_routes';
 import { RESUMING_HEADER } from '../telemetry/emf_metrics';
 import type { HealthProbe } from './health';
 import type { ReadModelService } from './read_service';
@@ -21,6 +23,11 @@ export interface ReadRoutesOptions {
   aggregators?: AggregatorRegistry | undefined;
   /** Runs before every read route except /health; the authentication of #39 plugs in here. */
   preHandler?: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+  /**
+   * The attribute model (tech spec §4.6): with it, `GET /dimensions/:id/members` answers the
+   * main items payload of §8.2 when the head is in the attribute format.
+   */
+  attributeModel?: Pick<AttributeModelChangeService, 'current' | 'documents'>;
 }
 
 const IdParams = z.strictObject({ id: DbIdSchema });
@@ -132,7 +139,11 @@ export const readRoutes: FastifyPluginAsync<ReadRoutesOptions> = async (
       };
     });
 
+    const { attributeModel } = options;
     scoped.get('/dimensions/:id/members', async (request, reply) => {
+      if (attributeModel !== undefined && (await attributeModel.documents.isAttributeHead())) {
+        return serveAttributeMembers(attributeModel, request, reply);
+      }
       const { id } = IdParams.parse(request.params);
       return answer(
         reply,

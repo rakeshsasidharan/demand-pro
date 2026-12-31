@@ -15,10 +15,17 @@ export interface ImportJobStarter {
   run(jobId: string): Promise<unknown>;
 }
 
-export const IMPORT_TYPES: readonly ImportType[] = ['members', 'intersections', 'values', 'holds'];
+export const IMPORT_TYPES: readonly ImportType[] = [
+  'members',
+  'items',
+  'intersections',
+  'values',
+  'holds',
+];
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}\.csv$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CUBE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+const DIMENSION_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
 
 export type Authorize = (request: FastifyRequest, reply: FastifyReply) => Promise<void> | void;
 
@@ -41,6 +48,7 @@ export interface CreateImportBody {
   readonly fileName?: unknown;
   readonly sizeBytes?: unknown;
   readonly cubeCode?: unknown;
+  readonly dimensionCode?: unknown;
 }
 
 const mib = (bytes: number): number => Math.round(bytes / (1024 * 1024));
@@ -56,6 +64,7 @@ export function describeJob(job: ImportJob): Record<string, unknown> {
     status: job.status,
     fileName: job.s3Key?.split('/').pop() ?? null,
     ...(job.params.cubeCode === undefined ? {} : { cubeCode: job.params.cubeCode }),
+    ...(job.params.dimensionCode === undefined ? {} : { dimensionCode: job.params.dimensionCode }),
     report: job.report,
     createdAt: job.createdAt.toISOString(),
     startedAt: job.startedAt?.toISOString() ?? null,
@@ -98,8 +107,13 @@ function validate(body: CreateImportBody | undefined): Valid | { error: string; 
       413,
     );
   }
-  const params: { cubeCode?: string } = {};
-  if (type !== 'members') {
+  const params: { cubeCode?: string; dimensionCode?: string } = {};
+  if (type === 'items') {
+    if (typeof body.dimensionCode !== 'string' || !DIMENSION_CODE.test(body.dimensionCode)) {
+      return bad('items imports need the code of the dimension in dimensionCode');
+    }
+    params.dimensionCode = body.dimensionCode;
+  } else if (type !== 'members') {
     if (typeof body.cubeCode !== 'string' || !CUBE_CODE.test(body.cubeCode)) {
       return bad(`${type} imports need the code of the cube in cubeCode`);
     }

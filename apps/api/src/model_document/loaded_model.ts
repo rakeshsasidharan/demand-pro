@@ -1,7 +1,15 @@
-import { decodeAnyDocument } from './attribute_document';
+import { LruCache } from '../cube/lru';
+import { ModelConvertedError } from '../model/errors';
+import {
+  ATTRIBUTE_MODEL_FORMAT,
+  decodeAnyDocument,
+  isAttributeDocument,
+  type AnyModelDocument,
+  type AttributeModelDocument,
+} from './attribute_document';
 import { decodeDocument, type ModelDocument } from './document';
-import type { BlobStore } from '../event_log/log_store';
-import type { FormatPolicy } from '../event_log/stored_format';
+import type { BlobStore, LogStore } from '../event_log/log_store';
+import { UnsupportedFormatError, type FormatPolicy } from '../event_log/stored_format';
 
 /** Where one member sits in its dimension's columns. */
 export interface MemberRef {
@@ -144,6 +152,90 @@ export async function loadScenarioIds(blobs: BlobStore, key: string): Promise<st
   }
   const document = await decodeAnyDocument(`model document ${key}`, stored);
   return document.scenarios.map((scenario) => scenario.id);
+}
+
+/**
+ * The tree model a request reads, or `409 model_converted` when the head is already in the
+ * attribute format: the tree loader refuses that format, and the request is one of the tree
+ * model's routes that the attribute model does not serve.
+ */
+export async function treeModelOf(
+  loading: Promise<LoadedModel>,
+  what?: string,
+): Promise<LoadedModel> {
+  try {
+    return await loading;
+  } catch (error) {
+    if (error instanceof UnsupportedFormatError && error.found === ATTRIBUTE_MODEL_FORMAT) {
+      throw new ModelConvertedError(what);
+    }
+    throw error;
+  }
+}
+
+/** The head model document in either format, as `HeadDocuments.current` reads it. */
+export interface HeadDocument {
+  readonly version: number;
+  readonly key: string;
+  readonly document: AnyModelDocument;
+}
+
+/**
+ * The model document `MODEL/HEAD` names, in either format (tech spec §4.6), decoded once per
+ * document key. A document is immutable, so an entry never goes stale. The routes that serve
+ * both formats while environments are converted read the head's format here.
+ */
+export class HeadDocuments {
+  private readonly byKey: LruCache<string, Promise<AnyModelDocument>>;
+
+  public constructor(
+    private readonly log: LogStore,
+    private readonly blobs: BlobStore,
+    capacity = 4,
+  ) {
+    this.byKey = new LruCache(capacity);
+  }
+
+  /** The head document, or undefined when the head names none yet (an empty environment). */
+  public async current(): Promise<HeadDocument | undefined> {
+    const head = await this.log.modelHead();
+    if (head.modelKey === undefined) {
+      return undefined;
+    }
+    return { version: head.version, key: head.modelKey, document: await this.at(head.modelKey) };
+  }
+
+  /** Whether the head is in the attribute format. An empty environment is not. */
+  public async isAttributeHead(): Promise<boolean> {
+    const head = await this.current();
+    return head !== undefined && isAttributeDocument(head.document);
+  }
+
+  /** The document stored under `key`. Concurrent callers share one fetch. */
+  public at(key: string): Promise<AnyModelDocument> {
+    const cached = this.byKey.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const loading = this.blobs.get(key).then((stored) => {
+      if (stored === undefined) {
+        throw new ModelDocumentMissingError(key);
+      }
+      return decodeAnyDocument(`model document ${key}`, stored);
+    });
+    this.byKey.set(key, loading);
+    loading.catch(() => {
+      if (this.byKey.get(key) === loading) {
+        this.byKey.deleteWhere((_, candidate) => candidate === key);
+      }
+    });
+    return loading;
+  }
+
+  /** Keeps a document this instance just wrote, so the next request does not fetch it. */
+  public put(key: string, document: AttributeModelDocument): void {
+    this.byKey.set(key, Promise.resolve(document));
+  }
 }
 
 /** The object named by the log or `MODEL/HEAD` is not in the store: the stores disagree. */

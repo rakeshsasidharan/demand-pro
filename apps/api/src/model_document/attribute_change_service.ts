@@ -15,8 +15,6 @@ import { changeModel, type ModelChangeOptions } from '../event_log/model_fence';
 import { frozenCounts, type CountSource } from '../event_log/value_counts';
 import { ModelBusyError, ModelError, ModelValidationError } from '../model/errors';
 import {
-  ATTRIBUTE_MODEL_POLICY,
-  decodeAnyDocument,
   encodeAttributeDocument,
   isAttributeDocument,
   type AttributeModelDocument,
@@ -25,6 +23,7 @@ import * as changes from './attribute_changes';
 import type { AttributeChange } from './attribute_changes';
 import { modelDocumentKey } from './document';
 import { importMainItems } from './items_import';
+import { HeadDocuments } from './loaded_model';
 import {
   validateAttributeDocument,
   validateAttributeTransition,
@@ -39,6 +38,8 @@ export interface AttributeChangeServiceOptions {
   readonly newId?: () => string;
   /** How many times to try again when another change wins the head. Default 5. */
   readonly attempts?: number;
+  /** The decoded head documents; default a cache of its own over `log` and `blobs`. */
+  readonly documents?: HeadDocuments;
 }
 
 export interface Mutated<T> {
@@ -65,26 +66,24 @@ export class ModelNotConvertedError extends ModelError {
  */
 export class AttributeModelChangeService {
   private readonly newId: () => string;
+  /** The head document, shared with the routes that pick a format by it. */
+  public readonly documents: HeadDocuments;
 
   public constructor(private readonly options: AttributeChangeServiceOptions) {
     this.newId = options.newId ?? randomUUID;
+    this.documents = options.documents ?? new HeadDocuments(options.log, options.blobs);
   }
 
   /** The head document, which must be in the attribute format. */
   public async current(): Promise<{ document: AttributeModelDocument; version: number }> {
-    const head = await this.options.log.modelHead();
-    if (head.modelKey === undefined) {
+    const head = await this.documents.current();
+    if (head === undefined) {
       throw new ModelValidationError('The environment has no model yet');
     }
-    const stored = await this.options.blobs.get(head.modelKey);
-    if (stored === undefined) {
-      throw new Error(`the model document ${head.modelKey} is missing`);
-    }
-    const document = await decodeAnyDocument(head.modelKey, stored, ATTRIBUTE_MODEL_POLICY);
-    if (!isAttributeDocument(document)) {
+    if (!isAttributeDocument(head.document)) {
       throw new ModelNotConvertedError();
     }
-    return { document, version: head.version };
+    return { document: head.document, version: head.version };
   }
 
   // Dimensions
@@ -191,6 +190,7 @@ export class AttributeModelChangeService {
             validateAttributeTransition(before, next);
             validateAttributeDocument(next);
             await blobs.putIfAbsent(key, await encodeAttributeDocument(next));
+            this.documents.put(key, next);
             return computed.result;
           },
         },

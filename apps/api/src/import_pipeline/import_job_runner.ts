@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { ImportReport, ImportType } from '../import';
 import { storeSource } from '../import_jobs/store_source';
 import type { ImportObjectStore } from '../import_jobs/object_store';
+import { ModelError } from '../model/errors';
+import type { AttributeModelChangeService } from '../model_document/attribute_change_service';
+import { importItemsFile } from '../model_document/items_importer';
 import type { ImportPipeline } from './import_pipeline';
 import type { ImportJobRecord, ImportJobStore, ScenarioProgress } from './job_store';
 import { storeValuesSource } from './values_source';
@@ -13,6 +16,11 @@ export interface ImportJobRunnerOptions {
   readonly jobs: ImportJobStore;
   readonly pipeline: ImportPipeline;
   readonly store: ImportObjectStore;
+  /**
+   * The attribute model (tech spec §4.6): runs `items` imports (main items files, §5) and refuses
+   * `members` files once the head is in the attribute format. Without it, `items` jobs fail.
+   */
+  readonly attributeModel?: AttributeModelChangeService;
   /** Names a runner for the lease. Default: a fresh UUID per run. */
   readonly newOwner?: () => string;
   readonly leaseMs?: number;
@@ -139,7 +147,18 @@ export class ImportJobRunner {
       },
       ...(job.createdBy === null ? {} : { user: job.createdBy }),
     } as const;
+    const { attributeModel } = this.options;
+    if (job.type === 'items') {
+      return this.importItems(job, storeSource(store, key, name, bytes), name);
+    }
     if (job.type === 'members') {
+      if (attributeModel !== undefined && (await attributeModel.documents.isAttributeHead())) {
+        return failedReport(
+          job.type,
+          'the model uses attribute dimensions: import a main items file (type items) instead',
+          name,
+        );
+      }
       return pipeline.importMembers({ members: storeSource(store, key, name, bytes) }, request);
     }
     const cubeCode = job.params.cubeCode;
@@ -153,6 +172,39 @@ export class ImportJobRunner {
       return pipeline.importHolds(cubeCode, storeValuesSource(store, key, name, bytes), request);
     }
     return pipeline.importIntersections(cubeCode, storeSource(store, key, name, bytes), request);
+  }
+
+  /**
+   * A main items file (tech spec §5, D29) into the dimension the job names. A file with problems
+   * changes nothing and its report lists them; a refused change (D16, a model in the tree
+   * format, an unknown dimension) fails the job with the reason.
+   */
+  private async importItems(
+    job: ImportJobRecord,
+    source: ReturnType<typeof storeSource>,
+    name: string,
+  ): Promise<ImportReport> {
+    const { attributeModel } = this.options;
+    const dimensionCode = job.params.dimensionCode;
+    if (dimensionCode === undefined) {
+      return failedReport(job.type, 'the import has no dimension', name);
+    }
+    if (attributeModel === undefined) {
+      return failedReport(job.type, 'this environment does not import main items files', name);
+    }
+    try {
+      return await importItemsFile(
+        attributeModel,
+        job.createdBy ?? 'import',
+        dimensionCode,
+        source,
+      );
+    } catch (error) {
+      if (error instanceof ModelError) {
+        return failedReport(job.type, error.message, name);
+      }
+      throw error;
+    }
   }
 }
 

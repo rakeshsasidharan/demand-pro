@@ -20,17 +20,22 @@ import {
   UpdateScenarioSchema,
   UpdateTimeConfigurationSchema,
   UpdateWorksheetSchema,
-  createErrorEnvelope,
-  validationErrorEnvelope,
 } from '@demandpro/domain';
 import type {
   FastifyInstance,
   FastifyPluginAsync,
+  FastifyReply,
   FastifyRequest,
   preHandlerAsyncHookHandler,
 } from 'fastify';
 import { z } from 'zod';
-import { ModelError } from './errors';
+import type { AttributeModelChangeService } from '../model_document/attribute_change_service';
+import {
+  adminErrorHandler,
+  attributeAdminTable,
+  type AdminHandler,
+  type AttributeAdminRoute,
+} from '../model_document/attribute_admin_routes';
 import type { AdminModelService, Mutated } from './service_types';
 
 export type { AdminModelService };
@@ -41,6 +46,13 @@ export interface AdminRoutesOptions {
   getActor: (request: FastifyRequest) => string;
   /** Runs before every admin route; the admin authorization of #19 plugs in here. */
   preHandler?: preHandlerAsyncHookHandler;
+  /**
+   * The attribute model's admin changes (tech spec §4.6, D27). With it, the routes the two
+   * models share (dimensions and members) serve whichever format the head is in, and the
+   * attribute-only routes (attributes, the main items file) are registered too. A tree-only
+   * route on an attribute head answers `409 model_converted`.
+   */
+  attribute?: { readonly service: AttributeModelChangeService };
 }
 
 const IdParams = z.strictObject({ id: DbIdSchema });
@@ -61,22 +73,25 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
     app.addHook('preHandler', options.preHandler);
   }
 
-  app.setErrorHandler((error, request, reply) => {
-    if (error instanceof z.ZodError) {
-      return reply.code(400).send(validationErrorEnvelope(error));
+  app.setErrorHandler(adminErrorHandler);
+
+  const attributeRoutes: AttributeAdminRoute[] =
+    options.attribute === undefined ? [] : attributeAdminTable(options.attribute.service, getActor);
+  const sharedRoutes = new Map(
+    attributeRoutes
+      .filter((route) => route.shared)
+      .map((route) => [`${route.method} ${route.url}`, route.handler]),
+  );
+  const documents = options.attribute?.service.documents;
+  /** The tree handler, or the attribute one when the head is in the attribute format. */
+  const either = (method: AttributeAdminRoute['method'], url: string, tree: AdminHandler) => {
+    const attribute = sharedRoutes.get(`${method} ${url}`);
+    if (attribute === undefined || documents === undefined) {
+      return tree;
     }
-    if (error instanceof ModelError) {
-      return reply
-        .code(error.statusCode)
-        .send(createErrorEnvelope(error.code, error.message, error.details));
-    }
-    const status = (error as { statusCode?: number }).statusCode;
-    if (typeof status === 'number' && status >= 400 && status < 500) {
-      return reply.code(status).send(createErrorEnvelope('bad_request', (error as Error).message));
-    }
-    request.log.error({ err: error }, 'admin request failed');
-    return reply.code(500).send(createErrorEnvelope('internal_error', 'Internal server error'));
-  });
+    return async (request: FastifyRequest, res: FastifyReply): Promise<unknown> =>
+      (await documents.isAttributeHead()) ? attribute(request, res) : tree(request, res);
+  };
 
   const reply = <T>(result: Mutated<T>): { data: T; modelVersion: number } => ({
     data: result.data,
@@ -84,19 +99,28 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
   });
 
   // Dimensions and levels
-  app.post('/api/admin/dimensions', async (request, res) => {
-    const input = CreateDimensionSchema.parse(request.body);
-    return res.code(201).send(reply(await service.createDimension(getActor(request), input)));
-  });
-  app.patch('/api/admin/dimensions/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    const input = UpdateDimensionSchema.parse(request.body);
-    return reply(await service.updateDimension(getActor(request), id, input));
-  });
-  app.delete('/api/admin/dimensions/:id', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    return reply(await service.deleteDimension(getActor(request), id));
-  });
+  app.post(
+    '/api/admin/dimensions',
+    either('POST', '/api/admin/dimensions', async (request, res) => {
+      const input = CreateDimensionSchema.parse(request.body);
+      return res.code(201).send(reply(await service.createDimension(getActor(request), input)));
+    }),
+  );
+  app.patch(
+    '/api/admin/dimensions/:id',
+    either('PATCH', '/api/admin/dimensions/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      const input = UpdateDimensionSchema.parse(request.body);
+      return reply(await service.updateDimension(getActor(request), id, input));
+    }),
+  );
+  app.delete(
+    '/api/admin/dimensions/:id',
+    either('DELETE', '/api/admin/dimensions/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      return reply(await service.deleteDimension(getActor(request), id));
+    }),
+  );
   app.post('/api/admin/dimensions/:id/levels', async (request, res) => {
     const { id } = IdParams.parse(request.params);
     const input = CreateLevelSchema.parse(request.body);
@@ -118,26 +142,35 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
   });
 
   // Members
-  app.post('/api/admin/dimensions/:id/members', async (request, res) => {
-    const { id } = IdParams.parse(request.params);
-    const input = CreateMemberSchema.parse(request.body);
-    return res.code(201).send(reply(await service.createMember(getActor(request), id, input)));
-  });
+  app.post(
+    '/api/admin/dimensions/:id/members',
+    either('POST', '/api/admin/dimensions/:id/members', async (request, res) => {
+      const { id } = IdParams.parse(request.params);
+      const input = CreateMemberSchema.parse(request.body);
+      return res.code(201).send(reply(await service.createMember(getActor(request), id, input)));
+    }),
+  );
   app.post('/api/admin/dimensions/:id/members::reorder', async (request) => {
     const { id } = IdParams.parse(request.params);
     const input = ReorderMembersSchema.parse(request.body);
     return reply(await service.reorderMembers(getActor(request), id, input));
   });
-  app.patch('/api/admin/dimensions/:id/members/:memberId', async (request) => {
-    const { id, memberId } = MemberParams.parse(request.params);
-    const input = UpdateMemberSchema.parse(request.body);
-    return reply(await service.updateMember(getActor(request), id, memberId, input));
-  });
-  app.delete('/api/admin/dimensions/:id/members/:memberId', async (request) => {
-    const { id, memberId } = MemberParams.parse(request.params);
-    const { cascade } = DeleteMemberQuerySchema.parse(request.query);
-    return reply(await service.deleteMember(getActor(request), id, memberId, cascade));
-  });
+  app.patch(
+    '/api/admin/dimensions/:id/members/:memberId',
+    either('PATCH', '/api/admin/dimensions/:id/members/:memberId', async (request) => {
+      const { id, memberId } = MemberParams.parse(request.params);
+      const input = UpdateMemberSchema.parse(request.body);
+      return reply(await service.updateMember(getActor(request), id, memberId, input));
+    }),
+  );
+  app.delete(
+    '/api/admin/dimensions/:id/members/:memberId',
+    either('DELETE', '/api/admin/dimensions/:id/members/:memberId', async (request) => {
+      const { id, memberId } = MemberParams.parse(request.params);
+      const { cascade } = DeleteMemberQuerySchema.parse(request.query);
+      return reply(await service.deleteMember(getActor(request), id, memberId, cascade));
+    }),
+  );
 
   // Time
   app.put('/api/admin/time-configuration', async (request) => {
@@ -210,4 +243,9 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
     const input = CopyScenarioSchema.parse(request.body);
     return res.code(201).send(reply(await service.copyScenario(getActor(request), id, input)));
   });
+
+  // The routes only the attribute model has (attributes, the main items file).
+  for (const route of attributeRoutes.filter((candidate) => !candidate.shared)) {
+    app.route({ method: route.method, url: route.url, handler: route.handler });
+  }
 };

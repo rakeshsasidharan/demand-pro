@@ -78,6 +78,7 @@ const app = buildApp(
             scenarios: services.scenarios,
             machine: services.machine,
           }),
+          attributeModel: services.attributeModels,
           store: importStore,
           log: (message, details) => app.log.error(details, message),
         }),

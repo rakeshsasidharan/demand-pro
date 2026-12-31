@@ -27,6 +27,7 @@ import { importRoutes, type ImportRoutesOptions } from './import_jobs/import_rou
 import type { ImportJobStore } from './import_pipeline/job_store';
 import { adminModelRoutes } from './model/admin_routes';
 import { cubesCopier, DocumentReadService, ModelCache, ModelChangeService } from './model_document';
+import { AttributeModelChangeService } from './model_document/attribute_change_service';
 import { createModelHeadHealthProbe, readRoutes } from './read';
 
 /** The stores of the S3 + DynamoDB backend (design §2), however they are provided. */
@@ -59,6 +60,8 @@ export interface DocumentServices {
   readonly machine: ScenarioCubesMachine;
   readonly scenarios: ScenarioRegistry;
   readonly models: ModelChangeService;
+  /** The admin changes of a model in the attribute format (tech spec §4.5, D27). */
+  readonly attributeModels: AttributeModelChangeService;
   readonly reasons: ReasonService;
 }
 
@@ -86,7 +89,18 @@ export function createDocumentServices(
             options.aggregators?.hasCustom(name) ?? false,
         }),
   });
-  return { machine, scenarios, models, reasons: new ReasonService(stores.reasons) };
+  const attributeModels = new AttributeModelChangeService({
+    log,
+    blobs,
+    countSource: scenarioCountSource,
+  });
+  return {
+    machine,
+    scenarios,
+    models,
+    attributeModels,
+    reasons: new ReasonService(stores.reasons),
+  };
 }
 
 /**
@@ -100,7 +114,7 @@ export function registerDocumentRoutes(
   options: DocumentAppOptions = {},
 ): void {
   const { log, blobs } = stores;
-  const { scenarios, reasons, models } = createDocumentServices(stores, options);
+  const { scenarios, reasons, models, attributeModels } = createDocumentServices(stores, options);
   const logEvent = (event: string, fields: Record<string, unknown>): void => {
     if (options.log === undefined) {
       app.log.info(fields, event);
@@ -120,6 +134,7 @@ export function registerDocumentRoutes(
     service: new DocumentReadService({ log, cache: new ModelCache(blobs) }),
     aggregators: options.aggregators,
     health: createModelHeadHealthProbe(log),
+    attributeModel: attributeModels,
   });
   const registry = options.aggregators === undefined ? {} : { registry: options.aggregators };
   const attributeQueries = new AttributeCellQueryService(scenarios, options.aggregators);
@@ -161,6 +176,7 @@ export function registerDocumentRoutes(
     service: models,
     getActor: (request) => request.user?.email ?? (request.sessionUser?.email as string),
     preHandler: requireAdmin,
+    attribute: { service: attributeModels },
   });
   if (options.imports !== undefined) {
     void app.register(importRoutes, { ...options.imports, jobs: new StoreImportJobs(stores.jobs) });
