@@ -1,22 +1,22 @@
 import type {
-  CellEditRequest,
+  AttributeCellEditRequest,
   CellEditResult,
   EditRejectionReason,
   RejectedEdit,
 } from '@demandpro/domain';
-import type { DimensionIndex, MeasureRow, NodePath, TimeColumn } from '@demandpro/hierarchy';
+import type { DimensionIndex, MeasureRowOfPath, TimeColumn } from '@demandpro/hierarchy';
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { CellCache, EditedScope, OverlapIndexes } from './cell_cache';
+import type { AttributeWorksheetController } from './attribute_worksheet_controller';
+import type { CellCache, EditedScope } from './cell_cache';
 import { parseTsv, formatTsv } from './clipboard';
 import { formatEditText, parseEditText } from './edit_text';
 import type { CellAddress, CellSelection, InteractionStore } from './interaction_store';
 import { pasteTargets, rangeAddresses, rangeOf } from './range';
 import { summariseRange, type RangeStats } from './range_stats';
-import type { WorksheetController } from './worksheet_controller';
 
 /** What the editor needs from the API. */
 export interface CellEditApi {
-  cellsEdit(request: CellEditRequest): Promise<CellEditResult>;
+  cellsEdit(request: AttributeCellEditRequest): Promise<CellEditResult>;
 }
 
 /** The message of every rejection reason the server can give (tech spec §8.4). */
@@ -39,15 +39,20 @@ export const EDIT_REJECTION_MESSAGES: Readonly<Record<EditRejectionReason, strin
 /** Shown when the request itself failed (network, server error), not when an edit was refused. */
 export const EDIT_REQUEST_FAILED = 'The edit could not be saved. Check your connection and retry.';
 
-/** A row path with a member above the leaf in some dimension: its cells aggregate (UI spec §4.2). */
-export function isAggregatePath(
-  dimensions: ReadonlyMap<string, DimensionIndex>,
-  path: NodePath,
+/**
+ * Whether a measure row's cells aggregate several main items (UI spec §4.2): some dimension of the
+ * measure's cube has no main item step on the row's path, so the row spans more than one of its
+ * main items (a dimension that is not on the rows totals over all of it, D28).
+ */
+export function isAggregateRow(
+  row: Pick<MeasureRowOfPath, 'path'>,
+  cubeDimensionIds: readonly string[],
+  mainItemAttributes: ReadonlyMap<string, string>,
 ): boolean {
-  return path.some((node) => {
-    const index = dimensions.get(node.dimensionId);
-    const at = index?.idToIndex.get(node.memberId);
-    return index !== undefined && at !== undefined && index.isLeaf[at] === 0;
+  const steps = new Set(row.path.map((step) => step.attributeId));
+  return cubeDimensionIds.some((dimensionId) => {
+    const mainItem = mainItemAttributes.get(dimensionId);
+    return mainItem === undefined || !steps.has(mainItem);
   });
 }
 
@@ -115,23 +120,23 @@ function omit<T>(record: Readonly<Record<string, T>>, key: string): Record<strin
 
 interface Located {
   readonly address: CellAddress;
-  readonly row: MeasureRow;
+  readonly row: MeasureRowOfPath;
   readonly column: TimeColumn;
 }
 
 export interface CellEditorOptions {
   readonly worksheetId: string;
-  readonly controller: WorksheetController;
+  readonly controller: AttributeWorksheetController;
   readonly cache: CellCache;
   readonly interaction: InteractionStore;
   readonly api: CellEditApi;
-  /** The hierarchies the cache's overlap check needs. */
-  readonly indexes: OverlapIndexes;
+  /** The time tree the cache's overlap check needs (row paths need no index, §6.3). */
+  readonly timeIndex: DimensionIndex;
   /** Weight measure id → the measures weighted by it (tech spec §10.3). */
   readonly dependants: ReadonlyMap<string, readonly string[]>;
   readonly locale: string;
   /** A cell above the leaf on either axis (needs the confirmation of §10.4). */
-  isAggregate(row: MeasureRow, column: TimeColumn): boolean;
+  isAggregate(row: MeasureRowOfPath, column: TimeColumn): boolean;
 }
 
 /**
@@ -153,7 +158,8 @@ export class CellEditor {
   /** Saves run one after the other, so each edit's expected value is the previous one's result. */
   private queue: Promise<void> = Promise.resolve();
   private index:
-    { model: unknown; rows: Map<string, MeasureRow>; columns: Map<string, TimeColumn> } | undefined;
+    | { model: unknown; rows: Map<string, MeasureRowOfPath>; columns: Map<string, TimeColumn> }
+    | undefined;
 
   constructor(private readonly options: CellEditorOptions) {}
 
@@ -161,7 +167,7 @@ export class CellEditor {
   private locate(address: CellAddress): Located | undefined {
     const model = this.options.controller.getViewModel();
     if (this.index?.model !== model) {
-      const rows = new Map<string, MeasureRow>();
+      const rows = new Map<string, MeasureRowOfPath>();
       for (const row of model.rows) {
         if (row.kind === 'measure') {
           rows.set(row.key, row);
@@ -179,12 +185,11 @@ export class CellEditor {
   }
 
   private cached(located: Located) {
-    const { scenarioId, slicers } = this.options.controller.getViewModel();
+    const { scenarioId } = this.options.controller.getViewModel();
     return scenarioId === undefined
       ? undefined
       : this.options.cache.getCell(
           scenarioId,
-          slicers,
           located.row.path,
           located.row.measureId,
           located.column.periodId,
@@ -258,7 +263,7 @@ export class CellEditor {
 
   /**
    * The values of a selection as rows of cells, top to bottom and left to right: `undefined` for
-   * a cell that is not loaded yet. Member rows have no values and are not in it.
+   * a cell that is not loaded yet. Group rows have no values and are not in it.
    */
   private selectedValues(selection: CellSelection | undefined): (number | null | undefined)[][] {
     const model = this.options.controller.getViewModel();
@@ -383,7 +388,7 @@ export class CellEditor {
         result = await this.options.api.cellsEdit({
           scenarioId,
           worksheetId: this.options.worksheetId,
-          edits: items as CellEditRequest['edits'],
+          edits: items as AttributeCellEditRequest['edits'],
         });
       } catch {
         // Later chunks depend on this one's result, so none of them is sent.
@@ -406,7 +411,7 @@ export class CellEditor {
           if (scope !== undefined) {
             this.options.cache.invalidateOverlapping(
               scope,
-              this.options.indexes,
+              this.options.timeIndex,
               this.options.dependants,
             );
           }
@@ -518,22 +523,18 @@ export class CellEditor {
     });
   }
 
-  /** One edit of a request: the cell's members, measure and period, the new value and the expected one. */
+  /** One edit of a request: the cell's row path, measure and period, the new value and the expected one. */
   private editItem(
     located: Located,
     value: number | null,
     expectedValue: number | null,
-  ): CellEditRequest['edits'][number] | undefined {
-    const { scenarioId, slicers } = this.options.controller.getViewModel();
+  ): AttributeCellEditRequest['edits'][number] | undefined {
+    const { scenarioId } = this.options.controller.getViewModel();
     if (scenarioId === undefined) {
       return undefined;
     }
-    const members = {
-      ...slicers,
-      ...Object.fromEntries(located.row.path.map((node) => [node.dimensionId, node.memberId])),
-    };
     return {
-      members,
+      path: [...located.row.path],
       measureId: located.row.measureId,
       periodId: located.column.periodId,
       value,
@@ -546,7 +547,7 @@ export class CellEditor {
     value: number | null,
     expectedValue: number | null,
     dryRun: boolean,
-  ): CellEditRequest | undefined {
+  ): AttributeCellEditRequest | undefined {
     const { scenarioId } = this.options.controller.getViewModel();
     const edit = this.editItem(located, value, expectedValue);
     if (scenarioId === undefined || edit === undefined) {
@@ -562,19 +563,14 @@ export class CellEditor {
 
   /** The scope a saved edit changed, for dropping the cached cells it can have changed. */
   private editedScope(located: Located): EditedScope | undefined {
-    const { scenarioId, slicers } = this.options.controller.getViewModel();
+    const { scenarioId } = this.options.controller.getViewModel();
     return scenarioId === undefined
       ? undefined
       : {
           scenarioId,
           measureId: located.row.measureId,
           periodId: located.column.periodId,
-          members: {
-            ...slicers,
-            ...Object.fromEntries(
-              located.row.path.map((node) => [node.dimensionId, node.memberId]),
-            ),
-          },
+          path: located.row.path,
         };
   }
 
@@ -626,7 +622,7 @@ export class CellEditor {
         await this.options.cache.acknowledgeEdit(edited.scenarioId, attempt.result.versions);
         this.options.cache.invalidateOverlapping(
           edited,
-          this.options.indexes,
+          this.options.timeIndex,
           this.options.dependants,
         );
         await this.options.cache.idle();

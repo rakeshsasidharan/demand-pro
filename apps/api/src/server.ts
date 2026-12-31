@@ -51,6 +51,8 @@ if (process.env['DEMANDPRO_SEED'] !== 'off') {
     directory:
       process.env['DEMANDPRO_SEED_DIR'] ??
       fileURLToPath(new URL('../../../tools/datagen/fixtures/small/', import.meta.url)),
+    // The worksheet page reads attribute-format models only (#232).
+    attributes: true,
   });
   console.log(
     summary.seeded

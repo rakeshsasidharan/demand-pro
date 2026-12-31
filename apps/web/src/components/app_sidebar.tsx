@@ -51,8 +51,8 @@ export function AppSidebar({ onSignOut }: AppSidebarProps) {
     retry: false,
   });
   const worksheets = useQuery({
-    queryKey: ['worksheets'],
-    queryFn: ({ signal }) => endpoints.worksheets(signal),
+    queryKey: ['worksheets', 'any'],
+    queryFn: ({ signal }) => endpoints.anyWorksheets(signal),
   });
 
   const names = new Map((worksheets.data ?? []).map((worksheet) => [worksheet.id, worksheet.name]));

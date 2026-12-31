@@ -8,6 +8,7 @@ import {
   PRODUCT_MEMBERS,
   TIME_ID,
   TIME_MEMBERS,
+  TREE_MODEL,
   WORKSHEET_FIXTURE,
   answerCells,
 } from './worksheet/api_fixtures';
@@ -78,8 +79,21 @@ describe('routing', () => {
       await screen.findByRole('rowheader', { name: /^Laptops, Product Category/ }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole('gridcell', { name: 'Units for Laptops, Q1 2026: 200, editable' }),
+      await screen.findByRole('gridcell', { name: 'Units for Laptops, Q1 2026: 300, editable' }),
     ).toBeInTheDocument();
+  });
+
+  it('says a worksheet of a tree-format model cannot open yet', async () => {
+    renderApp({
+      route: '/worksheets/7',
+      routes: {
+        ...SESSION(PLANNER),
+        'GET /api/worksheets/7': json(WORKSHEET),
+        'GET /api/model': json(TREE_MODEL),
+      },
+    });
+    expect(await screen.findByText('This worksheet cannot open yet')).toBeInTheDocument();
+    expect(screen.queryByRole('grid')).not.toBeInTheDocument();
   });
 
   it('shows an error with Retry when the worksheet data cannot be loaded', async () => {

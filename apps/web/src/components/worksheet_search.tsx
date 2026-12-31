@@ -1,4 +1,5 @@
-import { pathKey, type NodePath, type SearchResult } from '@demandpro/hierarchy';
+import type { RowPath } from '@demandpro/domain';
+import { rowPathKey } from '@demandpro/hierarchy';
 import { ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
@@ -6,13 +7,16 @@ import { Button } from '@/components/ui/button';
 import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Kbd } from '@/components/ui/kbd';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import type { WorksheetController } from '../worksheet/worksheet_controller';
-import type { WorksheetStore } from '../worksheet/worksheet_store';
+import type {
+  AttributeSearchResult,
+  AttributeWorksheetController,
+} from '../worksheet/attribute_worksheet_controller';
+import type { AttributeWorksheetStore } from '../worksheet/attribute_worksheet_store';
 
 /** Matches listed at most; the count says when there are more. */
 export const SEARCH_LIMIT = 500;
 
-const NO_RESULT: SearchResult = { matches: [], truncated: false };
+const NO_RESULT: AttributeSearchResult = { matches: [], truncated: false };
 
 /** True on Apple platforms, where the shortcut is ⌘F rather than Ctrl+F. */
 function isApple(): boolean {
@@ -20,14 +24,14 @@ function isApple(): boolean {
 }
 
 export interface WorksheetSearchProps {
-  readonly controller: WorksheetController;
-  readonly store: WorksheetStore;
+  readonly controller: AttributeWorksheetController;
+  readonly store: AttributeWorksheetStore;
 }
 
 /**
- * Member search (tech spec §9.5, §10.7; UI spec §4.1): a `Command` in a `Popover`, opened with
- * Ctrl/Cmd+F. It lists every row where a matching member appears, within the slicers and
- * filters, and says "n of N". Previous and Next reveal a match, scroll to it and highlight it
+ * Search over the row values (tech spec §9.5, §10.7; UI spec §4.1): a `Command` in a `Popover`,
+ * opened with Ctrl/Cmd+F. It lists every row where a matching value of a row attribute appears,
+ * within the filter, and says "n of N". Previous and Next reveal a match, scroll to it and highlight it
  * while the search stays open; choosing a match goes there, closes the search and focuses the
  * row. Closing the search after Previous or Next also focuses the current match.
  */
@@ -35,21 +39,19 @@ export function WorksheetSearch({ controller, store }: WorksheetSearchProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  // The matches depend on the slicers and filters as well as the text.
-  const slicers = useStore(store, (state) => state.slicers);
-  const filters = useStore(store, (state) => state.filters);
+  // The matches depend on the filter as well as the text.
+  const filter = useStore(store, (state) => state.filter);
   // Nothing is searched while the search is closed.
   const result = useMemo(() => {
-    void slicers;
-    void filters;
+    void filter;
     return open ? controller.search(deferredQuery, SEARCH_LIMIT) : NO_RESULT;
-  }, [controller, open, deferredQuery, slicers, filters]);
+  }, [controller, open, deferredQuery, filter]);
   // The position in the matches it was set for; new matches start the count again.
   const [position, setPosition] = useState<{ result: typeof result; index: number }>();
   const current = position?.result === result ? position.index : undefined;
   const setCurrent = (index: number) => setPosition({ result, index });
   // The match shown last by Previous or Next, or chosen; focused when the search closes.
-  const shown = useRef<NodePath | undefined>(undefined);
+  const shown = useRef<RowPath | undefined>(undefined);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Ctrl/Cmd+F opens the search instead of the browser's find (§10.7).
@@ -67,7 +69,7 @@ export function WorksheetSearch({ controller, store }: WorksheetSearchProps) {
 
   const matches = result.matches;
   const total = matches.length;
-  const keys = useMemo(() => matches.map((path) => pathKey(path)), [matches]);
+  const keys = useMemo(() => matches.map((path) => rowPathKey(path)), [matches]);
   // The highlighted item: the user's (arrow keys, pointer) while it is listed, else the current
   // match, else the first, so Enter always has a match to go to.
   const [highlight, setHighlight] = useState('');
@@ -78,7 +80,7 @@ export function WorksheetSearch({ controller, store }: WorksheetSearchProps) {
     }
     const next =
       current === undefined ? (delta === 1 ? 0 : total - 1) : (current + delta + total) % total;
-    const path = matches[next] as NodePath;
+    const path = matches[next] as RowPath;
     setCurrent(next);
     setHighlight(keys[next] ?? '');
     shown.current = path;
@@ -133,7 +135,7 @@ export function WorksheetSearch({ controller, store }: WorksheetSearchProps) {
       >
         <Command
           shouldFilter={false}
-          label="Search members"
+          label="Search rows"
           loop
           value={highlighted}
           onValueChange={setHighlight}
@@ -148,7 +150,7 @@ export function WorksheetSearch({ controller, store }: WorksheetSearchProps) {
                 controller.clearMatch();
               }
             }}
-            placeholder="Search members by name or code"
+            placeholder="Search row values by name or code"
             onKeyDown={(event) => {
               // F3 and Shift+F3 step through the matches, as in a browser's find.
               if (event.key === 'F3') {
@@ -209,8 +211,8 @@ function SearchMatch({
   onSelect,
 }: {
   value: string;
-  controller: WorksheetController;
-  path: NodePath;
+  controller: AttributeWorksheetController;
+  path: RowPath;
   current: boolean;
   onSelect: () => void;
 }) {

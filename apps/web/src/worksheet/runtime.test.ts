@@ -2,7 +2,9 @@ import { encodeMembers } from '@demandpro/domain';
 import { buildDimensionIndex } from '@demandpro/hierarchy';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CATEGORY_ID,
   INTERSECTIONS,
+  ITEM_ID,
   MODEL,
   PRODUCT_ID,
   PRODUCT_MEMBERS,
@@ -11,18 +13,21 @@ import {
   WORKSHEET_FIXTURE,
   answerCells,
 } from './api_fixtures';
-import { createWorksheetRuntime, toolbarOptions, worksheetDataNeeds } from './runtime';
-import { LOCATION, PRODUCT, TIME } from './test_support';
-import { createMemoryStorage, viewStateKey } from './storage';
+import {
+  createWorksheetRuntime,
+  firstVisibleTimeDepth,
+  timeDepthOptions,
+  worksheetDataNeeds,
+} from './runtime';
+import { attributeViewStateKey, createMemoryStorage } from './storage';
+import { TIME } from './test_support';
 
 function build(overrides: Partial<Parameters<typeof createWorksheetRuntime>[0]> = {}) {
   return createWorksheetRuntime({
     worksheet: WORKSHEET_FIXTURE,
     model: MODEL,
-    members: new Map([
-      [PRODUCT_ID, PRODUCT_MEMBERS],
-      [TIME_ID, TIME_MEMBERS],
-    ]),
+    members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]),
+    time: TIME_MEMBERS,
     intersections: new Map([['cube-demand', INTERSECTIONS]]),
     fetcher: {
       cellsQuery: vi.fn((query) => Promise.resolve(answerCells(query))),
@@ -33,11 +38,69 @@ function build(overrides: Partial<Parameters<typeof createWorksheetRuntime>[0]> 
   });
 }
 
+const storageKey = attributeViewStateKey(WORKSHEET_FIXTURE.id, WORKSHEET_FIXTURE.rows);
+
 describe('worksheetDataNeeds', () => {
-  it('lists the dimensions of the worksheet and its cubes plus time, and the cubes of its measures', () => {
-    const needs = worksheetDataNeeds(WORKSHEET_FIXTURE, MODEL);
-    expect(needs.dimensionIds.sort()).toEqual([PRODUCT_ID, TIME_ID]);
-    expect(needs.cubeIds).toEqual(['cube-demand']);
+  it('lists the standard dimensions of the rows and cubes, the cubes of the measures, and time', () => {
+    expect(worksheetDataNeeds(WORKSHEET_FIXTURE, MODEL)).toEqual({
+      dimensionIds: [PRODUCT_ID],
+      cubeIds: ['cube-demand'],
+      timeId: TIME_ID,
+    });
+  });
+
+  it('adds a cube dimension that is not a row, and has no time id without a time dimension', () => {
+    const model = {
+      ...MODEL,
+      dimensions: MODEL.dimensions.filter((dimension) => dimension.kind !== 'time'),
+      cubes: [{ ...MODEL.cubes[0]!, dimensionIds: [PRODUCT_ID, 'dim-location'] }],
+    };
+    expect(worksheetDataNeeds(WORKSHEET_FIXTURE, model)).toEqual({
+      dimensionIds: [PRODUCT_ID, 'dim-location'],
+      cubeIds: ['cube-demand'],
+      timeId: undefined,
+    });
+  });
+});
+
+describe('time depths', () => {
+  it('starts at the years, whether or not the tree has an All root above them', () => {
+    const attributeTime = buildDimensionIndex(TIME_MEMBERS.members);
+    expect(firstVisibleTimeDepth(attributeTime)).toBe(0);
+    expect(timeDepthOptions(attributeTime)).toEqual([
+      { depth: 0, label: 'Year' },
+      { depth: 1, label: 'Quarter' },
+    ]);
+    // The test tree has a root All at level 0 above 2025.
+    expect(firstVisibleTimeDepth(TIME)).toBe(1);
+    expect(timeDepthOptions(TIME).map((option) => option.label)).toEqual([
+      'Year',
+      'Quarter',
+      'Month',
+    ]);
+  });
+
+  it('numbers the levels past the four the time dimension has', () => {
+    const deep = buildDimensionIndex(
+      encodeMembers(
+        ['a', 'b', 'c', 'd', 'e'].map((id, at, all) => ({
+          id,
+          code: id.toUpperCase(),
+          name: id,
+          ...(at === 0 ? {} : { parentId: all[at - 1] }),
+          levelIndex: at + 1,
+          sortOrder: at,
+          isLeaf: at === all.length - 1,
+        })),
+      ),
+    );
+    expect(timeDepthOptions(deep).map((option) => option.label)).toEqual([
+      'Year',
+      'Quarter',
+      'Month',
+      'Week',
+      'Level 5',
+    ]);
   });
 });
 
@@ -45,26 +108,53 @@ describe('createWorksheetRuntime', () => {
   it('builds a controller whose rows and columns come from the loaded model', () => {
     const runtime = build();
     const model = runtime.controller.getViewModel();
-    // The root "All" belongs to no level; the API numbers the levels below it from 1.
-    expect(model.rows[0]).toMatchObject({ kind: 'member', memberId: 'p-all', levelName: '' });
-    expect(model.rows.some((row) => row.kind === 'measure')).toBe(true);
+    // All, then each category collapsed with its measure under it: no extra All row per group.
+    expect(model.rows.map((row) => [row.kind, row.key])).toEqual([
+      ['group', ''],
+      ['group', `${CATEGORY_ID}:c-laptops`],
+      ['measure', `${CATEGORY_ID}:c-laptops#m-units`],
+      ['group', `${CATEGORY_ID}:c-desktops`],
+      ['measure', `${CATEGORY_ID}:c-desktops#m-units`],
+    ]);
+    expect(model.rows[1]).toMatchObject({ label: 'Laptops', attributeName: 'Category' });
     expect(model.columns.map((column) => column.periodId)).toEqual(['q1', 'q2']);
-    expect(runtime.measures.get('m-units')?.name).toBe('Units');
+    expect(model.rowAttributes.map((row) => row.name)).toEqual(['Category', 'Item']);
+    expect(runtime.measures.get('m-units')).toMatchObject({
+      name: 'Units',
+      dimensionIds: [PRODUCT_ID],
+    });
     expect(runtime.dimensionNames[PRODUCT_ID]).toBe('Product');
     runtime.dispose();
   });
 
-  it('names each row by its own level, from API-shaped members (#163)', () => {
+  it('names each item row by the main item, and each group row by its attribute', () => {
     const runtime = build();
     runtime.controller.expandAllRows();
-    const levelOf = (memberId: string) =>
-      runtime.controller
-        .getViewModel()
-        .rows.find((row) => row.kind === 'member' && row.memberId === memberId);
-    expect(levelOf('p-all')).toMatchObject({ levelName: '' });
-    expect(levelOf('p-laptops')).toMatchObject({ levelName: 'Category' });
-    expect(levelOf('p-desktops')).toMatchObject({ levelName: 'Category' });
-    expect(levelOf('p-a')).toMatchObject({ levelName: 'Item' });
+    const rows = runtime.controller.getViewModel().rows;
+    const item = rows.find((row) => row.kind === 'group' && row.valueId === 'p-a');
+    expect(item).toMatchObject({ label: 'Laptop A', attributeName: 'Item', level: 2 });
+    expect(item?.path).toEqual([
+      { attributeId: CATEGORY_ID, valueId: 'c-laptops' },
+      { attributeId: ITEM_ID, valueId: 'p-a' },
+    ]);
+    runtime.dispose();
+  });
+
+  it('offers the toolbar its time depths, active scenarios and dimension names', () => {
+    const runtime = build();
+    expect(runtime.toolbar).toEqual({
+      timeDepths: [
+        { depth: 0, label: 'Year' },
+        { depth: 1, label: 'Quarter' },
+      ],
+      scenarios: [{ id: 's-plan', name: 'Plan' }],
+      dimensionNames: { [TIME_ID]: 'Time', [PRODUCT_ID]: 'Product' },
+    });
+    expect(runtime.controller.rowDepthOptions().map((option) => option.label)).toEqual([
+      'All',
+      'Category',
+      'Item',
+    ]);
     runtime.dispose();
   });
 
@@ -73,183 +163,34 @@ describe('createWorksheetRuntime', () => {
     const stored = createMemoryStorage();
     const first = build({ storage: stored });
     first.store.getState().setScenario('s-plan');
-    expect(stored.getItem(viewStateKey(WORKSHEET_FIXTURE.id))).toContain('s-plan');
+    expect(stored.getItem(storageKey)).toContain('s-plan');
     // An archived scenario in storage is replaced by the default.
     const archived = createMemoryStorage({
-      [viewStateKey(WORKSHEET_FIXTURE.id)]: stored
-        .getItem(viewStateKey(WORKSHEET_FIXTURE.id))!
-        .replace('s-plan', 's-old'),
+      [storageKey]: stored.getItem(storageKey)!.replace('s-plan', 's-old'),
     });
     expect(build({ storage: archived }).store.getState().scenarioId).toBe('s-plan');
   });
 
-  it('fetches the cells of a viewport through the cache', async () => {
+  it('fetches the cells of a viewport through the cache, by row path', async () => {
     vi.useFakeTimers();
     const cellsQuery = vi.fn((query) => Promise.resolve(answerCells(query)));
     const runtime = build({ fetcher: { cellsQuery, versions: vi.fn() } });
     runtime.controller.setViewport({ firstRow: 0, lastRow: 5, firstColumn: 0, lastColumn: 1 });
     await vi.advanceTimersByTimeAsync(50);
     expect(cellsQuery).toHaveBeenCalled();
+    expect(cellsQuery.mock.calls[0]?.[0].rows).toEqual([
+      { path: [{ attributeId: CATEGORY_ID, valueId: 'c-laptops' }] },
+      { path: [{ attributeId: CATEGORY_ID, valueId: 'c-desktops' }] },
+    ]);
     expect(runtime.cache.size).toBeGreaterThan(0);
     vi.useRealTimers();
     runtime.dispose();
   });
 
-  it('refuses a model without a time dimension or without its members', () => {
-    expect(() =>
-      build({ model: { ...MODEL, dimensions: MODEL.dimensions.filter((d) => d.kind !== 'time') } }),
-    ).toThrow('time dimension');
-    expect(() => build({ members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]) })).toThrow('members');
-  });
-});
-
-describe('toolbarOptions', () => {
-  it('offers a depth per row level and per time level below the hidden root', () => {
-    const runtime = build();
-    expect(runtime.toolbar.rowDepths).toEqual([
-      {
-        dimensionId: PRODUCT_ID,
-        name: 'Product',
-        options: [
-          { depth: 0, label: 'All products' },
-          { depth: 1, label: 'Category' },
-          { depth: 2, label: 'Item' },
-        ],
-      },
-    ]);
-    // The fixture's time tree stops at quarters: All → 2026 → Q1, Q2.
-    expect(runtime.toolbar.timeDepths).toEqual([
-      { depth: 0, label: 'Year' },
-      { depth: 1, label: 'Quarter' },
-    ]);
-    expect(runtime.toolbar.slicers).toEqual([]);
+  it('has an editor only with an edit API', () => {
+    expect(build().editor).toBeUndefined();
+    const runtime = build({ editApi: { cellsEdit: vi.fn() } });
+    expect(runtime.editor).toBeDefined();
     runtime.dispose();
-  });
-
-  it('lists only the active scenarios', () => {
-    const runtime = build();
-    expect(runtime.toolbar.scenarios).toEqual([{ id: 's-plan', name: 'Plan' }]);
-    runtime.dispose();
-  });
-
-  it('lists the members of each slicer below its root, with All as the default choice', () => {
-    const model = {
-      ...MODEL,
-      dimensions: [
-        ...MODEL.dimensions,
-        {
-          id: 'location',
-          code: 'LOCATION',
-          name: 'Location',
-          kind: 'standard' as const,
-          levels: [
-            { id: 'lvl-region', name: 'Region', depth: 0 },
-            { id: 'lvl-site', name: 'Site', depth: 1 },
-          ],
-        },
-      ],
-    };
-    const options = toolbarOptions(
-      { ...WORKSHEET_FIXTURE, rowDimensionIds: ['product'], slicerDimensionIds: ['location'] },
-      model,
-      new Map([
-        ['product', PRODUCT],
-        ['location', LOCATION],
-      ]),
-      TIME,
-    );
-    expect(options.slicers).toEqual([
-      {
-        dimensionId: 'location',
-        name: 'Location',
-        allLabel: 'All locations',
-        members: [
-          { id: 'east', name: 'East', code: 'EAST', depth: 0, path: '' },
-          { id: 'x', name: 'Site X', code: 'X', depth: 1, path: 'East' },
-          { id: 'y', name: 'Site Y', code: 'Y', depth: 1, path: 'East' },
-          { id: 'west', name: 'West', code: 'WEST', depth: 0, path: '' },
-          { id: 'z', name: 'Site Z', code: 'Z', depth: 1, path: 'West' },
-        ],
-      },
-    ]);
-    // A dimension the model does not describe falls back to numbered levels.
-    expect(options.rowDepths[0]?.options).toEqual([
-      { depth: 0, label: 'All products' },
-      { depth: 1, label: 'Level 1' },
-      { depth: 2, label: 'Level 2' },
-    ]);
-    expect(options.rowDepths[0]?.name).toBe('product');
-    expect(options.timeDepths.map((option) => option.label)).toEqual(['Year', 'Quarter', 'Month']);
-  });
-
-  it('offers a filter per row dimension: its levels, members and attribute values', () => {
-    const tagged = buildDimensionIndex(
-      encodeMembers([
-        { id: 'all', code: 'ALL', name: 'All', levelIndex: 0, sortOrder: 0, isLeaf: false },
-        ...[
-          ['east', 'East', { zone: 'EU' }],
-          ['west', 'West', { zone: 'US', size: 2 }],
-          ['north', 'North', { zone: 'EU', size: 10, note: null }],
-        ].map(([id, name, attributes], i) => ({
-          id: id as string,
-          code: (id as string).toUpperCase(),
-          name: name as string,
-          parentId: 'all',
-          levelIndex: 1,
-          sortOrder: i,
-          isLeaf: false,
-          attributes: attributes as Record<string, string | number | null>,
-        })),
-        {
-          id: 'x',
-          code: 'X',
-          name: 'Site X',
-          parentId: 'east',
-          levelIndex: 2,
-          sortOrder: 0,
-          isLeaf: true,
-        },
-      ]),
-    );
-    const model = {
-      ...MODEL,
-      dimensions: [
-        ...MODEL.dimensions,
-        {
-          id: 'location',
-          code: 'LOCATION',
-          name: 'Location',
-          kind: 'standard' as const,
-          levels: [
-            { id: 'lvl-region', name: 'Region', depth: 0 },
-            { id: 'lvl-site', name: 'Site', depth: 1 },
-          ],
-        },
-      ],
-    };
-    const options = toolbarOptions(
-      { ...WORKSHEET_FIXTURE, rowDimensionIds: ['location'], slicerDimensionIds: [] },
-      model,
-      new Map([['location', tagged]]),
-      TIME,
-    );
-    expect(options.filters).toHaveLength(1);
-    const [filter] = options.filters;
-    expect(filter?.name).toBe('Location');
-    expect(filter?.levels).toEqual([
-      { depth: 0, label: 'Region' },
-      { depth: 1, label: 'Site' },
-    ]);
-    expect(filter?.members.map((member) => [member.id, member.depth, member.path])).toEqual([
-      ['east', 0, ''],
-      ['x', 1, 'East'],
-      ['west', 0, ''],
-      ['north', 0, ''],
-    ]);
-    // Distinct non-null values, numbers in numeric order; attributes by name.
-    expect(filter?.attributes).toEqual([
-      { name: 'size', values: [2, 10] },
-      { name: 'zone', values: ['EU', 'US'] },
-    ]);
   });
 });

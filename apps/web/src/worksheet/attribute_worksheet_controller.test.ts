@@ -8,7 +8,7 @@ import { createAttributeWorksheetStore } from './attribute_worksheet_store';
 import { createInteractionStore } from './interaction_store';
 import { TIME } from './test_support';
 import { attributeViewStateKey, createMemoryStorage } from './storage';
-import { OVERSCAN_ROWS, VIEWPORT_DEBOUNCE_MS } from './worksheet_controller';
+import { OVERSCAN_ROWS, VIEWPORT_DEBOUNCE_MS } from './attribute_worksheet_controller';
 
 /** Each row as `indent label [attribute]` or `indent  measure`. */
 function render(rows: readonly ProjectedRowOfPath[]): string[] {

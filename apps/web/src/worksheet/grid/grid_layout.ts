@@ -6,9 +6,9 @@ export const ROW_HEIGHT = 28;
 export const HEADER_HEIGHT = 28;
 export const COLUMN_WIDTH = 96;
 export const TREE_COLUMN_WIDTH = 320;
-/** Indentation per dimension depth in the tree column (UI spec §4.2). */
+/** Indentation per row level in the tree column (UI spec §4.2). */
 export const INDENT_PX = 16;
-/** Space the chevron button takes in front of a member name (size-6 plus gap-1). */
+/** Space the chevron button takes in front of a row label (size-6 plus gap-1). */
 export const CHEVRON_SLOT_PX = 28;
 
 /** The inclusive column range a header cell covers. */
@@ -54,16 +54,17 @@ export function headerCellName(cell: HeaderCell, expandable: boolean): string {
   return `${cell.label}, ${cell.kind === 'group' ? 'expanded' : 'collapsed'}`;
 }
 
-/** The accessible name of a member row (tech spec §10.8). */
-export function memberRowName(
-  member: string,
-  dimension: string,
-  level: string,
+/**
+ * The accessible name of a group row (tech spec §10.8): "{label}, {dimension} {attribute},
+ * expanded". The All row belongs to no attribute, so it reads "All, expanded".
+ */
+export function groupRowName(
+  label: string,
+  where: { readonly dimension: string; readonly attribute: string } | undefined,
   state: 'expanded' | 'collapsed' | undefined,
 ): string {
-  // The root "All" belongs to no level, so its name has the dimension alone.
-  const where = level === '' ? dimension : `${dimension} ${level}`;
-  return `${member}, ${where}${state === undefined ? '' : `, ${state}`}`;
+  const place = where === undefined ? '' : `, ${where.dimension} ${where.attribute}`;
+  return `${label}${place}${state === undefined ? '' : `, ${state}`}`;
 }
 
 /** The accessible name of a value cell (tech spec §10.8, UI spec §7). */

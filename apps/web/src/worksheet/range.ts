@@ -1,4 +1,4 @@
-import type { ProjectedRow, TimeColumn } from '@demandpro/hierarchy';
+import type { ProjectedRowOfPath, TimeColumn } from '@demandpro/hierarchy';
 import { TREE_COLUMN_KEY, type CellAddress, type CellSelection } from './interaction_store';
 
 /** A rectangle of the grid as indexes into the view model's rows and columns, both inclusive. */
@@ -11,7 +11,7 @@ export interface CellRange {
 
 /** What the grid needs of the view to place a range. */
 export interface RangeModel {
-  readonly rows: readonly ProjectedRow[];
+  readonly rows: readonly ProjectedRowOfPath[];
   readonly columns: readonly TimeColumn[];
 }
 
@@ -62,8 +62,8 @@ export function isMultiCell(model: RangeModel, range: CellRange | undefined): bo
 }
 
 /**
- * The cells of a range as rows of addresses, top to bottom and left to right. Member rows hold
- * no values and are left out, so a range over an expanded tree is the measure rows in it.
+ * The cells of a range as rows of addresses, top to bottom and left to right. Group rows hold
+ * no values and are left out, so a range over expanded rows is the measure rows in it.
  */
 export function rangeAddresses(model: RangeModel, range: CellRange): CellAddress[][] {
   const rows: CellAddress[][] = [];

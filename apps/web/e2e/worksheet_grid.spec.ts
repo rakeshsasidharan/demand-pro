@@ -22,18 +22,24 @@ const rowCount = (page: Page) => page.getByRole('row').count();
 test.describe('worksheet grid', () => {
   test('draws a window of the rows and the headers of a large worksheet', async ({ page }) => {
     await openGrid(page);
-    // About 4,000 rows exist, but only the visible ones and an overscan are in the DOM.
+    // About 6,000 rows exist, but only the visible ones and an overscan are in the DOM.
     expect(await rowCount(page)).toBeLessThan(80);
     await expect(grid(page)).toHaveAttribute('aria-rowcount', /^\d{4,}$/);
-    await expect(
-      page.getByRole('rowheader', { name: /^All products, Product, expanded$/ }),
-    ).toBeVisible();
+    await expect(page.getByRole('rowheader', { name: 'All, expanded', exact: true })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Q1 2024' })).toBeVisible();
-    // Each member shows its own level (#163).
+    // Each group row names its dimension and attribute, and shows the attribute as a badge.
+    const category = page.getByRole('rowheader', {
+      name: 'Category 1, Product Category, expanded',
+    });
+    await expect(category).toBeVisible();
+    await expect(category.getByText('Category', { exact: true })).toBeVisible();
+    const item = page.getByRole('rowheader', { name: 'Item 1-1, Product Item', exact: true });
+    await expect(item).toBeVisible();
+    await expect(item.getByText('Item', { exact: true })).toBeVisible();
+    // The item's measures sit right under it.
     await expect(
-      page.getByRole('rowheader', { name: 'Category 1, Product Category, expanded' }),
+      page.getByRole('gridcell', { name: /^Units for Category 1, Item 1-1, Q1 2024: / }),
     ).toBeVisible();
-    await expect(page.getByRole('rowheader', { name: 'Item 1-1, Product Item' })).toBeVisible();
   });
 
   test('keeps the tree column frozen and the headers in place while scrolling', async ({
@@ -86,11 +92,15 @@ test.describe('worksheet grid', () => {
     ).toEqual([]);
   });
 
-  test('collapses and expands a member from its chevron', async ({ page }) => {
+  test('collapses and expands a group row from its chevron', async ({ page }) => {
     await openGrid(page);
     const collapse = page.getByRole('button', { name: 'Collapse Category 1', exact: true });
     await collapse.click();
     await expect(page.getByRole('rowheader', { name: /^Item 1-1,/ })).toHaveCount(0);
+    // The collapsed category shows its measures, with no extra All row.
+    await expect(
+      page.getByRole('gridcell', { name: /^Units for Category 1, Q1 2024: [\d,]+, editable$/ }),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Expand Category 1', exact: true }).click();
     await expect(page.getByRole('rowheader', { name: /^Item 1-1,/ })).toBeVisible();
   });
@@ -115,13 +125,15 @@ test.describe('worksheet grid', () => {
   test('selects a cell on click and shows read-only cells muted', async ({ page }) => {
     await openGrid(page);
     const cell = page.getByRole('gridcell', {
-      name: /^Units for Item 1-1, Q1 2024: [\d,]+, editable$/,
+      name: /^Units for Category 1, Item 1-1, Q1 2024: [\d,]+, editable$/,
     });
     await cell.click();
     await expect(cell).toHaveAttribute('aria-selected', 'true');
     await expect(cell).toBeFocused();
     await expect(
-      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q1 2024: .+, read-only$/ }),
+      page.getByRole('gridcell', {
+        name: /^Price for Category 1, Item 1-1, Q1 2024: .+, read-only$/,
+      }),
     ).toHaveClass(/text-muted-foreground/);
   });
 });
@@ -148,7 +160,7 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
     await page.keyboard.press('Tab');
     expect(await focused(page)).toMatchObject({
       role: 'rowheader',
-      name: 'All products, Product, expanded',
+      name: 'All, expanded',
     });
     await page.keyboard.press('ArrowDown');
     const category = page.getByRole('rowheader', { name: /^Category 1, / });
@@ -164,7 +176,9 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
     await page.keyboard.press('ArrowDown');
     expect(await focused(page)).toMatchObject({ role: 'rowheader', name: 'Units' });
     await page.keyboard.press('ArrowRight');
-    const first = page.getByRole('gridcell', { name: /^Units for Item 1-1, Q1 2024: / });
+    const first = page.getByRole('gridcell', {
+      name: /^Units for Category 1, Item 1-1, Q1 2024: /,
+    });
     await expect(first).toBeFocused();
     await expect(first).toHaveAttribute('aria-selected', 'true');
     // The focus ring shows on keyboard focus.
@@ -173,20 +187,22 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
     await page.keyboard.press('ArrowRight');
     await page.keyboard.press('ArrowDown');
     await expect(
-      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q2 2024: / }),
+      page.getByRole('gridcell', { name: /^Price for Category 1, Item 1-1, Q2 2024: / }),
     ).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(
-      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q1 2024: / }),
+      page.getByRole('gridcell', { name: /^Price for Category 1, Item 1-1, Q1 2024: / }),
     ).toBeFocused();
 
     // Alt+← collapses the year the quarter sits in; Alt+→ opens it again on its first quarter.
     await page.keyboard.press('Alt+ArrowLeft');
-    await expect(page.getByRole('gridcell', { name: /^Price for Item 1-1, 2024: / })).toBeFocused();
+    await expect(
+      page.getByRole('gridcell', { name: /^Price for Category 1, Item 1-1, 2024: / }),
+    ).toBeFocused();
     await expect(page).toHaveURL(/\/worksheets\/30$/);
     await page.keyboard.press('Alt+ArrowRight');
     await expect(
-      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q1 2024: / }),
+      page.getByRole('gridcell', { name: /^Price for Category 1, Item 1-1, Q1 2024: / }),
     ).toBeFocused();
     // Alt+↑ collapses the category of the row; the focus follows to the category's row.
     await page.keyboard.press('Alt+ArrowUp');
@@ -195,13 +211,15 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
     ).toBeFocused();
     await page.keyboard.press('Alt+ArrowDown');
     await expect(
-      page.getByRole('gridcell', { name: /^Price for Item 1-1, Q1 2024: / }),
+      page.getByRole('gridcell', { name: /^Price for Category 1, Item 1-1, Q1 2024: / }),
     ).toBeFocused();
   });
 
   test('keeps the focused cell in view while paging and jumping to the ends', async ({ page }) => {
     await openGrid(page);
-    await page.getByRole('gridcell', { name: /^Units for Item 1-1, Q1 2024: / }).click();
+    await page
+      .getByRole('gridcell', { name: /^Units for Category 1, Item 1-1, Q1 2024: / })
+      .click();
     for (let step = 0; step < 5; step += 1) {
       await page.keyboard.press('PageDown');
     }
@@ -209,11 +227,15 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
     await expect(paged).toHaveAttribute('role', 'gridcell');
     await expect(paged).toBeInViewport();
     await page.keyboard.press('Control+End');
-    const last = page.getByRole('gridcell', { name: /^Price for Item 50-40, Q4 2027: / });
+    const last = page.getByRole('gridcell', {
+      name: /^Price for Category 50, Item 50-40, Q4 2027: /,
+    });
     await expect(last).toBeFocused();
     await expect(last).toBeInViewport();
     await page.keyboard.press('Control+Home');
-    const start = page.getByRole('gridcell', { name: /^Units for Item 1-1, Q1 2024: / });
+    const start = page.getByRole('gridcell', {
+      name: /^Units for Category 1, Item 1-1, Q1 2024: /,
+    });
     await expect(start).toBeFocused();
     await expect(start).toBeInViewport();
     // Tab past the last cell of the grid leaves it.
@@ -228,7 +250,9 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
     await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
     const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
     await expect(help).toBeVisible();
-    await expect(help.getByText('Expand or collapse the innermost member')).toBeVisible();
+    await expect(
+      help.getByText('Expand the row, or collapse the nearest expanded row above'),
+    ).toBeVisible();
     await expect(help.getByText('Collapse, or move to the parent')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(help).toBeHidden();
@@ -249,7 +273,9 @@ test.describe('worksheet grid keyboard (tech spec §10.7)', () => {
           id: violation.id,
           targets: violation.nodes.map((node) => node.target.join(' ')),
         }));
-    await page.getByRole('gridcell', { name: /^Units for Item 1-1, Q1 2024: / }).click();
+    await page
+      .getByRole('gridcell', { name: /^Units for Category 1, Item 1-1, Q1 2024: / })
+      .click();
     await page.keyboard.press('ArrowLeft');
     expect(await scan()).toEqual([]);
     await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();

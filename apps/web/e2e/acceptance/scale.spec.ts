@@ -77,11 +77,10 @@ test('E: 50,000 product combinations stay responsive and are never drawn all at 
     }
   }
 
-  // 3. Weekly columns across the horizon, then every product at every site: each of the 50,000
-  // combinations gets its own measure rows.
+  // 3. Weekly columns across the horizon, then rows down to the site of every product: each of
+  // the 50,000 combinations gets its own measure rows.
   await setDepth(page, 'Time', 'Week');
-  await setDepth(page, 'Product', 'Product');
-  await setDepth(page, 'Location', 'Site');
+  await setDepth(page, 'Row', 'Site');
   await expect
     .poll(async () => Number(await grid(page).getAttribute('aria-rowcount')))
     .toBeGreaterThan(combinations);

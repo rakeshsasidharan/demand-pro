@@ -1,17 +1,18 @@
-import type { CellEditRequest, CellEditResult } from '@demandpro/domain';
+import type { AttributeCellEditRequest, CellEditResult } from '@demandpro/domain';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
+  CATEGORY_ID,
   INTERSECTIONS,
   MODEL,
   PRODUCT_ID,
   PRODUCT_MEMBERS,
-  TIME_ID,
   TIME_MEMBERS,
   WORKSHEET_FIXTURE,
   answerCells,
+  lastValueOf,
 } from '../api_fixtures';
 import { createWorksheetRuntime } from '../runtime';
 import { createMemoryStorage } from '../storage';
@@ -41,8 +42,14 @@ const ok = (leafCount = 1, heldCount = 0): CellEditResult => ({
   rejected: [],
 });
 
+/** Desktops expanded: Desktop D is an item row (a leaf), Laptops stays collapsed (an aggregate). */
+const DESKTOPS = [{ attributeId: CATEGORY_ID, valueId: 'c-desktops' }];
+
 /** The fixture's cells, every one editable, with values the test can change. */
-function mount(answer: (request: CellEditRequest) => CellEditResult, readOnlyDesktops = false) {
+function mount(
+  answer: (request: AttributeCellEditRequest) => CellEditResult,
+  readOnlyDesktop = false,
+) {
   const values = new Map<string, number | null>();
   const cellsQuery = vi.fn((query: Parameters<typeof answerCells>[0]) => {
     const result = answerCells(query);
@@ -51,41 +58,40 @@ function mount(answer: (request: CellEditRequest) => CellEditResult, readOnlyDes
       values: result.values.map((row, r) =>
         row.map((measure) =>
           measure.map((value, p) => {
-            const key = `${query.rows[r]?.members[PRODUCT_ID]}|${query.periodIds[p]}`;
+            const key = `${lastValueOf(query.rows[r]?.path ?? [])}|${query.periodIds[p]}`;
             return values.has(key) ? (values.get(key) ?? null) : value;
           }),
         ),
       ),
       meta: result.meta.map((row, r) =>
         row.map(() =>
-          readOnlyDesktops && query.rows[r]?.members[PRODUCT_ID] === 'p-desktops'
-            ? { editable: false, reason: 'level_not_editable' as const }
+          readOnlyDesktop && lastValueOf(query.rows[r]?.path ?? []) === 'p-d'
+            ? { editable: false, reason: 'read_only_measure' as const }
             : { editable: true },
         ),
       ),
     });
   });
-  const cellsEdit = vi.fn((request: CellEditRequest) => {
+  const cellsEdit = vi.fn((request: AttributeCellEditRequest) => {
     const result = answer(request);
     const edit = request.edits[0];
     if (request.dryRun !== true && result.rejected.length === 0 && edit !== undefined) {
-      values.set(`${edit.members[PRODUCT_ID]}|${edit.periodId}`, edit.value);
+      values.set(`${lastValueOf(edit.path)}|${edit.periodId}`, edit.value);
     }
     return Promise.resolve(result);
   });
   const runtime = createWorksheetRuntime({
     worksheet: WORKSHEET_FIXTURE,
     model: MODEL,
-    members: new Map([
-      [PRODUCT_ID, PRODUCT_MEMBERS],
-      [TIME_ID, TIME_MEMBERS],
-    ]),
+    members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]),
+    time: TIME_MEMBERS,
     intersections: new Map([['cube-demand', INTERSECTIONS]]),
     fetcher: { cellsQuery, versions: vi.fn() },
     storage: createMemoryStorage(),
     editApi: { cellsEdit },
     locale: 'en-US',
   });
+  runtime.controller.toggleRow(DESKTOPS);
   render(
     <TooltipProvider>
       <WorksheetGridView
@@ -95,7 +101,6 @@ function mount(answer: (request: CellEditRequest) => CellEditResult, readOnlyDes
         editor={runtime.editor}
         dimensions={runtime.dimensions}
         dimensionNames={runtime.dimensionNames}
-        rowDimensionIds={WORKSHEET_FIXTURE.rowDimensionIds}
         timeIndex={runtime.timeIndex}
         measures={runtime.measures}
         locale="en-US"
@@ -119,36 +124,42 @@ describe('editing cells in the grid', () => {
   it('opens the editor on Enter with the value selected, and saves a leaf edit at once', async () => {
     const { cellsEdit } = mount(() => ok());
     const user = userEvent.setup();
-    await select(user, /^Units for Desktops, Q1 2026: 400/);
+    await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400/);
     await user.keyboard('{Enter}');
-    const input = await screen.findByRole('textbox', { name: /^Edit Units for Desktops/ });
+    const input = await screen.findByRole('textbox', {
+      name: /^Edit Units for Desktops, Desktop D/,
+    });
     expect(input).toHaveValue('400');
     expect(input).toHaveFocus();
     await user.keyboard('450{Enter}');
     expect(cellsEdit).toHaveBeenCalledTimes(1);
     expect(cellsEdit.mock.calls[0]?.[0].edits[0]).toMatchObject({ value: 450, expectedValue: 400 });
     // The new value is on screen, from the refetch, and the editor is gone.
-    expect(await cellNamed(/^Units for Desktops, Q1 2026: 450, editable$/)).toHaveFocus();
+    expect(
+      await cellNamed(/^Units for Desktops, Desktop D, Q1 2026: 450, editable$/),
+    ).toHaveFocus();
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('starts the text with a typed digit, and cancels with Escape', async () => {
     const { cellsEdit } = mount(() => ok());
     const user = userEvent.setup();
-    await select(user, /^Units for Desktops, Q1 2026: 400/);
+    await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400/);
     await user.keyboard('7');
     const input = await screen.findByRole('textbox');
     expect(input).toHaveValue('7');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(cellsEdit).not.toHaveBeenCalled();
-    expect(await cellNamed(/^Units for Desktops, Q1 2026: 400, editable$/)).toHaveFocus();
+    expect(
+      await cellNamed(/^Units for Desktops, Desktop D, Q1 2026: 400, editable$/),
+    ).toHaveFocus();
   });
 
   it('opens on F2 and on a double click', async () => {
     mount(() => ok());
     const user = userEvent.setup();
-    const cell = await select(user, /^Units for Desktops, Q1 2026: 400/);
+    const cell = await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400/);
     await user.keyboard('{F2}');
     expect(await screen.findByRole('textbox')).toBeInTheDocument();
     await user.keyboard('{Escape}');
@@ -159,7 +170,7 @@ describe('editing cells in the grid', () => {
   it('commits with Tab', async () => {
     const { cellsEdit } = mount(() => ok());
     const user = userEvent.setup();
-    await select(user, /^Units for Desktops, Q1 2026: 400/);
+    await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400/);
     await user.keyboard('{Enter}');
     await user.keyboard('{Control>}a{/Control}500{Tab}');
     await waitFor(() => expect(cellsEdit).toHaveBeenCalledTimes(1));
@@ -169,7 +180,7 @@ describe('editing cells in the grid', () => {
   it('shows a message and keeps the editor open for text that is not a number', async () => {
     const { cellsEdit } = mount(() => ok());
     const user = userEvent.setup();
-    await select(user, /^Units for Desktops, Q1 2026: 400/);
+    await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400/);
     await user.keyboard('{Enter}abc{Enter}');
     const input = await screen.findByRole('textbox');
     expect(input).toHaveAttribute('aria-invalid', 'true');
@@ -181,10 +192,10 @@ describe('editing cells in the grid', () => {
   it('does not open an editor on a read-only cell, and marks it with a lock glyph and its reason', async () => {
     const { runtime, cellsEdit } = mount(() => ok(), true);
     const user = userEvent.setup();
-    const cell = await select(user, /^Units for Desktops, Q1 2026: 400, read-only$/);
+    const cell = await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400, read-only$/);
     // The glyph is always there, so the state is never shown by colour alone.
     expect(cell.querySelector('.lucide-lock')).not.toBeNull();
-    expect(cell).toHaveAttribute('title', 'This measure cannot be edited at this level');
+    expect(cell).toHaveAttribute('title', 'This measure is calculated and cannot be edited');
     await user.keyboard('{Enter}');
     await user.keyboard('5');
     expect(runtime.interaction.getState().edit).toBeUndefined();
@@ -195,7 +206,7 @@ describe('editing cells in the grid', () => {
   it('asks before spreading an aggregate edit, with the leaf count and the held leaves', async () => {
     const { cellsEdit } = mount((request) => (request.dryRun === true ? ok(26, 3) : ok(26, 3)));
     const user = userEvent.setup();
-    await select(user, /^Units for Laptops, Q1 2026: 200/);
+    await select(user, /^Units for Laptops, Q1 2026: 300/);
     await user.keyboard('{Enter}');
     await user.keyboard('150{Enter}');
     const popover = await screen.findByRole('dialog');
@@ -219,19 +230,19 @@ describe('editing cells in the grid', () => {
   it('puts the old value back when the user cancels the confirmation', async () => {
     const { cellsEdit } = mount(() => ok(4));
     const user = userEvent.setup();
-    await select(user, /^Units for Laptops, Q1 2026: 200/);
+    await select(user, /^Units for Laptops, Q1 2026: 300/);
     await user.keyboard('{Enter}150{Enter}');
     const popover = await screen.findByRole('dialog');
     expect(popover).toHaveTextContent('Spread 150 across 4 leaf cells');
     await user.click(within(popover).getByRole('button', { name: 'Cancel' }));
-    expect(await cellNamed(/^Units for Laptops, Q1 2026: 200, editable$/)).toBeVisible();
+    expect(await cellNamed(/^Units for Laptops, Q1 2026: 300, editable$/)).toBeVisible();
     expect(cellsEdit).toHaveBeenCalledTimes(1);
   });
 
   it('says one leaf cell in the singular', async () => {
     mount(() => ok(1, 1));
     const user = userEvent.setup();
-    await select(user, /^Units for Laptops, Q1 2026: 200/);
+    await select(user, /^Units for Laptops, Q1 2026: 300/);
     await user.keyboard('{Enter}150{Enter}');
     const popover = await screen.findByRole('dialog');
     expect(popover).toHaveTextContent('across 1 leaf cell in');
@@ -241,7 +252,7 @@ describe('editing cells in the grid', () => {
   it('stops asking for the rest of the session when the user opts out', async () => {
     const { cellsEdit } = mount(() => ok(4));
     const user = userEvent.setup();
-    await select(user, /^Units for Laptops, Q1 2026: 200/);
+    await select(user, /^Units for Laptops, Q1 2026: 300/);
     await user.keyboard('{Enter}150{Enter}');
     const popover = await screen.findByRole('dialog');
     await user.click(
@@ -251,7 +262,7 @@ describe('editing cells in the grid', () => {
     await waitFor(() => expect(cellsEdit).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    const second = await select(user, /^Units for Laptops, Q2 2026: 300/);
+    const second = await select(user, /^Units for Laptops, Q2 2026: 600/);
     expect(second).toBeVisible();
     await user.keyboard('{Enter}250{Enter}');
     await waitFor(() => expect(cellsEdit).toHaveBeenCalledTimes(3));
@@ -266,12 +277,12 @@ describe('editing cells in the grid', () => {
       rejected: [{ index: 0, reason: 'locked_in_scope', message: 'closed' }],
     }));
     const user = userEvent.setup();
-    await select(user, /^Units for Desktops, Q1 2026: 400/);
+    await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400/);
     await user.keyboard('{Enter}450{Enter}');
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Some of the cells below are in a closed period');
     const cell = screen.getByRole('gridcell', {
-      name: /^Units for Desktops, Q1 2026: 400, editable$/,
+      name: /^Units for Desktops, Desktop D, Q1 2026: 400, editable$/,
     });
     expect(cell.className).toContain('border-destructive');
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
@@ -292,7 +303,7 @@ describe('editing cells in the grid', () => {
         : ok();
     });
     const user = userEvent.setup();
-    await select(user, /^Units for Desktops, Q1 2026: 400/);
+    await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400/);
     await user.keyboard('{Enter}450{Enter}');
     const popover = await screen.findByRole('dialog');
     expect(popover).toHaveTextContent('Someone else changed this cell');
@@ -308,7 +319,7 @@ describe('editing cells in the grid', () => {
       throw new Error('offline');
     });
     const user = userEvent.setup();
-    await select(user, /^Units for Desktops, Q1 2026: 400/);
+    await select(user, /^Units for Desktops, Desktop D, Q1 2026: 400/);
     await user.keyboard('{Enter}450{Enter}');
     expect(await screen.findByRole('dialog')).toHaveTextContent('The edit could not be saved');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
@@ -322,10 +333,8 @@ describe('editing cells in the grid', () => {
     const runtime = createWorksheetRuntime({
       worksheet: WORKSHEET_FIXTURE,
       model: MODEL,
-      members: new Map([
-        [PRODUCT_ID, PRODUCT_MEMBERS],
-        [TIME_ID, TIME_MEMBERS],
-      ]),
+      members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]),
+      time: TIME_MEMBERS,
       intersections: new Map([['cube-demand', INTERSECTIONS]]),
       fetcher: { cellsQuery, versions: vi.fn() },
       storage: createMemoryStorage(),
@@ -338,7 +347,6 @@ describe('editing cells in the grid', () => {
           interaction={runtime.interaction}
           dimensions={runtime.dimensions}
           dimensionNames={runtime.dimensionNames}
-          rowDimensionIds={WORKSHEET_FIXTURE.rowDimensionIds}
           timeIndex={runtime.timeIndex}
           measures={runtime.measures}
         />

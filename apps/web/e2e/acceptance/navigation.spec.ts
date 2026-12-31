@@ -1,8 +1,11 @@
 import { expect, test } from './support/acceptance';
 import { seededFixture } from './support/fixture';
-import { cell, grid, openProductByYear, reveal, valueOf } from './support/worksheet';
+import { cell, grid, openProductByYear, pathOf, reveal, valueOf } from './support/worksheet';
 
-/** Finding rows in a large sheet: the filter and its banner, and search with path reveal. */
+/**
+ * Finding rows in a large sheet: the filter on attribute values and its banner, and search over
+ * the row values with path reveal (tech spec §9.4, §9.5).
+ */
 
 test.describe('finding rows', () => {
   test('a filter shows only matching rows under a banner, and totals still include all', async ({
@@ -13,12 +16,17 @@ test.describe('finding rows', () => {
       throw new Error('The fixture needs two categories');
     }
     await openProductByYear(page);
-    const kept = cell(page, 'Unconstrained', [second.name, 'All'], '2025');
+    const kept = cell(page, 'Unconstrained', [second.name], '2025');
     const before = await valueOf(kept);
 
+    // The Product tab is open first; its Category picker keeps the second category only.
     await page.getByRole('button', { name: /^Filter/ }).click();
     const panel = page.getByRole('dialog');
-    await panel.getByRole('option', { name: new RegExp(`^${second.name} `) }).click();
+    await panel.getByRole('tab', { name: 'Product' }).click();
+    await panel.getByRole('combobox', { name: 'Category filter' }).click();
+    await page.getByRole('option', { name: new RegExp(`^${second.name} `) }).click();
+    // The first Escape closes the value picker, the second the filter.
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
     const banner = page.getByRole('alert').filter({ hasText: 'Filtered view' });
@@ -44,7 +52,7 @@ test.describe('finding rows', () => {
     page,
   }, testInfo) => {
     const fixture = seededFixture(testInfo);
-    // A product a few levels down, under collapsed members.
+    // A product a few levels down, under collapsed groups.
     const [, , , , , , product] = fixture.level('PRODUCT', 3);
     if (product === undefined) throw new Error('The fixture needs seven products');
     const ancestors = fixture.ancestors('PRODUCT', product.code);
@@ -55,11 +63,12 @@ test.describe('finding rows', () => {
     await expect(productRow).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Search' }).click();
-    const search = page.getByRole('combobox', { name: 'Search members' });
+    const search = page.getByPlaceholder('Search row values by name or code');
     await expect(search).toBeFocused();
     await search.fill(product.name);
     const suggestion = page.getByRole('option', {
       name: `${product.name} ${ancestors.map((member) => member.name).join(' › ')}`,
+      exact: true,
     });
     await expect(suggestion).toBeVisible();
     await suggestion.click();
@@ -68,7 +77,9 @@ test.describe('finding rows', () => {
     await expect(search).toHaveCount(0);
     await expect(productRow).toBeVisible();
     await expect(productRow).toBeFocused();
-    await expect(cell(page, 'Unconstrained', [product.name, 'All'], '2025')).toBeVisible();
+    await expect(
+      cell(page, 'Unconstrained', pathOf(fixture, 'PRODUCT', product), '2025'),
+    ).toBeVisible();
     for (const ancestor of ancestors) {
       await expect(
         await reveal(

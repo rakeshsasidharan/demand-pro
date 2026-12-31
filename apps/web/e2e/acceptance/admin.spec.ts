@@ -132,6 +132,10 @@ async function createWorksheet(page: Page): Promise<void> {
 test('an admin builds a dimension, cube, measure and worksheet, and a planner plans in it', async ({
   page,
 }, testInfo) => {
+  // The seed is in the attribute format (#232), and these steps drive the tree-format admin
+  // pages and a slicer, which D28 removes. This flow moves to the attribute admin pages of #233
+  // in #262.
+  test.fixme(true, 'Moves to the attribute admin pages in #262');
   test.slow();
   const products = seededFixture(testInfo).level('PRODUCT', 3).slice(0, 2);
   const [product] = products;
@@ -149,7 +153,7 @@ test('an admin builds a dimension, cube, measure and worksheet, and a planner pl
   await openWorksheet(page, WORKSHEET);
   const slicer = page.getByRole('combobox', { name: 'Channel', exact: true });
   await expect(slicer).toHaveText(/^All/);
-  await setDepth(page, 'Product', 'Product');
+  await setDepth(page, 'Row', 'Product');
   await setDepth(page, 'Time', 'Month');
   const plan = (member: string, period: string) => cell(page, MEASURE, [member], period);
   const january = await reveal(plan(product.name, 'Jan 2026'));
@@ -183,7 +187,7 @@ test('an admin builds a dimension, cube, measure and worksheet, and a planner pl
   await expect(grid(page)).toBeVisible();
   await slicer.click();
   await page.getByRole('option', { name: /^Web store/ }).click();
-  await setDepth(page, 'Product', 'Product');
+  await setDepth(page, 'Row', 'Product');
   await setDepth(page, 'Time', 'Month');
   await expectValue(await reveal(plan(product.name, 'Jan 2026')), 400);
 });

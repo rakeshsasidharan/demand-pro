@@ -1,8 +1,9 @@
+import type { PathStep } from '@demandpro/domain';
 import type {
   HeaderCell,
-  MemberRow,
+  MeasureRowOfPath,
   NodePath,
-  ProjectedRow,
+  ProjectedRowOfPath,
   TimeColumn,
 } from '@demandpro/hierarchy';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -21,7 +22,7 @@ import { cn } from '@/lib/utils';
 import { TREE_COLUMN_KEY, type CellAddress, type RowReveal } from '../interaction_store';
 import { columnIndexOf, commandForKey, rowIndexOf, type GridCommand } from '../keyboard_navigation';
 import type { CellRange } from '../range';
-import type { Viewport, WorksheetViewModel } from '../view_model';
+import type { AttributeWorksheetViewModel, RowAttributeView, Viewport } from '../view_model';
 import {
   COLUMN_WIDTH,
   HEADER_HEIGHT,
@@ -30,9 +31,9 @@ import {
   ROW_HEIGHT,
   TREE_COLUMN_WIDTH,
   cellName,
+  groupRowName,
   headerCellName,
   headerCellPath,
-  memberRowName,
   visibleHeaderCells,
 } from './grid_layout';
 
@@ -44,7 +45,7 @@ export interface GridCell {
   readonly editable: boolean;
   /** Why the cell is read-only; shown as its tooltip. */
   readonly reason: string | undefined;
-  /** A cell above the leaf on either axis (UI spec §4.2). */
+  /** A cell above a single main item and week (UI spec §4.2). */
   readonly aggregate: boolean;
   /** The cell sits in a closed period (D13). */
   readonly locked: boolean;
@@ -98,13 +99,12 @@ export interface GridEditing {
 
 /** Names the grid needs; the adapter holds no model data of its own. */
 export interface GridLabels {
-  /** Row dimension ids, outermost first; picks the colour of each dimension's rule. */
-  readonly dimensionOrder: readonly string[];
-  memberName(row: MemberRow): string;
+  /** The worksheet's row attributes in nesting order; a group row at level k is on k − 1. */
+  readonly rowAttributes: readonly RowAttributeView[];
   measureName(measureId: string): string;
   dimensionName(dimensionId: string): string;
-  /** The row's members as text, for example "Laptops, EMEA", for cell names. */
-  pathName(path: NodePath): string;
+  /** The row's values as text, for example "Turin, Altos Computing" ("All" for the All row). */
+  pathName(path: readonly PathStep[]): string;
   /** The period of a column as text, for example "Q2 2027" or "2027 total". */
   periodName(column: TimeColumn): string;
   /** Names the dimensions a measure ignores (D15), for its tooltip. */
@@ -112,14 +112,14 @@ export interface GridLabels {
 }
 
 export interface WorksheetGridProps {
-  readonly model: WorksheetViewModel;
+  readonly model: AttributeWorksheetViewModel;
   readonly labels: GridLabels;
   /**
    * The loaded cell, or `undefined` while it is loading (the grid shows a shimmer). It must return
    * the function itself must change whenever any answer can change, so that the grid repaints.
    * Cells are compared by content, so a new object for an unchanged cell costs no repaint.
    */
-  cellAt(row: Extract<ProjectedRow, { kind: 'measure' }>, column: TimeColumn): GridCell | undefined;
+  cellAt(row: MeasureRowOfPath, column: TimeColumn): GridCell | undefined;
   /**
    * The cell with keyboard focus: a value cell (which is also the selection) or, with the column
    * key `TREE_COLUMN_KEY`, a row's tree cell.
@@ -130,7 +130,8 @@ export interface WorksheetGridProps {
   /** A row to scroll to and highlight, and maybe focus: the current search match. */
   readonly revealed?: RowReveal | undefined;
   onViewportChange(viewport: Viewport): void;
-  onToggleMember(path: NodePath): void;
+  /** A group row's chevron: expand or collapse the row at this path (§9.2). */
+  onToggleRow(path: readonly PathStep[]): void;
   onTogglePeriod(path: NodePath): void;
   onSelectCell?(cell: CellAddress): void;
   /** Shift+click: grows the selection from its anchor to this cell. */
@@ -150,23 +151,66 @@ export interface WorksheetGridProps {
   readonly editing?: GridEditing | undefined;
 }
 
-const DIMENSION_RULES = [
-  'border-l-dim-1',
-  'border-l-dim-2',
-  'border-l-dim-3',
-  'border-l-dim-4',
-  'border-l-dim-5',
+const DIMENSION_COLOURS = [
+  { rule: 'bg-dim-1', badge: 'border-dim-1 text-dim-1' },
+  { rule: 'bg-dim-2', badge: 'border-dim-2 text-dim-2' },
+  { rule: 'bg-dim-3', badge: 'border-dim-3 text-dim-3' },
+  { rule: 'bg-dim-4', badge: 'border-dim-4 text-dim-4' },
+  { rule: 'bg-dim-5', badge: 'border-dim-5 text-dim-5' },
 ] as const;
 
-function ruleClass(order: readonly string[], dimensionId: string): string {
-  const index = order.indexOf(dimensionId);
-  return DIMENSION_RULES[(index < 0 ? 0 : index) % DIMENSION_RULES.length] as string;
+/** Width of a dimension rule (UI spec §4.2) and its offset inside its level's indent. */
+const RULE_PX = 3;
+const RULE_OFFSET_PX = 4;
+
+/**
+ * The colour of each row level: the dimension of its row attribute, numbered by first appearance,
+ * so attributes of one dimension share a colour wherever they sit (UI spec §4.2).
+ */
+function levelColours(
+  rowAttributes: readonly RowAttributeView[],
+): readonly (typeof DIMENSION_COLOURS)[number][] {
+  const order: string[] = [];
+  return rowAttributes.map((attribute) => {
+    let index = order.indexOf(attribute.dimensionId);
+    if (index < 0) {
+      order.push(attribute.dimensionId);
+      index = order.length - 1;
+    }
+    return DIMENSION_COLOURS[
+      index % DIMENSION_COLOURS.length
+    ] as (typeof DIMENSION_COLOURS)[number];
+  });
+}
+
+/** The dimension rules of a row: one per level from the first row attribute down to `levels`. */
+function DimensionRules({
+  levels,
+  colours,
+}: {
+  levels: number;
+  colours: readonly (typeof DIMENSION_COLOURS)[number][];
+}) {
+  return (
+    <>
+      {Array.from({ length: levels }, (_, at) => (
+        <span
+          key={at}
+          aria-hidden="true"
+          data-rule={at + 1}
+          className={cn('absolute inset-y-0', colours[at]?.rule)}
+          style={{ left: at * INDENT_PX + RULE_OFFSET_PX, width: RULE_PX }}
+        />
+      ))}
+    </>
+  );
 }
 
 interface TreeCellProps {
-  readonly row: ProjectedRow;
+  readonly row: ProjectedRowOfPath;
   readonly labels: GridLabels;
-  readonly onToggle: (path: NodePath) => void;
+  readonly colours: readonly (typeof DIMENSION_COLOURS)[number][];
+  readonly onToggle: (path: readonly PathStep[]) => void;
   /** The current search match (tech spec §9.5). */
   readonly highlighted: boolean;
   /** The cell has the grid's keyboard focus. */
@@ -178,10 +222,15 @@ interface TreeCellProps {
 const TREE_CELL_FOCUS =
   'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 
-/** The frozen first cell of a row: indentation, chevron, rule and level badge, or a measure label. */
+/**
+ * The frozen first cell of a row (UI spec §4.2): for a group row the indentation, the dimension
+ * rules, the chevron (none at the last row attribute), the value's label and the attribute badge;
+ * for a measure row the measure's label one step below its row.
+ */
 const TreeCell = memo(function TreeCell({
   row,
   labels,
+  colours,
   onToggle,
   highlighted,
   focused,
@@ -196,7 +245,6 @@ const TreeCell = memo(function TreeCell({
   };
   if (row.kind === 'measure') {
     const ignored = row.nonDimensioned;
-    const memberDepth = row.path[row.path.length - 1]?.depth ?? 0;
     return (
       <div
         role="rowheader"
@@ -205,10 +253,11 @@ const TreeCell = memo(function TreeCell({
           'sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b bg-background py-0 pr-2 text-sm text-row-measure',
           TREE_CELL_FOCUS,
         )}
-        style={{ paddingLeft: (memberDepth + 1) * INDENT_PX + CHEVRON_SLOT_PX }}
+        style={{ paddingLeft: (row.path.length + 1) * INDENT_PX + CHEVRON_SLOT_PX }}
       >
+        <DimensionRules levels={row.path.length} colours={colours} />
         <span className="min-w-0 truncate">{labels.measureName(row.measureId)}</span>
-        {ignored !== undefined && ignored.length > 0 ? (
+        {ignored.length > 0 ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <Info
@@ -223,24 +272,27 @@ const TreeCell = memo(function TreeCell({
       </div>
     );
   }
-  const name = labels.memberName(row);
-  const dimension = labels.dimensionName(row.dimensionId);
   const state = row.hasChildren ? (row.expanded ? 'expanded' : 'collapsed') : undefined;
+  const where =
+    row.dimensionId === undefined || row.attributeName === undefined
+      ? undefined
+      : { dimension: labels.dimensionName(row.dimensionId), attribute: row.attributeName };
+  const badge = row.level === 0 ? undefined : colours[row.level - 1]?.badge;
   return (
     <div
       role="rowheader"
       {...focus}
       aria-current={highlighted || undefined}
       aria-expanded={row.hasChildren ? row.expanded : undefined}
-      aria-label={memberRowName(name, dimension, row.levelName, state)}
+      aria-label={groupRowName(row.label, where, state)}
       className={cn(
-        'sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b border-l-4 bg-background pr-2 text-sm font-medium',
+        'sticky left-0 z-10 flex h-7 w-80 items-center gap-1 border-r border-b bg-background pr-2 text-sm font-medium',
         TREE_CELL_FOCUS,
-        ruleClass(labels.dimensionOrder, row.dimensionId),
         highlighted && 'bg-accent text-accent-foreground',
       )}
-      style={{ paddingLeft: row.depth * INDENT_PX }}
+      style={{ paddingLeft: row.level * INDENT_PX }}
     >
+      <DimensionRules levels={row.level} colours={colours} />
       {row.hasChildren ? (
         <Button
           variant="ghost"
@@ -248,7 +300,7 @@ const TreeCell = memo(function TreeCell({
           className="size-6 shrink-0"
           // The row's tree cell is the keyboard's place; the chevron is for the mouse.
           tabIndex={-1}
-          aria-label={`${state === 'expanded' ? 'Collapse' : 'Expand'} ${name}`}
+          aria-label={`${state === 'expanded' ? 'Collapse' : 'Expand'} ${row.label}`}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onToggle(row.path)}
         >
@@ -260,10 +312,10 @@ const TreeCell = memo(function TreeCell({
       ) : (
         <span aria-hidden="true" className="size-6 shrink-0" />
       )}
-      <span className="min-w-0 truncate">{name}</span>
-      {row.levelName === '' ? null : (
-        <Badge variant="outline" className="ml-auto shrink-0">
-          {row.levelName}
+      <span className="min-w-0 truncate">{row.label}</span>
+      {where === undefined ? null : (
+        <Badge variant="outline" className={cn('ml-auto shrink-0 text-xs', badge)}>
+          {where.attribute}
         </Badge>
       )}
     </div>
@@ -612,7 +664,7 @@ const OVERSCAN_ROWS = 8;
 const OVERSCAN_COLUMNS = 3;
 
 /**
- * The production worksheet grid (tech spec §10.5, §10.8). It draws a `WorksheetViewModel` with
+ * The production worksheet grid (tech spec §10.5, §10.8). It draws an `AttributeWorksheetViewModel` with
  * TanStack Virtual: only the visible rows and columns are in the DOM, the tree column is frozen
  * with CSS sticky, and the time headers come from the controller's header bands. It reports
  * interactions through callbacks and contains no business rules and no API calls.
@@ -625,7 +677,7 @@ export function WorksheetGrid({
   selectedRange,
   revealed,
   onViewportChange,
-  onToggleMember,
+  onToggleRow,
   onTogglePeriod,
   onSelectCell,
   onExtendSelection,
@@ -652,6 +704,7 @@ export function WorksheetGrid({
     overscan: OVERSCAN_COLUMNS,
   });
   const virtualRows = rowVirtualizer.getVirtualItems();
+  const colours = useMemo(() => levelColours(labels.rowAttributes), [labels.rowAttributes]);
   const virtualColumns = columnVirtualizer.getVirtualItems();
 
   const firstRow = virtualRows[0]?.index ?? 0;
@@ -1074,7 +1127,8 @@ export function WorksheetGrid({
                 <TreeCell
                   row={row}
                   labels={labels}
-                  onToggle={onToggleMember}
+                  colours={colours}
+                  onToggle={onToggleRow}
                   highlighted={revealed?.rowKey === row.key}
                   focused={selectedRow === row.key && selectedColumn === TREE_COLUMN_KEY}
                   tabbable={

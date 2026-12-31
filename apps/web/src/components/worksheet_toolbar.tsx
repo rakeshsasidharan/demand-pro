@@ -1,5 +1,5 @@
 import { SquareMinus, SquarePlus } from 'lucide-react';
-import { useId, type ReactNode } from 'react';
+import { useId, useMemo, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -13,30 +13,31 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import type { AttributeWorksheetController } from '../worksheet/attribute_worksheet_controller';
+import type { AttributeWorksheetStore } from '../worksheet/attribute_worksheet_store';
 import type { DepthOption, WorksheetToolbarOptions } from '../worksheet/runtime';
-import type { WorksheetController } from '../worksheet/worksheet_controller';
-import type { WorksheetStore } from '../worksheet/worksheet_store';
 import { KeyboardHelp } from './keyboard_help';
-import { SlicerPicker } from './slicer_picker';
 import { WorksheetFilter } from './worksheet_filter';
 import { WorksheetSearch } from './worksheet_search';
 
 export interface WorksheetToolbarProps {
-  readonly controller: WorksheetController;
-  readonly store: WorksheetStore;
+  readonly controller: AttributeWorksheetController;
+  readonly store: AttributeWorksheetStore;
   readonly options: WorksheetToolbarOptions;
 }
 
 /**
- * The worksheet toolbar (tech spec §10.5, UI spec §4.1): slicers, a depth selector per row
- * dimension and for time, Expand all and Collapse all per axis, the period totals toggle, member
- * search, the row filters and the keyboard shortcuts.
- * Each control changes one thing in the store through the controller; the grid follows the store.
+ * The worksheet toolbar (tech spec §10.5, UI spec §4.1): the row depth select ("All", then each
+ * row attribute), Expand all and Collapse all per axis, the time depth, the period totals toggle,
+ * search over the row values, the row filter and the keyboard shortcuts. There are no slicers
+ * (D28). Each control changes one thing in the store through the controller; the grid follows
+ * the store.
  */
 export function WorksheetToolbar({ controller, store, options }: WorksheetToolbarProps) {
-  const slicers = useStore(store, (state) => state.slicers);
   const showTotals = useStore(store, (state) => state.showTotals);
   const totalsId = useId();
+  const rowDepths = useMemo(() => controller.rowDepthOptions(), [controller]);
+  const filters = useMemo(() => controller.filterAttributes(), [controller]);
 
   return (
     <div
@@ -44,39 +45,19 @@ export function WorksheetToolbar({ controller, store, options }: WorksheetToolba
       aria-label="Worksheet view"
       className="flex flex-wrap items-center gap-x-3 gap-y-2"
     >
-      {options.slicers.length === 0 ? null : (
-        <>
-          {options.slicers.map((slicer) => (
-            <SlicerPicker
-              key={slicer.dimensionId}
-              slicer={slicer}
-              memberId={slicers[slicer.dimensionId]}
-              onChange={(memberId) => controller.setSlicer(slicer.dimensionId, memberId)}
-            />
-          ))}
-          <Separator orientation="vertical" className="data-[orientation=vertical]:h-6" />
-        </>
-      )}
-      {options.rowDepths.length === 0 ? null : (
-        <>
-          {options.rowDepths.map((control) => (
-            <DepthSelect
-              key={control.dimensionId}
-              store={store}
-              label={`${control.name} depth`}
-              options={control.options}
-              readDepth={() => controller.rowDepth(control.dimensionId)}
-              onChange={(depth) => controller.setRowDepth(control.dimensionId, depth)}
-            />
-          ))}
-          <AxisButtons
-            axis="rows"
-            onExpand={() => controller.expandAllRows()}
-            onCollapse={() => controller.collapseAllRows()}
-          />
-          <Separator orientation="vertical" className="data-[orientation=vertical]:h-6" />
-        </>
-      )}
+      <DepthSelect
+        store={store}
+        label="Row depth"
+        options={rowDepths}
+        readDepth={() => controller.rowDepth()}
+        onChange={(depth) => controller.setRowDepth(depth)}
+      />
+      <AxisButtons
+        axis="rows"
+        onExpand={() => controller.expandAllRows()}
+        onCollapse={() => controller.collapseAllRows()}
+      />
+      <Separator orientation="vertical" className="data-[orientation=vertical]:h-6" />
       <DepthSelect
         store={store}
         label="Time depth"
@@ -100,9 +81,12 @@ export function WorksheetToolbar({ controller, store, options }: WorksheetToolba
       </div>
       <Separator orientation="vertical" className="data-[orientation=vertical]:h-6" />
       <WorksheetSearch controller={controller} store={store} />
-      {options.filters.length === 0 ? null : (
-        <WorksheetFilter controller={controller} store={store} filters={options.filters} />
-      )}
+      <WorksheetFilter
+        controller={controller}
+        store={store}
+        filters={filters}
+        dimensionNames={options.dimensionNames}
+      />
       <KeyboardHelp />
     </div>
   );
@@ -115,7 +99,7 @@ function DepthSelect({
   readDepth,
   onChange,
 }: {
-  store: WorksheetStore;
+  store: AttributeWorksheetStore;
   label: string;
   options: readonly DepthOption[];
   /** Reads the shown depth from the store's state; re-read on every store change. */

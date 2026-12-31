@@ -2,20 +2,20 @@ import {
   MAX_QUERY_MEASURES,
   MAX_QUERY_PERIODS,
   MAX_QUERY_ROWS,
-  type CellMeta,
-  type CellQuery,
-  type CellQueryResult,
+  type AttributeCellMeta,
+  type AttributeCellQuery,
+  type AttributeCellQueryResult,
+  type PathStep,
   type Versions,
 } from '@demandpro/domain';
 import {
-  pathKey,
+  rowPathKey,
   type DimensionIndex,
-  type MeasureRow,
-  type NodePath,
-  type ProjectedRow,
+  type MeasureRowOfPath,
+  type ProjectedRowOfPath,
   type TimeColumn,
 } from '@demandpro/hierarchy';
-import type { WorksheetController } from './worksheet_controller';
+import type { AttributeWorksheetController } from './attribute_worksheet_controller';
 
 /** Entries kept before the least recently used are dropped (tech spec §10.3). */
 export const CELL_CACHE_LIMIT = 200_000;
@@ -24,75 +24,59 @@ export const STALENESS_POLL_MS = 60_000;
 
 /** What the cache needs from the API. */
 export interface CellFetcher {
-  cellsQuery(query: CellQuery): Promise<CellQueryResult>;
+  cellsQuery(query: AttributeCellQuery): Promise<AttributeCellQueryResult>;
   versions(scenarioId: string): Promise<Versions>;
 }
 
 export interface CachedCell {
   readonly value: number | null;
-  readonly meta: CellMeta;
+  readonly meta: AttributeCellMeta;
 }
 
 interface Entry extends CachedCell {
   readonly scenarioId: string;
   readonly measureId: string;
   readonly periodId: string;
-  /** Slicer members and row-path members together: dimension id → member id. */
-  readonly tuple: Readonly<Record<string, string>>;
+  /** The row path's values by attribute id, for the overlap test. */
+  readonly values: ReadonlyMap<string, string>;
 }
 
 export interface CellRequestInput {
   readonly scenarioId: string | undefined;
-  readonly slicers: Readonly<Record<string, string>>;
-  readonly rows: readonly ProjectedRow[];
+  readonly rows: readonly ProjectedRowOfPath[];
   readonly columns: readonly TimeColumn[];
 }
 
-/** The cell an edit changed, in the terms of the edit request (row + slicer members). */
+/** The cell an edit changed, in the terms of the edit request. */
 export interface EditedScope {
   readonly scenarioId: string;
   readonly measureId: string;
-  readonly members: Readonly<Record<string, string>>;
+  readonly path: readonly PathStep[];
   readonly periodId: string;
 }
 
-/** The hierarchies overlap is checked against (leaf ranges, §9.1). */
-export interface OverlapIndexes {
-  readonly dimensions: ReadonlyMap<string, DimensionIndex>;
-  readonly timeIndex: DimensionIndex;
+/**
+ * The canonical form of a row path (tech spec §8.3): its steps sorted by attribute id, so the
+ * same values in any order name the same cell.
+ */
+export function canonicalPath(path: readonly PathStep[]): PathStep[] {
+  return [...path].sort((a, b) =>
+    a.attributeId < b.attributeId ? -1 : a.attributeId > b.attributeId ? 1 : 0,
+  );
 }
 
-export interface CellCacheOptions {
-  readonly fetcher: CellFetcher;
-  readonly worksheetId: string;
-  /** Default {@link CELL_CACHE_LIMIT}. */
-  readonly maxEntries?: number;
-  /** Called with the new model version, before the cache is cleared; reload metadata here. */
-  readonly onModelVersionChange?: (modelVersion: number) => void | Promise<void>;
-  /** Receives fetch failures; the cells stay uncached and are requested again later. */
-  readonly onError?: (error: unknown) => void;
-}
-
-function slicerKeyOf(slicers: Readonly<Record<string, string>>): string {
-  return Object.entries(slicers)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([dimension, member]) => `${dimension}=${member}`)
-    .join(',');
-}
-
-/** The key of one cached cell: `scenario|slicerKey|rowPathKey|measure|period`. */
+/** The key of one cached cell: `scenario|canonical path|measure|period` (tech spec §10.3). */
 export function cellKey(
   scenarioId: string,
-  slicers: Readonly<Record<string, string>>,
-  rowPath: NodePath,
+  path: readonly PathStep[],
   measureId: string,
   periodId: string,
 ): string {
-  return `${scenarioId}|${slicerKeyOf(slicers)}|${pathKey(rowPath)}|${measureId}|${periodId}`;
+  return `${scenarioId}|${rowPathKey(canonicalPath(path))}|${measureId}|${periodId}`;
 }
 
-function membersOf(path: NodePath): Record<string, string> {
-  return Object.fromEntries(path.map((node) => [node.dimensionId, node.memberId]));
+function valuesOf(path: readonly PathStep[]): Map<string, string> {
+  return new Map(path.map((step) => [step.attributeId, step.valueId]));
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
@@ -103,18 +87,35 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
   return chunks;
 }
 
-/** Leaf ranges of two members intersect: one is an ancestor-or-self of the other. */
-function overlaps(index: DimensionIndex, a: string, b: string): boolean {
+/** Two periods overlap when one is an ancestor-or-self of the other (their weeks intersect). */
+function periodsOverlap(index: DimensionIndex, a: string, b: string): boolean {
   const first = index.idToIndex.get(a);
   const second = index.idToIndex.get(b);
   if (first === undefined || second === undefined) {
-    // An unknown member cannot be ruled out, so treat it as affected.
+    // An unknown period cannot be ruled out, so treat it as affected.
     return true;
   }
   return (
     (index.leafLo[first] as number) < (index.leafHi[second] as number) &&
     (index.leafLo[second] as number) < (index.leafHi[first] as number)
   );
+}
+
+/**
+ * Whether two row scopes may share a main item (tech spec §6.3, §10.3): they are apart only when
+ * some attribute is on both paths with different values.
+ */
+export function pathsOverlap(
+  a: ReadonlyMap<string, string>,
+  b: ReadonlyMap<string, string>,
+): boolean {
+  for (const [attributeId, valueId] of a) {
+    const other = b.get(attributeId);
+    if (other !== undefined && other !== valueId) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -135,8 +136,8 @@ export function weightedDependants(
 }
 
 /**
- * Client-side cache of aggregated cell values (tech spec §10.3). Keys are by member, so
- * expanding and collapsing never invalidates anything: cells that are already cached are not
+ * Client-side cache of aggregated cell values (tech spec §10.3). Keys are by canonical row path,
+ * so expanding and collapsing never invalidates anything: cells that are already cached are not
  * fetched again. After an edit, entries whose scope overlaps the edited scope are dropped and
  * the visible cells are fetched again. Requests are batched within the API caps.
  */
@@ -162,15 +163,14 @@ export class CellCache {
     return this.entries.size;
   }
 
-  /** The cached cell of a measure row and period, or `undefined` while it is not loaded. */
+  /** The cached cell of a row path, measure and period, or `undefined` while it is not loaded. */
   getCell(
     scenarioId: string,
-    slicers: Readonly<Record<string, string>>,
-    rowPath: NodePath,
+    path: readonly PathStep[],
     measureId: string,
     periodId: string,
   ): CachedCell | undefined {
-    const key = cellKey(scenarioId, slicers, rowPath, measureId, periodId);
+    const key = cellKey(scenarioId, path, measureId, periodId);
     const entry = this.entries.get(key);
     if (entry === undefined) {
       return undefined;
@@ -194,32 +194,33 @@ export class CellCache {
    */
   async request(input: CellRequestInput): Promise<void> {
     this.lastRequest = input;
-    const { scenarioId, slicers } = input;
+    const { scenarioId } = input;
     if (scenarioId === undefined) {
       return;
     }
     const periodIds = [...new Set(input.columns.map((column) => column.periodId))];
-    const measureRows = input.rows.filter((row): row is MeasureRow => row.kind === 'measure');
+    const measureRows = input.rows.filter((row): row is MeasureRowOfPath => row.kind === 'measure');
 
     // Rows missing at least one period, grouped by the set of measures their path needs, so a
-    // terminal member's measures share one query.
-    const byPath = new Map<string, { path: NodePath; measures: Map<string, string[]> }>();
+    // collapsed row's measures share one query.
+    const byPath = new Map<string, { path: PathStep[]; measures: Map<string, string[]> }>();
     for (const row of measureRows) {
       const missing = periodIds.filter((periodId) => {
-        const key = cellKey(scenarioId, slicers, row.path, row.measureId, periodId);
+        const key = cellKey(scenarioId, row.path, row.measureId, periodId);
         return !this.entries.has(key) && !this.inflight.has(key);
       });
       if (missing.length === 0) {
         continue;
       }
-      const id = pathKey(row.path);
-      const group = byPath.get(id) ?? { path: row.path, measures: new Map() };
+      const path = canonicalPath(row.path);
+      const id = rowPathKey(path);
+      const group = byPath.get(id) ?? { path, measures: new Map() };
       group.measures.set(row.measureId, missing);
       byPath.set(id, group);
     }
     const groups = new Map<
       string,
-      { measureIds: string[]; paths: NodePath[]; periods: Set<string> }
+      { measureIds: string[]; paths: PathStep[][]; periods: Set<string> }
     >();
     for (const { path, measures } of byPath.values()) {
       const measureIds = [...measures.keys()].sort();
@@ -232,7 +233,7 @@ export class CellCache {
       groups.set(id, group);
     }
 
-    const queries: Array<{ paths: NodePath[]; measureIds: string[]; periodIds: string[] }> = [];
+    const queries: Array<{ paths: PathStep[][]; measureIds: string[]; periodIds: string[] }> = [];
     for (const group of groups.values()) {
       for (const measureIds of chunk(group.measureIds, MAX_QUERY_MEASURES)) {
         for (const paths of chunk(group.paths, MAX_QUERY_ROWS)) {
@@ -244,7 +245,7 @@ export class CellCache {
     }
     await Promise.all(
       queries.map((query) => {
-        const fetch = this.run(scenarioId, slicers, query);
+        const fetch = this.run(scenarioId, query);
         this.running.add(fetch);
         return fetch.finally(() => this.running.delete(fetch));
       }),
@@ -260,12 +261,11 @@ export class CellCache {
 
   private async run(
     scenarioId: string,
-    slicers: Readonly<Record<string, string>>,
-    query: { paths: NodePath[]; measureIds: string[]; periodIds: string[] },
+    query: { paths: PathStep[][]; measureIds: string[]; periodIds: string[] },
   ): Promise<void> {
     const keys = query.paths.flatMap((path) =>
       query.measureIds.flatMap((measureId) =>
-        query.periodIds.map((periodId) => cellKey(scenarioId, slicers, path, measureId, periodId)),
+        query.periodIds.map((periodId) => cellKey(scenarioId, path, measureId, periodId)),
       ),
     );
     const fetchId = (this.fetches += 1);
@@ -275,8 +275,7 @@ export class CellCache {
       const result = await this.options.fetcher.cellsQuery({
         scenarioId,
         worksheetId: this.options.worksheetId,
-        rows: query.paths.map((path) => ({ members: membersOf(path) })),
-        slicers: { ...slicers },
+        rows: query.paths.map((path) => ({ path })),
         measureIds: query.measureIds,
         periodIds: query.periodIds,
       });
@@ -285,23 +284,17 @@ export class CellCache {
         return;
       }
       query.paths.forEach((path, row) => {
+        const values = valuesOf(path);
         query.measureIds.forEach((measureId, measure) => {
           const meta = result.meta[row]?.[measure];
-          const values = result.values[row]?.[measure];
-          if (meta === undefined || values === undefined) {
+          const cells = result.values[row]?.[measure];
+          if (meta === undefined || cells === undefined) {
             return;
           }
           query.periodIds.forEach((periodId, period) => {
             this.store(
-              {
-                scenarioId,
-                measureId,
-                periodId,
-                tuple: { ...slicers, ...membersOf(path) },
-                value: values[period] ?? null,
-                meta,
-              },
-              cellKey(scenarioId, slicers, path, measureId, periodId),
+              { scenarioId, measureId, periodId, values, value: cells[period] ?? null, meta },
+              cellKey(scenarioId, path, measureId, periodId),
             );
           });
         });
@@ -331,31 +324,26 @@ export class CellCache {
 
   /**
    * Drops every entry that an edit of `edited` can have changed: entries of the edited measure
-   * (and of measures weighted by it) whose row-path members and period are ancestors-or-self or
-   * descendants of the edited members and period (tech spec §10.3). Returns how many were
-   * dropped. The visible cells are then fetched again.
+   * (and of measures weighted by it) whose period meets the edited one and whose row path may
+   * share a main item with the edited path, by the overlap test of tech spec §6.3 (§10.3).
+   * Returns how many were dropped. The visible cells are then fetched again.
    */
   invalidateOverlapping(
     edited: EditedScope,
-    indexes: OverlapIndexes,
+    timeIndex: DimensionIndex,
     dependants: ReadonlyMap<string, readonly string[]> = new Map(),
   ): number {
     const measures = new Set([edited.measureId, ...(dependants.get(edited.measureId) ?? [])]);
+    const editedValues = valuesOf(edited.path);
     let removed = 0;
     for (const [key, entry] of this.entries) {
       if (entry.scenarioId !== edited.scenarioId || !measures.has(entry.measureId)) {
         continue;
       }
-      if (!overlaps(indexes.timeIndex, entry.periodId, edited.periodId)) {
+      if (!periodsOverlap(timeIndex, entry.periodId, edited.periodId)) {
         continue;
       }
-      const touched = Object.entries(edited.members).every(([dimensionId, memberId]) => {
-        const cached = entry.tuple[dimensionId];
-        const index = indexes.dimensions.get(dimensionId);
-        // A measure that is not defined over the dimension (D15) spans all of it.
-        return cached === undefined || index === undefined || overlaps(index, cached, memberId);
-      });
-      if (touched) {
+      if (pathsOverlap(entry.values, editedValues)) {
         this.entries.delete(key);
         removed += 1;
       }
@@ -443,12 +431,25 @@ export class CellCache {
   }
 }
 
+export interface CellCacheOptions {
+  readonly fetcher: CellFetcher;
+  readonly worksheetId: string;
+  /** Default {@link CELL_CACHE_LIMIT}. */
+  readonly maxEntries?: number;
+  /** Called with the new model version, before the cache is cleared; reload metadata here. */
+  readonly onModelVersionChange?: (modelVersion: number) => void | Promise<void>;
+  /** Receives fetch failures; the cells stay uncached and are requested again later. */
+  readonly onError?: (error: unknown) => void;
+}
+
 /** Sends the controller's cell requests to the cache. Returns the disconnect function. */
-export function connectCellCache(controller: WorksheetController, cache: CellCache): () => void {
+export function connectCellCache(
+  controller: AttributeWorksheetController,
+  cache: CellCache,
+): () => void {
   return controller.onCellRequest((request) => {
     void cache.request({
       scenarioId: request.scenarioId,
-      slicers: controller.getViewModel().slicers,
       rows: request.rows,
       columns: request.columns,
     });

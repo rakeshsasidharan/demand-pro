@@ -1,11 +1,11 @@
 import type { HeaderBand, HeaderCell, TimeColumn } from '@demandpro/hierarchy';
 import { describe, expect, it } from 'vitest';
-import { setup } from '../test_support';
+import { attributeSetup } from '../attribute_test_support';
 import {
   cellName,
   headerCellName,
   headerCellPath,
-  memberRowName,
+  groupRowName,
   visibleHeaderCells,
 } from './grid_layout';
 
@@ -44,7 +44,7 @@ describe('visibleHeaderCells', () => {
 
 describe('headerCellPath', () => {
   it('uses the column path for a period cell and rebuilds the node of an expanded period', () => {
-    const { controller } = setup();
+    const { controller } = attributeSetup();
     controller.expandAll();
     const model = controller.getViewModel();
     const quarter = model.bands
@@ -71,24 +71,27 @@ describe('headerCellPath', () => {
 });
 
 describe('accessible names', () => {
-  it('names members, cells and headers as the tech spec says', () => {
-    expect(memberRowName('Laptops', 'Product', 'Category', 'expanded')).toBe(
-      'Laptops, Product Category, expanded',
+  it('names group rows, cells and headers as the tech spec says', () => {
+    expect(groupRowName('Turin', { dimension: 'Server', attribute: 'Family' }, 'expanded')).toBe(
+      'Turin, Server Family, expanded',
     );
-    expect(memberRowName('Item', 'Product', 'Item', undefined)).toBe('Item, Product Item');
-    // The root belongs to no level (#163).
-    expect(memberRowName('All products', 'Product', '', 'expanded')).toBe(
-      'All products, Product, expanded',
+    expect(
+      groupRowName('T-1S-64C', { dimension: 'Server', attribute: 'Server Type' }, 'collapsed'),
+    ).toBe('T-1S-64C, Server Server Type, collapsed');
+    expect(groupRowName('EMEA', { dimension: 'Site', attribute: 'Region' }, undefined)).toBe(
+      'EMEA, Site Region',
     );
+    // The All row belongs to no attribute.
+    expect(groupRowName('All', undefined, 'expanded')).toBe('All, expanded');
     expect(
       cellName({
         measure: 'Forecast',
-        path: 'Laptops, EMEA',
+        path: 'Turin, EMEA',
         period: 'Q2 2027',
         value: '1,250',
         editable: false,
       }),
-    ).toBe('Forecast for Laptops, EMEA, Q2 2027: 1,250, read-only');
+    ).toBe('Forecast for Turin, EMEA, Q2 2027: 1,250, read-only');
     expect(
       cellName({
         measure: 'Forecast',

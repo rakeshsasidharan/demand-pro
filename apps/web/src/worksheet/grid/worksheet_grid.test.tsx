@@ -1,10 +1,10 @@
-import type { MemberRow, NodePath, ProjectedRow, TimeColumn } from '@demandpro/hierarchy';
+import type { GroupRow, NodePath, ProjectedRowOfPath, TimeColumn } from '@demandpro/hierarchy';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import type { WorksheetViewModel } from '../view_model';
-import { setup } from '../test_support';
+import { attributeSetup as setup } from '../attribute_test_support';
+import type { AttributeWorksheetViewModel } from '../view_model';
 import { WorksheetGrid, type GridCell, type GridLabels } from './worksheet_grid';
 
 // jsdom has no layout; the virtualizer needs a size for the scroll element.
@@ -22,11 +22,10 @@ beforeAll(() => {
 });
 
 const LABELS: GridLabels = {
-  dimensionOrder: ['product', 'location'],
-  memberName: (row: MemberRow) => row.memberId.toUpperCase(),
+  rowAttributes: setup().controller.getViewModel().rowAttributes,
   measureName: (id) => `Measure ${id}`,
   dimensionName: (id) => id,
-  pathName: (path: NodePath) => path.map((node) => node.memberId).join(', '),
+  pathName: (path) => (path.length === 0 ? 'All' : path.map((step) => step.valueId).join(', ')),
   periodName: (column: TimeColumn) => column.periodId,
   nonDimensionedHint: (ids) => `Not broken down by ${ids.join(', ')}`,
 };
@@ -42,10 +41,13 @@ const LOADED: GridCell = {
   pending: false,
 };
 
-function view(model: WorksheetViewModel, props: Partial<Parameters<typeof WorksheetGrid>[0]> = {}) {
+function view(
+  model: AttributeWorksheetViewModel,
+  props: Partial<Parameters<typeof WorksheetGrid>[0]> = {},
+) {
   const handlers = {
     onViewportChange: vi.fn(),
-    onToggleMember: vi.fn(),
+    onToggleRow: vi.fn(),
     onTogglePeriod: vi.fn(),
     onSelectCell: vi.fn(),
   };
@@ -64,21 +66,53 @@ function expanded() {
 }
 
 describe('WorksheetGrid structure', () => {
-  it('draws member rows with a chevron, the level badge and the spec accessible name', () => {
-    const base = setup().controller.getViewModel();
-    const model = {
-      ...base,
-      rows: base.rows.map((row) =>
-        row.kind === 'member' ? { ...row, levelName: `Level ${row.depth}` } : row,
+  it('draws group rows with a chevron, the attribute badge and the spec accessible name', () => {
+    view(setup().controller.getViewModel());
+    const turin = screen.getByRole('rowheader', { name: 'Turin, server Family, collapsed' });
+    expect(turin).toHaveAttribute('aria-expanded', 'false');
+    expect(within(turin).getByRole('button', { name: 'Expand Turin' })).toBeInTheDocument();
+    const badge = within(turin).getByText('Family');
+    // The badge and the dimension rule use theme tokens, not colour values.
+    expect(badge.className).toContain('text-dim-1');
+    expect(turin.querySelector('[data-rule="1"]')?.className).toContain('bg-dim-1');
+    expect(turin.querySelector('[data-rule="2"]')).toBeNull();
+  });
+
+  it('gives the All row no badge and no rule, and names it by its state', () => {
+    view(setup().controller.getViewModel());
+    const all = screen.getByRole('rowheader', { name: 'All, expanded' });
+    expect(within(all).getByRole('button', { name: 'Collapse All' })).toBeInTheDocument();
+    expect(all.querySelector('[data-rule]')).toBeNull();
+    expect(within(all).queryByText('Family')).toBeNull();
+  });
+
+  it('draws a rule per level, coloured by dimension, down to the deepest row', () => {
+    view(expanded());
+    const region = screen.getAllByRole('rowheader', { name: /, site Region$/ })[0] as HTMLElement;
+    // Family, Vendor and Server Type are the server dimension; Region is the site dimension.
+    expect(
+      [...region.querySelectorAll('[data-rule]')].map((rule) =>
+        rule.className.includes('bg-dim-1') ? 1 : rule.className.includes('bg-dim-2') ? 2 : 0,
       ),
-    };
-    view(model);
-    const laptops = screen.getByRole('rowheader', { name: 'LAPTOPS, product Level 1, collapsed' });
-    expect(laptops).toHaveAttribute('aria-expanded', 'false');
-    expect(within(laptops).getByRole('button', { name: 'Expand LAPTOPS' })).toBeInTheDocument();
-    expect(within(laptops).getByText('Level 1')).toBeInTheDocument();
-    // The dimension rule uses a theme token, not a colour value.
-    expect(laptops.className).toContain('border-l-dim-1');
+    ).toEqual([1, 1, 1, 2]);
+    expect(within(region).getByText('Region').className).toContain('text-dim-2');
+    // The innermost attribute has nothing to expand.
+    expect(within(region).queryByRole('button')).toBeNull();
+    expect(region).not.toHaveAttribute('aria-expanded');
+  });
+
+  it('puts the measures of a collapsed row right under it, with no extra All row', () => {
+    view(setup().controller.getViewModel());
+    const headers = screen.getAllByRole('rowheader').map((el) => el.textContent);
+    expect(headers).toEqual([
+      'All',
+      'TurinFamily',
+      'Measure units',
+      'Measure capacity',
+      'GenoaFamily',
+      'Measure units',
+      'Measure capacity',
+    ]);
   });
 
   it('distinguishes measure rows from member rows and gives them no chevron', () => {
@@ -94,11 +128,11 @@ describe('WorksheetGrid structure', () => {
 
   it('shows a tooltip trigger on measure rows that ignore a dimension (D15)', () => {
     const base = setup().controller.getViewModel();
-    const rows: ProjectedRow[] = [
-      { kind: 'measure', key: 'm', path: [], measureId: 'asp', nonDimensioned: ['location'] },
+    const rows: ProjectedRowOfPath[] = [
+      { kind: 'measure', key: 'm', path: [], measureId: 'asp', nonDimensioned: ['site'] },
     ];
     view({ ...base, rows });
-    expect(screen.getByRole('img', { name: 'Not broken down by location' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Not broken down by site' })).toBeInTheDocument();
   });
 
   it('draws one header cell per band cell with spans and toggles for expandable periods', () => {
@@ -180,7 +214,7 @@ describe('WorksheetGrid cells', () => {
 
   it('marks the selected cell and reports clicks through onSelectCell', async () => {
     const model = setup().controller.getViewModel();
-    const first = model.rows.find((r) => r.kind === 'measure') as ProjectedRow;
+    const first = model.rows.find((r) => r.kind === 'measure') as ProjectedRowOfPath;
     const column = model.columns[0] as TimeColumn;
     const { onSelectCell, rerender } = view(model);
     const user = userEvent.setup();
@@ -195,7 +229,7 @@ describe('WorksheetGrid cells', () => {
           cellAt={() => LOADED}
           selected={{ rowKey: first.key, columnKey: column.key }}
           onViewportChange={vi.fn()}
-          onToggleMember={vi.fn()}
+          onToggleRow={vi.fn()}
           onTogglePeriod={vi.fn()}
         />
       </TooltipProvider>,
@@ -208,17 +242,14 @@ describe('WorksheetGrid cells', () => {
 });
 
 describe('WorksheetGrid interactions', () => {
-  it('forwards member and period toggles with their paths', async () => {
+  it('forwards row and period toggles with their paths', async () => {
     const model = setup().controller.getViewModel();
-    const { onToggleMember, onTogglePeriod } = view(model);
+    const { onToggleRow, onTogglePeriod } = view(model);
     const user = userEvent.setup();
-    const member = model.rows.find((r) => r.kind === 'member' && r.hasChildren) as MemberRow;
-    const laptops = model.rows.find(
-      (r) => r.kind === 'member' && r.memberId === 'laptops',
-    ) as MemberRow;
-    expect(member.hasChildren).toBe(true);
-    await user.click(screen.getByRole('button', { name: 'Expand LAPTOPS' }));
-    expect(onToggleMember).toHaveBeenCalledWith(laptops.path);
+    const turin = model.rows.find((r) => r.kind === 'group' && r.valueId === 'turin') as GroupRow;
+    await user.click(screen.getByRole('button', { name: 'Expand Turin' }));
+    expect(onToggleRow).toHaveBeenCalledWith(turin.path);
+    expect(turin.path).toEqual([{ attributeId: 'family', valueId: 'turin' }]);
     const column = model.columns.find((c) => c.hasChildren && !c.expanded) as TimeColumn;
     await user.click(
       screen.getByRole('button', { name: `Expand ${column.periodId.toUpperCase()}` }),
@@ -277,10 +308,10 @@ describe('WorksheetGrid virtualization', () => {
   it('keeps only a window of a very large view model in the DOM', () => {
     const base = setup().controller.getViewModel();
     const template = base.rows.find((r) => r.kind === 'measure') as Extract<
-      ProjectedRow,
+      ProjectedRowOfPath,
       { kind: 'measure' }
     >;
-    const rows: ProjectedRow[] = Array.from({ length: 50_000 }, (_, index) => ({
+    const rows: ProjectedRowOfPath[] = Array.from({ length: 50_000 }, (_, index) => ({
       ...template,
       key: `row-${index}`,
     }));
