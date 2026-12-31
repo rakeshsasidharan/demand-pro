@@ -10,7 +10,8 @@ export class CellRequestError extends Error {
       | 'scenario_busy'
       | 'conflict'
       | 'not_editable'
-      | 'scope_too_large',
+      | 'scope_too_large'
+      | 'invalid_path',
     message: string,
   ) {
     super(message);

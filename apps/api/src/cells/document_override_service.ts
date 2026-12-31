@@ -11,7 +11,7 @@ import type { AuditItem, AuditStore } from '../event_log/audit_projection';
 import { queryContextOf } from './document_context';
 import { CellRequestError } from './errors';
 import type { ReasonService } from './reason_store';
-import type { ScenarioAccess } from './scenario_registry';
+import { treeStateOf, type ScenarioAccess } from './scenario_registry';
 
 /** Whether two members of one dimension share leaves: one is the other or an ancestor of it. */
 export function overlaps(index: DimensionIndex, memberA: number, memberB: number): boolean {
@@ -68,12 +68,13 @@ export class DocumentOverrideService implements OverridePort {
       throw new CellRequestError(404, 'not_found', `Scenario "${query.scenarioId}" does not exist`);
     }
     const target = await this.scenarios.read(query.scenarioId, (view) => {
-      const context = queryContextOf(view.state.model);
+      const state = treeStateOf(view.state);
+      const context = queryContextOf(state.model);
       const measure = context.measures.get(query.measureId);
       if (measure === undefined) {
         throw new CellRequestError(404, 'not_found', `Measure "${query.measureId}" does not exist`);
       }
-      const loaded = view.state.cubes.get(measure.cubeId);
+      const loaded = state.cubes.get(measure.cubeId);
       if (loaded === undefined) {
         throw new CellRequestError(404, 'not_found', `Cube "${measure.cubeId}" does not exist`);
       }

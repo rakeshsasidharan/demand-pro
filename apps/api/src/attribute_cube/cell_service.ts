@@ -13,10 +13,13 @@ import {
 import type { AttributeScenarioCube } from './attribute_cube';
 import { spreadAttributeEdit, type AttributeSpreadMeasure } from './spread';
 
+/** What the cell functions read of a measure: an `AttributeMeasure` or a `MeasureDefinition`. */
+export type AttributeContextMeasure = AttributeSpreadMeasure & Pick<MeasureDefinition, 'cubeId'>;
+
 /** The cubes of one scenario, and which measures live in which. */
 export interface AttributeCellContext {
   readonly cubes: ReadonlyMap<string, AttributeScenarioCube>;
-  readonly measures: ReadonlyMap<string, MeasureDefinition>;
+  readonly measures: ReadonlyMap<string, AttributeContextMeasure>;
   /** The worksheet's row dimension ids, for `nonDimensioned` (D15). */
   readonly rowDimensionIds: readonly string[];
   /** Weeks with an index below this are closed (D13). */
@@ -36,7 +39,7 @@ function cubeOf(
   measureId: string,
 ): {
   cube: AttributeScenarioCube;
-  measure: MeasureDefinition;
+  measure: AttributeContextMeasure;
 } {
   const measure = context.measures.get(measureId);
   const cube = measure === undefined ? undefined : context.cubes.get(measure.cubeId);
@@ -48,7 +51,7 @@ function cubeOf(
 
 function spreadable(
   cube: AttributeScenarioCube,
-  measure: MeasureDefinition,
+  measure: AttributeContextMeasure,
   registry: AggregatorRegistry,
 ): boolean {
   const plan = planEvaluation(
@@ -66,7 +69,7 @@ function spreadable(
 
 /**
  * `POST /cells/query` on row paths (tech spec §8.3): values, editability, locked periods and
- * hold flags. Throws `InvalidPathError` (answered as `400 invalid_path`) for a path the model
+ * the override and hold flags. Throws `InvalidPathError` (answered as `400 invalid_path`) for a path the model
  * does not have. Steps on dimensions a measure's cube lacks are ignored, and the dimension is
  * reported as `nonDimensioned` (D15).
  */
@@ -93,7 +96,12 @@ export function queryAttributeCells(
         return weeks;
       });
       rowValues.push(ranges.map(([lo, hi]) => cube.cellOverWeeks(measureId, scope, lo, hi)));
-      rowFlags.push(ranges.map(([lo, hi]) => cube.holdFlags(measureId, scope, lo, hi)));
+      rowFlags.push(
+        ranges.map(
+          ([lo, hi]) =>
+            cube.overrideFlags(measureId, scope, lo, hi) | cube.holdFlags(measureId, scope, lo, hi),
+        ),
+      );
       const nonDimensioned = context.rowDimensionIds.filter(
         (id) => !cube.structure.dimensionIds.includes(id),
       );
@@ -169,7 +177,7 @@ export function editAttributeCells(
     const result = spreadAttributeEdit(
       cube,
       {
-        measure: measure as AttributeSpreadMeasure,
+        measure,
         path: edit.path,
         periodId: edit.periodId,
         target: edit.clear === true ? null : edit.value,

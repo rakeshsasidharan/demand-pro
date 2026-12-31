@@ -1,4 +1,4 @@
-import { loadModel } from '../model_document/loaded_model';
+import { loadScenarioIds } from '../model_document/loaded_model';
 import type { BlobStore, LogStore } from './log_store';
 
 /**
@@ -57,18 +57,17 @@ export async function referencedBlobs(log: LogStore, blobs: BlobStore): Promise<
   }
   const referenced = new Set<string>([head.modelKey]);
   // Scenarios come from the model document, never from a scan of the table.
-  const model = await loadModel(blobs, head.modelKey);
-  for (const scenario of model.document.scenarios) {
-    const pointer = await log.basePointer(scenario.id);
+  for (const scenarioId of await loadScenarioIds(blobs, head.modelKey)) {
+    const pointer = await log.basePointer(scenarioId);
     if (pointer !== undefined) {
       referenced.add(pointer.blobKey);
     }
-    const tail = await log.tail(scenario.id);
+    const tail = await log.tail(scenarioId);
     if (tail === undefined) {
       continue;
     }
     // Entries a base covers may be expired but not yet deleted: they still count.
-    const entries = await log.range(scenario.id, 1, tail.version);
+    const entries = await log.range(scenarioId, 1, tail.version);
     for (const entry of entries) {
       if (entry.blobKey !== undefined) {
         referenced.add(entry.blobKey);

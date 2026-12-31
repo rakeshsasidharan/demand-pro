@@ -2,13 +2,18 @@ import type { AggregatorRegistry } from '@demandpro/aggregation';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import compress from '@fastify/compress';
 import { requireAdmin } from './auth/authorization';
+import { AttributeHistoryService } from './attribute_history/history_service';
 import {
+  AttributeCellEditService,
+  AttributeCellQueryService,
+  AttributeHoldService,
   DocumentOverrideService,
   ReasonService,
   ReplicaCellEditService,
   ReplicaCellQueryService,
   ReplicaHoldService,
   ScenarioRegistry,
+  attributeStateOf,
   cellRoutes,
   overrideRoutes,
   type ReasonStore,
@@ -42,6 +47,9 @@ export interface DocumentAppOptions {
   /** Registers the admin import endpoints; the `jobs` are those of `stores`. */
   readonly imports?: Omit<ImportRoutesOptions, 'jobs'>;
 }
+
+/** The shape of a scenario id; anything else is not looked up. */
+const SCENARIO_ID = /^[1-9]\d{0,17}$/;
 
 /** Responses smaller than this are not worth compressing. */
 const COMPRESSION_THRESHOLD_BYTES = 1024;
@@ -113,19 +121,40 @@ export function registerDocumentRoutes(
     aggregators: options.aggregators,
     health: createModelHeadHealthProbe(log),
   });
+  const registry = options.aggregators === undefined ? {} : { registry: options.aggregators };
+  const attributeQueries = new AttributeCellQueryService(scenarios, options.aggregators);
+  const attributeEdits = new AttributeCellEditService(scenarios, reasons, {
+    ...registry,
+    log: logEvent,
+  });
+  const attributeHolds = new AttributeHoldService(scenarios, { log: logEvent });
   void app.register(cellRoutes, {
     prefix: '/api',
     service: new ReplicaCellQueryService(scenarios, options.aggregators),
     ...userOf,
-    editService: new ReplicaCellEditService(scenarios, reasons, {
-      ...(options.aggregators === undefined ? {} : { registry: options.aggregators }),
-      log: logEvent,
-    }),
+    editService: new ReplicaCellEditService(scenarios, reasons, { ...registry, log: logEvent }),
     holdService: new ReplicaHoldService(scenarios),
+    // Row paths (D28): the same endpoints on a model in the attribute format.
+    attributeService: {
+      query: (query) => attributeQueries.query(query),
+      edit: (request, user) => attributeEdits.edit(request, user),
+      setHeld: (request, user) => attributeHolds.setHeld(request, user),
+    },
   });
   void app.register(overrideRoutes, {
     prefix: '/api',
     service: new DocumentOverrideService(scenarios, reasons, stores.audit),
+    attributeHistory: new AttributeHistoryService(
+      {
+        document: (scenarioId) =>
+          SCENARIO_ID.test(scenarioId)
+            ? scenarios.read(scenarioId, (view) => attributeStateOf(view.state).document)
+            : Promise.resolve(undefined),
+      },
+      stores.audit,
+      blobs,
+      reasons,
+    ),
     adminPreHandler: requireAdmin,
   });
   void app.register(adminModelRoutes, {

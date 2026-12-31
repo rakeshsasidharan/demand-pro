@@ -26,7 +26,11 @@ export class CountSectionError extends Error {
 }
 
 /** Counts the non-null cells of every measure on every intersection of the cubes. */
-export function encodeCountSection(cubes: readonly LoadedCube[]): Buffer {
+export function encodeCountSection(
+  cubes: readonly (Pick<LoadedCube, 'values'> & {
+    readonly structure: Pick<LoadedCube['structure'], 'rowCount' | 'weekCount' | 'rowIds'>;
+  })[],
+): Buffer {
   const measures: string[] = [];
   const measureIndex = new Map<string, number>();
   const intersections: string[] = [];

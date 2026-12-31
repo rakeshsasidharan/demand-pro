@@ -66,6 +66,11 @@ export const CATCH_UP_PAGE_ENTRIES = 100;
  */
 export interface Plan<R> {
   readonly payload?: Uint8Array;
+  /**
+   * The format the `payload` is sealed with; default `WRITE_FORMAT`. A delta that carries change
+   * summaries is sealed in `DELTA_SUMMARY_FORMAT` (`deltaWriteFormat`).
+   */
+  readonly format?: number;
   /** The state as `machine.encode` writes it. It is committed as a `base` entry with its own blob. */
   readonly base?: Uint8Array;
   readonly result: R;
@@ -250,7 +255,7 @@ export class ScenarioReplica<S> {
       const next = this.version + 1;
       const entry =
         plan.base === undefined
-          ? await this.deltaEntry(request, commitId, attempt, next, body, now())
+          ? await this.deltaEntry(request, commitId, attempt, next, body, now(), plan.format)
           : await this.baseEntry(request, commitId, attempt, next, body, now());
       let outcome: 'won' | 'lost' | 'unknown';
       try {
@@ -302,6 +307,7 @@ export class ScenarioReplica<S> {
     version: number,
     payload: Uint8Array,
     at: number,
+    format?: number,
   ): Promise<LogEntry> {
     const base = {
       scenarioId: this.scenarioId,
@@ -314,7 +320,7 @@ export class ScenarioReplica<S> {
       ...(request.user === undefined ? {} : { user: request.user }),
     };
     // What is stored carries its format number: inline in the entry or in the blob.
-    const stored = sealBody(payload);
+    const stored = sealBody(payload, format);
     if (stored.byteLength <= (this.options.inlineLimitBytes ?? DEFAULT_INLINE_LIMIT_BYTES)) {
       return { ...base, payload: stored };
     }

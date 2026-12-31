@@ -23,7 +23,7 @@ import {
   type Evaluation as HoldEvaluation,
 } from './hold_evaluation';
 import type { QueryMeasure } from './query_context';
-import type { ScenarioAccess, ScenarioView } from './scenario_registry';
+import { treeStateOf, type ScenarioAccess, type ScenarioView } from './scenario_registry';
 
 const SCENARIO_ID = /^[1-9]\d{0,17}$/;
 /** How often a request is retried when the model changes between reading it and committing. */
@@ -41,7 +41,7 @@ function checkScenarioId(scenarioId: string): void {
 function cubesOf(view: ScenarioView, cubeIds: readonly string[]): Map<string, LoadedCube> {
   const cubes = new Map<string, LoadedCube>();
   for (const cubeId of cubeIds) {
-    const loaded = view.state.cubes.get(cubeId);
+    const loaded = treeStateOf(view.state).cubes.get(cubeId);
     if (loaded === undefined) {
       throw new CellRequestError(404, 'not_found', `Cube "${cubeId}" does not exist`);
     }
@@ -68,7 +68,7 @@ export class ReplicaCellQueryService {
   public async query(query: CellQuery): Promise<CellQueryResult> {
     checkScenarioId(query.scenarioId);
     return this.scenarios.read(query.scenarioId, (view) => {
-      const context = documentContext(view.state.model);
+      const context = documentContext(treeStateOf(view.state).model);
       const worksheet = context.worksheets.get(query.worksheetId);
       if (worksheet === undefined) {
         throw new CellRequestError(
@@ -146,7 +146,7 @@ export class ReplicaCellEditService {
     for (let attempt = 1; ; attempt += 1) {
       const { epoch, context } = await this.scenarios.read(request.scenarioId, (view) => ({
         epoch: view.epoch,
-        context: documentContext(view.state.model),
+        context: documentContext(treeStateOf(view.state).model),
       }));
       const cubeIds = validateEditRequest(request, context);
       const reasons = await this.activeReasons(request);
@@ -185,7 +185,7 @@ export class ReplicaCellEditService {
       }
       const evaluation = evaluateEdits(
         request,
-        documentContext(view.state.model),
+        documentContext(treeStateOf(view.state).model),
         cubesOf(view, cubeIds),
         reasons,
         this.options,
@@ -215,7 +215,7 @@ export class ReplicaCellEditService {
         const view: ScenarioView = { state, version, epoch };
         const evaluation = evaluateEdits(
           request,
-          documentContext(state.model),
+          documentContext(treeStateOf(state).model),
           cubesOf(view, cubeIds),
           reasons,
           this.options,
@@ -239,7 +239,7 @@ export class ReplicaCellEditService {
             source,
             cubes,
             audit: auditOf(evaluation),
-            effects: effectsOf(state, cubes),
+            effects: effectsOf(treeStateOf(state), cubes),
           }),
           result: evaluation,
         };
@@ -284,7 +284,7 @@ export class ReplicaHoldService {
     for (let attempt = 1; ; attempt += 1) {
       const { epoch, context } = await this.scenarios.read(request.scenarioId, (view) => ({
         epoch: view.epoch,
-        context: documentContext(view.state.model),
+        context: documentContext(treeStateOf(view.state).model),
       }));
       const cubeIds = validateHoldRequest(request, context);
       const outcome = await this.commit(request, epoch, cubeIds, commitId, user);
@@ -313,7 +313,7 @@ export class ReplicaHoldService {
         const view: ScenarioView = { state, version, epoch };
         const evaluation = evaluateHolds(
           request,
-          documentContext(state.model),
+          documentContext(treeStateOf(state).model),
           cubesOf(view, cubeIds),
           this.options,
         );

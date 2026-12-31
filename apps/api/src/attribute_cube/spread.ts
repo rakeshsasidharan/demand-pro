@@ -31,6 +31,13 @@ export interface AttributeSpreadRequest {
 
 export type SpreadMethod = 'set' | 'proportional' | 'equal' | 'clear';
 
+export interface SpreadEdit extends CellChange {
+  readonly previous: number | null;
+  readonly effective: number | null;
+  /** The stored value the change replaced, so an evaluation can put it back. */
+  readonly replaced: number | null;
+}
+
 export interface AttributeSpreadApplied {
   readonly ok: true;
   readonly method: SpreadMethod;
@@ -42,8 +49,12 @@ export interface AttributeSpreadApplied {
   readonly factor: number | null;
   readonly resultingValue: number | null;
   readonly roundingDelta: number;
-  /** Each changed cell with its previous value, as the history needs it. */
-  readonly edits: readonly (CellChange & { readonly previous: number | null })[];
+  /**
+   * Each changed cell: `value` is what is stored (an override for an override measure), and
+   * `previous` and `effective` are the values aggregates saw before and see after, as the
+   * history needs them.
+   */
+  readonly edits: readonly SpreadEdit[];
   readonly dryRun: boolean;
 }
 
@@ -329,18 +340,19 @@ function finish(
   factor: number | null,
   previous: (at: number) => number | null,
 ): AttributeSpreadResult {
-  const edits: (CellChange & { previous: number | null })[] = [];
+  const edits: SpreadEdit[] = [];
+  const measureId = request.measure.id;
+  // A value typed on one leaf of an override measure is always recorded as an override, even
+  // when it equals the baseline (D21); other edits only touch leaves whose value changes.
+  const recordsOverride = method === 'set' && cube.isOverrideMeasure(measureId);
   rows.forEach((row, at) => {
     const value = values[at] ?? null;
     const before = previous(at);
-    if (value !== before) {
-      edits.push({
-        measureId: request.measure.id,
-        row,
-        week: weeks[at] as number,
-        value,
-        previous: before,
-      });
+    const week = weeks[at] as number;
+    const replaced = cube.baseValue(measureId, row, week);
+    const unchanged = recordsOverride ? replaced === value : value === before;
+    if (!unchanged) {
+      edits.push({ measureId, row, week, value, previous: before, effective: value, replaced });
     }
   });
   const dryRun = request.dryRun === true;
@@ -364,5 +376,94 @@ function finish(
         : roundToPrecision(resulting - request.target, 9),
     edits: dryRun ? [] : edits,
     dryRun,
+  };
+}
+
+export interface AttributeClearRequest {
+  readonly measure: AttributeSpreadMeasure;
+  readonly path: RowPath;
+  readonly periodId: string;
+  readonly expectedValue?: number | null;
+  readonly lockedWeekCount?: number;
+}
+
+/**
+ * Removes the overrides of every open leaf of a cell so they show the baseline again (D21, tech
+ * spec §7.1 Clear). Closed leaves and held leaves (D23) keep theirs, except that a clear aimed at
+ * one leaf clears it even when it is held. Applies the change to the cube.
+ */
+export function clearAttributeOverrides(
+  cube: AttributeScenarioCube,
+  request: AttributeClearRequest,
+): AttributeSpreadResult {
+  const { measure } = request;
+  const { structure } = cube;
+  if (!cube.isOverrideMeasure(measure.id)) {
+    return reject('not_editable', 'only an override measure has overrides to clear');
+  }
+  if (!measure.editable) {
+    return reject('not_editable', 'this measure is read-only');
+  }
+  const weeks = structure.periodWeeks.get(request.periodId);
+  if (weeks === undefined) {
+    throw new RangeError(`unknown period member ${request.periodId}`);
+  }
+  const [weekLo, weekHi] = weeks;
+  const scope = cube.resolveScope(request.path);
+  const leafCount = scope.rows.length * (weekHi - weekLo);
+  if (leafCount === 0) {
+    return reject('no_basis', 'there are no cells in the selected scope', { leafCount });
+  }
+  const decimals = measure.validation?.integer === true ? 0 : measure.numberFormat.decimals;
+  const current = cube.cellOverWeeks(measure.id, scope, weekLo, weekHi);
+  if (request.expectedValue !== undefined) {
+    const seen = request.expectedValue;
+    const same =
+      seen === null || current === null
+        ? seen === current
+        : roundToPrecision(seen, decimals) === roundToPrecision(current, decimals);
+    if (!same) {
+      return reject('conflict', 'the cell changed since it was read', {
+        currentValue: current,
+        leafCount,
+      });
+    }
+  }
+  const locked = Math.min(Math.max(request.lockedWeekCount ?? 0, 0), structure.weekCount);
+  const overrideOf = cube.baselineOf(measure.id) as string;
+  const edits: SpreadEdit[] = [];
+  let heldCount = 0;
+  for (const row of scope.rows) {
+    for (let week = Math.max(weekLo, locked); week < weekHi; week += 1) {
+      if (leafCount > 1 && cube.isHeld(measure.id, row, week)) {
+        heldCount += 1;
+        continue;
+      }
+      const replaced = cube.baseValue(measure.id, row, week);
+      if (replaced !== null) {
+        edits.push({
+          measureId: measure.id,
+          row,
+          week,
+          value: null,
+          replaced,
+          previous: cube.effectiveValue(measure.id, row, week),
+          effective: cube.baseValue(overrideOf, row, week),
+        });
+      }
+    }
+  }
+  cube.applyChanges(edits, scope.steps);
+  return {
+    ok: true,
+    method: 'clear',
+    leafCount,
+    changedCells: edits.length,
+    heldCount,
+    factor: null,
+    resultingValue: cube.cellOverWeeks(measure.id, scope, weekLo, weekHi),
+    roundingDelta: 0,
+    edits,
+    dryRun: false,
   };
 }

@@ -9,3 +9,5 @@ export * from './replica_cell_services';
 export * from './scenario_registry';
 export * from './document_override_service';
 export * from './reason_store';
+export * from './attribute_cell_services';
+export * from './attribute_evaluation';

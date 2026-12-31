@@ -8,7 +8,7 @@ import {
   MAX_QUERY_ROWS,
 } from '../limits';
 import { MAX_WORKSHEET_ROW_ATTRIBUTES, RowPathSchema } from '../attribute_model';
-import { CellValueSchema, IdSchema } from '../primitives';
+import { CellValueSchema, IdSchema, VersionsSchema } from '../primitives';
 
 /**
  * The cell API on attribute dimensions (tech spec D28, §8.3 to §8.5): a row is a **row path**,
@@ -51,6 +51,19 @@ export const AttributeCellMetaSchema = z.strictObject({
   nonDimensioned: z.array(IdSchema).optional(),
 });
 export type AttributeCellMeta = z.infer<typeof AttributeCellMetaSchema>;
+
+/** The answer of `POST /cells/query` on row paths; `[row][measure][period]` like the tree one. */
+export const AttributeCellQueryResultSchema = z.strictObject({
+  versions: VersionsSchema,
+  values: z.array(z.array(z.array(CellValueSchema))),
+  /** Per [row][measure]. */
+  meta: z.array(z.array(AttributeCellMetaSchema)),
+  /** Periods that are fully closed. */
+  lockedPeriods: z.array(IdSchema),
+  /** Bit 1: some leaf in scope is overridden, 2: every leaf is, 4: some is held, 8: all are. */
+  cellFlags: z.array(z.array(z.array(z.number().int().min(0).max(15)))),
+});
+export type AttributeCellQueryResult = z.infer<typeof AttributeCellQueryResultSchema>;
 
 export const AttributeCellEditSchema = z.strictObject({
   path: CellPathSchema,

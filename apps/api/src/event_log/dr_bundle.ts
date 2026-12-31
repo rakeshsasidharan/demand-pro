@@ -1,7 +1,7 @@
 import { gunzipSync } from 'node:zlib';
 import { referencedBlobs } from './blob_gc';
 import type { BlobStore, LogStore } from './log_store';
-import { loadModel, ModelDocumentMissingError } from '../model_document/loaded_model';
+import { loadScenarioIds, ModelDocumentMissingError } from '../model_document/loaded_model';
 
 /**
  * The daily DR bundle of design §7.4: the table and the blobs it references, copied together into
@@ -57,10 +57,9 @@ export async function fingerprintOf(log: LogStore, blobs: BlobStore): Promise<Fi
   if (head.modelKey === undefined) {
     throw new Error('the model head names no model document');
   }
-  const model = await loadModel(blobs, head.modelKey);
   const tails: Record<string, number> = {};
-  for (const scenario of model.document.scenarios) {
-    tails[scenario.id] = (await log.tail(scenario.id))?.version ?? 0;
+  for (const scenarioId of await loadScenarioIds(blobs, head.modelKey)) {
+    tails[scenarioId] = (await log.tail(scenarioId))?.version ?? 0;
   }
   return { modelVersion: head.version, tails };
 }
