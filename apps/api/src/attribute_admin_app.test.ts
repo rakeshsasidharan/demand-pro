@@ -1,10 +1,11 @@
 import { CSRF_HEADER, SESSION_COOKIE, signSessionToken } from '@demandpro/auth';
-import type { AttributeMembersPayload } from '@demandpro/domain';
+import type { AttributeCellQueryResult, AttributeMembersPayload } from '@demandpro/domain';
 import type { FastifyInstance } from 'fastify';
 import { generateKeyPairSync } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from './app';
+import { historyFixture } from './attribute_history/test_support';
 import { registerAuthorization, requireAdmin } from './auth/authorization';
 import { registerSessionAuth } from './auth/session_auth';
 import { MemoryReasonStore } from './cells/reason_store';
@@ -135,6 +136,7 @@ async function start(stores: Env['stores']): Promise<Env> {
       models: services.models,
       scenarios: services.scenarios,
       machine: services.machine,
+      documents: services.attributeModels.documents,
     }),
     attributeModel: services.attributeModels,
     store: uploads,
@@ -450,5 +452,79 @@ describe('the attribute admin routes in the running API (#244)', () => {
       sizeBytes: 10,
     });
     expect(missing.status).toBe(400);
+  });
+});
+
+describe('values and holds imports in the running API on a converted model (#249)', () => {
+  it('imports both files through the import job and shows them on row paths', async () => {
+    const f = historyFixture();
+    const { document } = f;
+    const forecastId = document.measures.find((measure) => measure.code === 'FORECAST')
+      ?.id as string;
+    document.worksheets = [
+      {
+        id: 'w-family',
+        name: 'By family',
+        rows: [f.family.attributeId, f.product.mainItem.attributeId].map((attributeId) => ({
+          dimensionId: f.product.id,
+          attributeId,
+        })),
+        measureIds: [forecastId],
+        horizon: { startPeriodId: f.yearId, endPeriodId: f.yearId },
+        defaultView: { rowDepth: 1, timeDepth: 1 },
+        hideNonDimensionedMeasures: false,
+      },
+    ];
+    const e = await start(await attributeStores(document));
+    const time = document.dimensions.find((dimension) => dimension.kind === 'time');
+    const location = standard(document).find((dimension) => dimension.code === 'LOCATION');
+    if (time?.kind !== 'time' || location === undefined) {
+      throw new Error('the fixture needs a time and a location dimension');
+    }
+    const weekIds = f.structure.weekIds.slice(0, 2);
+    const weekCodes = weekIds.map((id) => time.members.codes[time.members.ids.indexOf(id)]);
+    const [first, second] = f.turinItems as [string, string];
+    const codeOf = (id: string): string =>
+      f.product.mainItems.codes[f.product.mainItems.ids.indexOf(id)] as string;
+    const scenario = document.scenarios[0]?.code as string;
+    const site = location.mainItems.codes[0] as string;
+    const file = (rows: readonly (readonly [string, string, string])[]): string =>
+      [
+        ['scenario_code', 'measure_code', 'PRODUCT', 'LOCATION', ...weekCodes].join(','),
+        ...rows.map(([item, a, b]) => [scenario, 'FORECAST', codeOf(item), site, a, b].join(',')),
+      ].join('\n') + '\n';
+
+    const values = await importFile(
+      e,
+      { type: 'values', fileName: 'values.csv', cubeCode: document.cubes[0]?.code },
+      file([
+        [first, '7', '8'],
+        [second, '2', '3'],
+      ]),
+    );
+    expect(values.report.issues).toEqual([]);
+    expect(values.status).toBe('succeeded');
+    const holds = await importFile(
+      e,
+      { type: 'holds', fileName: 'holds.csv', cubeCode: document.cubes[0]?.code },
+      file([[second, '', '1']]),
+    );
+    expect(holds.report.issues).toEqual([]);
+    expect(holds.status).toBe('succeeded');
+
+    const turin = { attributeId: f.family.attributeId, valueId: f.family.turin };
+    const query = await call(e, 'POST', '/api/cells/query', {
+      scenarioId: f.scenarioId,
+      worksheetId: 'w-family',
+      rows: [{ path: [turin] }, { path: [turin, f.mainItem(second)] }],
+      measureIds: [forecastId],
+      periodIds: weekIds,
+    });
+    expect(query.status).toBe(200);
+    const result = query.body as unknown as AttributeCellQueryResult;
+    expect(result.values).toEqual([[[9, 11]], [[2, 3]]]);
+    // Bit 4: some leaf in scope is held, bit 8: every leaf is (FORECAST values are overrides).
+    expect(result.cellFlags[0]?.[0]?.map((flags) => flags & 12)).toEqual([0, 4]);
+    expect(result.cellFlags[1]?.[0]?.map((flags) => flags & 12)).toEqual([0, 12]);
   });
 });

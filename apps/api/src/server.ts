@@ -77,6 +77,7 @@ const app = buildApp(
             models: services.models,
             scenarios: services.scenarios,
             machine: services.machine,
+            documents: services.attributeModels.documents,
           }),
           attributeModel: services.attributeModels,
           store: importStore,

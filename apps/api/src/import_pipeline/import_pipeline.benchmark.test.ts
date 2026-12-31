@@ -12,6 +12,7 @@ import { buildDemoDocument, dimensionByCode } from '../model_document/test_suppo
 import { importHarness, nextJobId } from './test_support';
 import { scanValuesFile } from './values_scan';
 import { diskValuesSource } from './values_source';
+import { treeValuesTarget } from './values_target';
 
 /**
  * Design §15.3 and §16: a value import of one whole scenario at the scale target (5,000
@@ -125,9 +126,14 @@ describe.skipIf(!enabled)('value import at the scale target', () => {
       // Pass 1 on its own: validate every line against the model document and locate the scenario.
       const model = await harness.models.current();
       const scanStarted = performance.now();
-      const scanned = await scanValuesFile(model, 'DEMAND', source, new IssueLog(200), {
-        spillDirectory: directory,
-      });
+      const scanned = await scanValuesFile(
+        treeValuesTarget(model, 'DEMAND'),
+        source,
+        new IssueLog(200),
+        {
+          spillDirectory: directory,
+        },
+      );
       const pass1 = performance.now() - scanStarted;
       expect(scanned.plan?.scenarios).toHaveLength(1);
       expect(scanned.plan?.scenarios[0]?.ranges).toHaveLength(1);

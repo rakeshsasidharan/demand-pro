@@ -6,6 +6,7 @@ import { IssueLog } from '../import/report';
 import { loadedHarness } from './test_support';
 import { scanValuesFile, type ValuesPlan } from './values_scan';
 import { textValuesSource } from './values_source';
+import { treeValuesTarget } from './values_target';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -20,8 +21,7 @@ async function scan(
   const bytes = Buffer.from(text, 'utf8');
   const log = new IssueLog(10);
   const outcome = await scanValuesFile(
-    model,
-    'DEMAND',
+    treeValuesTarget(model, 'DEMAND'),
     textValuesSource('v.csv', bytes),
     log,
     options,
@@ -139,8 +139,7 @@ describe('pass 1 of a value import', () => {
     controller.abort(new Error('lease lost'));
     await expect(
       scanValuesFile(
-        model,
-        'DEMAND',
+        treeValuesTarget(model, 'DEMAND'),
         textValuesSource('v.csv', `${HEADER}\nBASELINE,P50,SKU-001,SIT-06,1,2\n`),
         new IssueLog(10),
         {

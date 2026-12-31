@@ -3,14 +3,13 @@ import { createWriteStream, type WriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cubeStructureOf, type CubeStructure } from '../cube';
 import { parseCsvLine } from '../import/csv';
-import { ImportError, IssueLog } from '../import/report';
-import { tupleKey, type LoadedModel } from '../model_document/loaded_model';
+import { IssueLog } from '../import/report';
 import { ValueLineScanner } from './csv_scanner';
 import { GrowableArray } from './growable';
 import { forEachLine, withoutBom } from './line_reader';
 import type { ValuesFileSource } from './values_source';
+import type { ValuesTarget } from './values_target';
 
 /** Where one scenario's lines are, as the byte ranges pass 2 reads again. */
 export interface ByteRange {
@@ -47,7 +46,8 @@ export interface ValuesPlan {
   readonly cubeCode: string;
   /** The model version the file was validated against. */
   readonly modelVersion: number;
-  readonly structure: CubeStructure;
+  /** The cube's shape the rows and weeks index into (either model format). */
+  readonly structure: { readonly rowCount: number; readonly weekCount: number };
   /** The ids of the cube's measures, in the order lines refer to them. */
   readonly measureIds: readonly string[];
   /** For each cell column of the file, the week index of the cube it belongs to. */
@@ -124,40 +124,24 @@ function mapDimensionColumns(
 
 /**
  * Pass 1 of a value import (design §15.3): streams the file once, checks every line against the
- * model document the way `validateValues` checks the staged rows, and records where each
+ * target cube the way `validateValues` checks the staged rows, and records where each
  * scenario's lines are. The checks run in the order of the SQL based import, so the report
  * names the same issues: line format first, then the week columns, then unknown scenarios,
- * measures and members, then missing intersections and duplicate cells. The first group that
- * finds anything is the report; nothing is written.
+ * measures and members (main items on the attribute model), then missing intersections and
+ * duplicate cells. The first group that finds anything is the report; nothing is written.
  */
 export async function scanValuesFile(
-  model: LoadedModel,
-  cubeCode: string,
+  target: ValuesTarget,
   source: ValuesFileSource,
   log: IssueLog,
   options: ScanOptions = {},
 ): Promise<ScanOutcome> {
-  const { document } = model;
-  const cubeIndex = document.cubes.findIndex((cube) => cube.code === cubeCode);
-  const cube = document.cubes[cubeIndex];
-  if (cube === undefined) {
-    throw new ImportError(`unknown cube "${cubeCode}"`);
-  }
-  const dimensionIndexes = cube.dimensionIds.map(
-    (id) => model.dimensionIndexById.get(id) as number,
-  );
-  const dimensionCodes = dimensionIndexes.map(
-    (index) => document.dimensions[index]?.code as string,
-  );
-  const timeIndex = document.dimensions.findIndex((dimension) => dimension.kind === 'time');
-  const structure = cubeStructureOf(model, cubeIndex);
-  const cubeMeasures = document.measures.filter((measure) => measure.cubeId === cube.id);
+  const { cubeCode, dimensionCodes, itemNoun } = target;
+  const structure = { rowCount: target.rowCount, weekCount: target.weekCount };
+  const cubeMeasures = target.measures;
   const measureIndexByCode = new Map(cubeMeasures.map((measure, index) => [measure.code, index]));
-  const measureCube = new Map(document.measures.map((measure) => [measure.code, measure.cubeId]));
-  const scenarioByCode = new Map(document.scenarios.map((scenario) => [scenario.code, scenario]));
-  const rowByCode = dimensionIndexes.map((index) => model.dimensions[index]?.rowByCode);
-  const memberIds = dimensionIndexes.map((index) => document.dimensions[index]?.members.ids);
-  const intersectionRows = model.intersectionRowByKey[cubeIndex] as ReadonlyMap<string, number>;
+  const measureCube = target.measureCubeByCode;
+  const scenarioByCode = target.scenarioByCode;
   const keyCount = KEY_COLUMNS.length + dimensionCodes.length;
   const file = source.name;
   const cap = log.cap;
@@ -305,16 +289,11 @@ export async function scanValuesFile(
   const weekLog = collector(cap);
   const closedWeeks = new Uint8Array(structure.weekCount);
   const checkWeeks = (headerRow: number): boolean => {
-    const time = structure.time;
-    const indexByCode = new Map(time.codes.map((code, index) => [code, index]));
-    const timeRows = timeIndex === -1 ? undefined : model.dimensions[timeIndex]?.rowByCode;
-    const statuses =
-      timeIndex === -1 ? undefined : document.dimensions[timeIndex]?.members.statuses;
     weekOfColumn = new Int32Array(weekCodes.length).fill(-1);
     let valid = true;
     weekCodes.forEach((code, column) => {
-      const member = indexByCode.get(code);
-      if (member === undefined) {
+      const resolved = target.week(code);
+      if (resolved.kind === 'unknown') {
         weekLog.add({
           file,
           row: headerRow,
@@ -322,7 +301,7 @@ export async function scanValuesFile(
           reason: `unknown period "${code}": it is not in the time dimension`,
         });
         valid = false;
-      } else if (time.isLeaf[member] !== 1) {
+      } else if (resolved.kind === 'not_week') {
         weekLog.add({
           file,
           row: headerRow,
@@ -331,11 +310,9 @@ export async function scanValuesFile(
         });
         valid = false;
       } else {
-        const week = time.leafLo[member] as number;
-        weekOfColumn[column] = week;
-        const rowOfWeek = timeRows?.get(code);
-        if (rowOfWeek !== undefined && statuses?.[rowOfWeek] === 'closed') {
-          closedWeeks[week] = 1;
+        weekOfColumn[column] = resolved.week;
+        if (resolved.closed) {
+          closedWeeks[resolved.week] = 1;
         }
       }
     });
@@ -487,27 +464,23 @@ export async function scanValuesFile(
     for (let position = 0; position < dimensionCodes.length; position += 1) {
       const code = keys[KEY_COLUMNS.length + (order[position] as number)] as string;
       codes[position] = code;
-      const memberRow = rowByCode[position]?.get(code);
-      if (memberRow === undefined) {
+      const id = target.itemId(position, code);
+      if (id === undefined) {
         memberCheck.add({
           file,
           row,
           column: dimensionCodes[position] as string,
-          reason: `unknown member code "${code}" in dimension "${dimensionCodes[position]}"`,
+          reason: `unknown ${itemNoun} code "${code}" in dimension "${dimensionCodes[position]}"`,
         });
         ok = false;
       } else {
-        ids[position] = memberIds[position]?.[memberRow] as string;
+        ids[position] = id;
       }
     }
     if (!ok || scenario === undefined || measure === undefined) {
       return closeCurrent();
     }
-    const intersection = intersectionRows.get(tupleKey(ids));
-    const structureRow =
-      intersection === undefined
-        ? undefined
-        : structure.rowOf.get(cube.intersections.ids[intersection] as string);
+    const structureRow = target.rowOf(ids);
     if (structureRow === undefined) {
       intersectionCheck.add({
         file,
@@ -593,9 +566,9 @@ export async function scanValuesFile(
   }
   const plan: ValuesPlan = {
     source,
-    cubeId: cube.id,
+    cubeId: target.cubeId,
     cubeCode,
-    modelVersion: document.modelVersion,
+    modelVersion: target.modelVersion,
     structure,
     measureIds: cubeMeasures.map((measure) => measure.id),
     weekOfColumn,

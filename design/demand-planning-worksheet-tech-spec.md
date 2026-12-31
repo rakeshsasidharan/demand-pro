@@ -663,6 +663,16 @@ Then:
     what they have. The import never deletes.
   - Separate files per attribute value list, which would reject an unknown
     code, come with the attribute value pages (#226).
+- **Values and holds files** (import types `values` and `holds`, with the
+  cube's code in `cubeCode`) keep their layout on a model in the attribute
+  format. Each key column is headed by a dimension code of the cube and holds
+  the code of one of its **main items**; each week column holds a week code of
+  the time dimension. The import reads the head model in either format: on a
+  tree model the key columns name leaf members as before. An unknown code is
+  reported as `unknown main item code "X" in dimension "D"`, an unknown or
+  non-week period as on the tree model, and a line whose main items form no
+  intersection as `no intersection for (...)`. The merge and the one `base`
+  commit per scenario are the same for both formats.
 - **`tools/datagen`** is a deterministic, seeded generator for a configurable
   model. Default fixture: Product (main item and 4 attributes) × Location
   (main item and 2 attributes), with
