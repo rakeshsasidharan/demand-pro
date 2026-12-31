@@ -663,6 +663,16 @@ Then:
     what they have. The import never deletes.
   - Separate files per attribute value list, which would reject an unknown
     code, come with the attribute value pages (#226).
+- **Values and holds files** (import types `values` and `holds`, with the
+  cube's code in `cubeCode`) keep their layout on a model in the attribute
+  format. Each key column is headed by a dimension code of the cube and holds
+  the code of one of its **main items**; each week column holds a week code of
+  the time dimension. The import reads the head model in either format: on a
+  tree model the key columns name leaf members as before. An unknown code is
+  reported as `unknown main item code "X" in dimension "D"`, an unknown or
+  non-week period as on the tree model, and a line whose main items form no
+  intersection as `no intersection for (...)`. The merge and the one `base`
+  commit per scenario are the same for both formats.
 - **`tools/datagen`** is a deterministic, seeded generator for a configurable
   model. Default fixture: Product (main item and 4 attributes) × Location
   (main item and 2 attributes), with
@@ -1036,8 +1046,13 @@ Every admin mutation is checked against D16. A violation returns `409
 model_constraint` and lists the blocking data, for example "measure X has
 12,400 values".
 
-The dimension and main item routes serve both formats: each request goes to the
-tree or the attribute handler by the format of the head model. A route of only
+The dimension and main item routes, and the read routes (`GET /model`, `GET
+/dimensions/:id/members`, `GET /cubes/:id/intersections`, `GET /worksheets`,
+`GET /worksheets/:id`), serve both formats: each request goes to the tree or the
+attribute handler by the format of the head model. On the attribute model `GET
+/model` answers `format: 2` with each standard dimension's `mainItem` and
+`attributes` (no levels), and the worksheets answer their `rows`; the shared
+Zod schemas are in `packages/domain/contracts/read.ts`. A route of only
 one format answers `409` on a model in the other: `model_not_converted` for an
 attribute route on a tree model, and `model_converted` for a tree route (levels,
 for example) once the model is converted.
@@ -1049,7 +1064,9 @@ Main items are sent as parallel arrays: `ids`, `codes`, `names`,
 attribute comes with its value list as parallel arrays: `ids`, `codes`,
 `descriptions`, `sortOrder`. Time members keep the tree columns (`parentIndex`,
 `level`, dates, status). Intersections are sent as a flat `Int32Array`
-(base64) of main-item positions, `stride = cube dimension count`. The budget
+(base64) of main-item positions, `stride = cube dimension count`, in
+intersection id order; a position indexes the dimension's main items in the
+`ids` order of `GET /dimensions/:id/members` at the same model version. The budget
 for the 50k fixture is ≤ 2 MB compressed in total.
 
 ### 8.3 Cell query

@@ -15,7 +15,8 @@ import { IssueLog } from '../import/report';
 import { ModelError } from '../model/errors';
 import type { Mutated } from '../model/service_types';
 import type { DocumentChange } from '../model_document/document_change';
-import type { LoadedModel } from '../model_document/loaded_model';
+import { isAttributeDocument } from '../model_document/attribute_document';
+import type { HeadDocuments, LoadedModel } from '../model_document/loaded_model';
 import {
   cubeDimensionCodes,
   ImportRejectedError,
@@ -34,6 +35,7 @@ import {
 } from './values_merge';
 import { scanValuesFile, type ScenarioLines, type ValuesPlan } from './values_scan';
 import type { ValuesFileSource } from './values_source';
+import { attributeValuesTarget, treeValuesTarget, type ValuesTarget } from './values_target';
 
 /** What the pipeline needs of the model: read the head, and apply a change computed from it. */
 export interface PipelineModels {
@@ -54,6 +56,11 @@ export interface ImportPipelineOptions {
   readonly models: PipelineModels;
   readonly scenarios: PipelineScenarios;
   readonly machine: ScenarioCubesMachine;
+  /**
+   * The head document in either format. With it, values and holds files import into a model in
+   * the attribute format too (tech spec §4.6); without it only the tree model is read.
+   */
+  readonly documents?: Pick<HeadDocuments, 'current'>;
   /** Where interleaved files are split (`/tmp` on Lambda). Default: the system temp directory. */
   readonly spillDirectory?: string;
   /** Byte ranges one scenario may have before it is split to disk. Default 64 (design §15.3). */
@@ -146,8 +153,7 @@ export class ImportPipeline {
     }
     let plan: ValuesPlan | undefined;
     try {
-      const model = await this.options.models.current();
-      const scanned = await scanValuesFile(model, cubeCode, source, log, {
+      const scanned = await scanValuesFile(await this.valuesTarget(cubeCode), source, log, {
         ...(this.options.spillDirectory === undefined
           ? {}
           : { spillDirectory: this.options.spillDirectory }),
@@ -169,6 +175,18 @@ export class ImportPipeline {
     } finally {
       await plan?.dispose();
     }
+  }
+
+  /**
+   * The cube a values or holds file goes into, on the head model: by main item codes when the
+   * head is in the attribute format, by leaf member codes on the tree model.
+   */
+  private async valuesTarget(cubeCode: string): Promise<ValuesTarget> {
+    const head = await this.options.documents?.current();
+    if (head !== undefined && isAttributeDocument(head.document)) {
+      return attributeValuesTarget(head.document, cubeCode);
+    }
+    return treeValuesTarget(await this.options.models.current(), cubeCode);
   }
 
   public async importMembers(

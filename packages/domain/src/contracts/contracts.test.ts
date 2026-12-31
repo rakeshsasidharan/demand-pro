@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import {
+  AnyModelResponseSchema,
+  AttributeIntersectionsResponseSchema,
+  AttributeModelResponseSchema,
+  AttributeWorksheetResponseSchema,
+  AttributeWorksheetsResponseSchema,
   CellEditRequestSchema,
   CellEditResultSchema,
   CellQueryResultSchema,
@@ -19,6 +24,7 @@ import {
   encodeIntersections,
   encodeMembers,
   formatIssuePath,
+  isAttributeModelResponse,
   validationErrorEnvelope,
 } from '../index';
 
@@ -408,5 +414,131 @@ describe('HealthResponseSchema', () => {
     expect(HealthResponseSchema.safeParse({ status: 'ok', environment: '' }).success).toBe(false);
     expect(HealthResponseSchema.safeParse({ status: 'fine' }).success).toBe(false);
     expect(HealthResponseSchema.safeParse({ status: 'ok', extra: 1 }).success).toBe(false);
+  });
+});
+
+describe('attribute model read payloads', () => {
+  const attributeModel = {
+    format: 2,
+    modelVersion: 4,
+    dimensions: [
+      { id: '1', code: 'TIME', name: 'Time', kind: 'time' },
+      {
+        id: '2',
+        code: 'PRODUCT',
+        name: 'Product',
+        kind: 'standard',
+        mainItem: { attributeId: '10', name: 'SKU' },
+        attributes: [{ id: '11', dimensionId: '2', code: 'BRAND', name: 'Brand' }],
+      },
+    ],
+    cubes: [{ id: '1', code: 'SALES', name: 'Sales', dimensionIds: ['2'] }],
+    measures: [
+      {
+        id: '1',
+        code: 'UNITS',
+        name: 'Units',
+        cubeId: '1',
+        displayOrder: 0,
+        aggregation: { default: 'sum' },
+        editable: true,
+        spreadFallback: 'equal',
+        numberFormat: {
+          decimals: 0,
+          thousandsSeparator: true,
+          negativeStyle: 'minus',
+          nullDisplay: '—',
+        },
+      },
+    ],
+    timeConfiguration: {
+      type: 'gregorian_iso',
+      weekStartDay: 1,
+      horizonStartYear: 2026,
+      horizonEndYear: 2027,
+    },
+    scenarios: [{ id: '1', code: 'BASE', name: 'Baseline', isDefault: true, status: 'active' }],
+  };
+
+  it('parses GET /model in the attribute format and tells it from the tree format', () => {
+    const parsed = AttributeModelResponseSchema.parse(attributeModel);
+    expect(parsed.dimensions.map((dimension) => dimension.kind)).toEqual(['time', 'standard']);
+    const any = AnyModelResponseSchema.parse(attributeModel);
+    expect(isAttributeModelResponse(any)).toBe(true);
+    const tree = AnyModelResponseSchema.parse({
+      modelVersion: 1,
+      dimensions: [],
+      cubes: [],
+      measures: [],
+      timeConfiguration: null,
+      scenarios: [],
+    });
+    expect(isAttributeModelResponse(tree)).toBe(false);
+  });
+
+  it('rejects tree levels, editable levels, a foreign attribute and another format', () => {
+    expect(firstPath(AttributeModelResponseSchema, { ...attributeModel, format: 1 })).toBe(
+      'format',
+    );
+    const [time, product] = attributeModel.dimensions as [object, Record<string, unknown>];
+    expect(
+      AttributeModelResponseSchema.safeParse({
+        ...attributeModel,
+        dimensions: [time, { ...product, levels: [] }],
+      }).success,
+    ).toBe(false);
+    expect(
+      AttributeModelResponseSchema.safeParse({
+        ...attributeModel,
+        measures: [{ ...attributeModel.measures[0], editableLevels: {} }],
+      }).success,
+    ).toBe(false);
+    expect(
+      firstPath(AttributeModelResponseSchema, {
+        ...attributeModel,
+        dimensions: [
+          time,
+          {
+            ...product,
+            attributes: [{ id: '11', dimensionId: '9', code: 'BRAND', name: 'Brand' }],
+          },
+        ],
+      }),
+    ).toBe('dimensions.1.attributes.0.dimensionId');
+  });
+
+  it('parses main item intersections whose stride is the cube dimension count', () => {
+    const payload = {
+      modelVersion: 4,
+      cubeId: '1',
+      dimensionIds: ['2', '3'],
+      intersections: encodeIntersections(Int32Array.from([0, 1, 2, 0]), 2),
+    };
+    const parsed = AttributeIntersectionsResponseSchema.parse(payload);
+    expect(Array.from(decodeIntersections(parsed.intersections))).toEqual([0, 1, 2, 0]);
+    expect(
+      firstPath(AttributeIntersectionsResponseSchema, { ...payload, dimensionIds: ['2'] }),
+    ).toBe('intersections.stride');
+  });
+
+  it('parses worksheets with row attributes and rejects tree row dimensions', () => {
+    const worksheet = {
+      id: '1',
+      name: 'Plan',
+      rows: [{ dimensionId: '2', attributeId: '11' }],
+      measureIds: ['1'],
+      horizon: { startPeriodId: '5', endPeriodId: '6' },
+      defaultView: { rowDepth: 1, timeDepth: 1 },
+      hideNonDimensionedMeasures: false,
+    };
+    expect(AttributeWorksheetsResponseSchema.parse([worksheet])).toEqual([worksheet]);
+    expect(AttributeWorksheetResponseSchema.parse(worksheet)).toEqual(worksheet);
+    expect(
+      AttributeWorksheetResponseSchema.safeParse({
+        ...worksheet,
+        rows: undefined,
+        rowDimensionIds: ['2'],
+      }).success,
+    ).toBe(false);
   });
 });
