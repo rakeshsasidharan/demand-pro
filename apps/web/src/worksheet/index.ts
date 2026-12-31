@@ -5,3 +5,6 @@ export * from './view_state';
 export * from './worksheet_controller';
 export * from './worksheet_store';
 export * from './cell_cache';
+export * from './attribute_view_state';
+export * from './attribute_worksheet_controller';
+export * from './attribute_worksheet_store';

@@ -5,6 +5,7 @@ import {
   buildDimensionIndex,
   buildIntersectionIndex,
   createExpansion,
+  createAttributeRowProjector,
   createRowProjector,
   buildRowTuples,
   expandAll,
@@ -13,6 +14,7 @@ import {
   projectRows,
   resolveRowAxes,
   toggle,
+  toggleRow,
   type AttributeMembersInput,
 } from './index';
 import { compactTree, type TreeSpec } from './fixtures';
@@ -261,5 +263,24 @@ bench('benchmark: attribute row projection (tech spec §9.3, §12)', () => {
       `attribute row projection: ${String(rows.length)} rows in ${elapsed.toFixed(1)} ms`,
     );
     expect(elapsed).toBeLessThanOrEqual(75);
+  });
+
+  it('updates a single toggle on that layout within one frame (16 ms)', () => {
+    const { dimensions, axes, cubes, measures } = scenario();
+    const tuples = buildRowTuples(cubes, axes, dimensions);
+    const input = { tuples, axes, expansion: expandAllRows(10), measures };
+    const project = createAttributeRowProjector();
+    const rows = project(input);
+    const target = rows.find((row) => row.kind === 'group' && row.level === 3 && row.hasChildren);
+    if (target?.kind !== 'group') throw new Error('expected an expandable group at level 3');
+    let state = { ...input, expansion: toggleRow(input.expansion, target.path) };
+    project(state); // warm up
+    const elapsed = best(5, () => {
+      state = { ...state, expansion: toggleRow(state.expansion, target.path) };
+      project(state);
+    });
+    console.log(`attribute row toggle: ${elapsed.toFixed(1)} ms`);
+    expect(project(input)).toEqual(projectAttributeRows(input));
+    expect(elapsed).toBeLessThanOrEqual(16);
   });
 });
