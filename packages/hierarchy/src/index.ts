@@ -63,6 +63,7 @@ export {
   decodeIndexColumn,
   buildRowTuples,
   collapseAllRows,
+  createAttributeRowProjector,
   createRowExpansion,
   expandAllRows,
   isAttributeFilterActive,

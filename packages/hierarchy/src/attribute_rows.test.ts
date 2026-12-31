@@ -4,6 +4,7 @@ import {
   buildAttributeDimensionIndex,
   buildRowTuples,
   collapseAllRows,
+  createAttributeRowProjector,
   createRowExpansion,
   expandAllRows,
   isRowExpanded,
@@ -562,6 +563,25 @@ describe('search (§9.5)', () => {
     expect(searchRowPaths(tuples, axes, '  ')).toEqual([]);
     expect(searchRowPaths(tuples, axes, 'nothing')).toEqual([]);
   });
+
+  it('returns only paths the text of the row filter keeps', () => {
+    // The filter text "g-1s" keeps G-1S and the rows above it: Altos under Turin is hidden.
+    const hits = searchRowPaths(tuples, axes, 'altos', { text: 'g-1s' });
+    expect(hits.map((path) => path.map((step) => step.valueId))).toEqual([['P.a0.v1', 'P.a1.v0']]);
+    // Every returned path is a row of the filtered projection.
+    const rows = projectAttributeRows({
+      tuples,
+      axes,
+      expansion: expandAllRows(3),
+      measures: [],
+      filter: { text: 'g-1s' },
+    });
+    for (const path of hits) {
+      expect(
+        rows.some((row) => row.kind === 'group' && rowPathKey(row.path) === rowPathKey(path)),
+      ).toBe(true);
+    }
+  });
 });
 
 describe('properties', () => {
@@ -692,6 +712,79 @@ describe('properties', () => {
         expect(byRegion.tuples.count).toBeLessThanOrEqual(2);
       }),
       { numRuns: 60 },
+    );
+  });
+
+  it('splices a toggled row into the previous rows exactly as a full projection would (property)', () => {
+    fc.assert(
+      fc.property(
+        items,
+        combos,
+        fc.integer({ min: 0, max: 4 }),
+        fc.array(fc.nat(500), { minLength: 1, maxLength: 6 }),
+        fc.constantFrom<'order' | 'label'>('order', 'label'),
+        fc.constantFrom('', 'a1', 'r2', 'c'),
+        (itemList, pairs, depth, picks, sort, text) => {
+          const { dimensions, cube: c } = build(itemList, pairs);
+          const axes = resolveRowAxes(
+            [
+              { dimensionId: 'P', attributeId: 'P.a0' },
+              { dimensionId: 'L', attributeId: 'L.a0' },
+              { dimensionId: 'P', attributeId: 'P.a1' },
+              { dimensionId: 'P', attributeId: 'P.main' },
+            ],
+            dimensions,
+          );
+          const tuples = buildRowTuples([c], axes, dimensions);
+          const measures = [measure('M1', ['P', 'L'], 0), measure('M2', ['P'], 1)];
+          const filter = text === '' ? undefined : { text };
+          const project = createAttributeRowProjector();
+          let expansion = setRowDepth(depth, axes.length);
+          let rows = project({ tuples, axes, expansion, measures, sort, filter });
+          for (const pick of picks) {
+            const groups = rows.filter((row) => row.kind === 'group' && row.hasChildren);
+            const target = groups[pick % Math.max(1, groups.length)];
+            if (target === undefined) break;
+            expansion = toggleRow(expansion, target.path);
+            rows = project({ tuples, axes, expansion, measures, sort, filter });
+            expect(rows).toEqual(
+              projectAttributeRows({ tuples, axes, expansion, measures, sort, filter }),
+            );
+          }
+        },
+      ),
+      { numRuns: 120 },
+    );
+  });
+
+  it('reuses its last rows for identical input and projects in full on other changes', () => {
+    const { dimensions, cube: c } = build(
+      [
+        { a: 'a1', b: 'b1', c: 'c1' },
+        { a: 'a2', b: 'b2', c: 'c2' },
+      ],
+      [
+        [0, 0],
+        [1, 1],
+      ],
+    );
+    const axes = resolveRowAxes(
+      [
+        { dimensionId: 'P', attributeId: 'P.a0' },
+        { dimensionId: 'P', attributeId: 'P.main' },
+      ],
+      dimensions,
+    );
+    const tuples = buildRowTuples([c], axes, dimensions);
+    const input = { tuples, axes, expansion: createRowExpansion(1), measures: [] };
+    const project = createAttributeRowProjector();
+    const first = project(input);
+    expect(project({ ...input })).toBe(first);
+    const deeper = project({ ...input, expansion: setRowDepth(2, 2) });
+    expect(deeper).toEqual(projectAttributeRows({ ...input, expansion: setRowDepth(2, 2) }));
+    const sorted = project({ ...input, expansion: setRowDepth(2, 2), sort: 'label' });
+    expect(sorted).toEqual(
+      projectAttributeRows({ ...input, expansion: setRowDepth(2, 2), sort: 'label' }),
     );
   });
 });

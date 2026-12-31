@@ -478,17 +478,93 @@ function matches(text: string, axis: RowAxis, position: number): boolean {
 }
 
 /**
- * Projects the tuples into the visible rows. The first row is All. A row at level k < n
- * has one child per distinct value at position k among its run, in tuple order. An expanded
- * row emits its children and no measure rows; a collapsed row, or a row at level n, emits one
- * measure row per worksheet measure directly under it (no extra All row between them). Text
- * keeps a row if its label or a descendant's label matches. Sorting reorders siblings only.
+ * For a text filter, per level k and tuple, whether the tuple's value at k or deeper matches:
+ * a run matches when its own value or a descendant's does. Undefined without a text filter.
  */
-export function projectAttributeRows(input: RowProjectionOfPathInput): ProjectedRowOfPath[] {
+function textMatches(
+  tuples: RowTuples,
+  axes: readonly RowAxis[],
+  filter: AttributeRowFilter | undefined,
+): Uint8Array[] | undefined {
+  const text = (filter?.text ?? '').trim().toLowerCase();
+  const width = axes.length;
+  if (text === '' || tuples.count === 0) {
+    return undefined;
+  }
+  const matching = Array.from({ length: width }, () => new Uint8Array(tuples.count));
+  for (let row = 0; row < tuples.count; row += 1) {
+    let any = 0;
+    for (let k = width - 1; k >= 0; k -= 1) {
+      const hit = matches(text, axes[k] as RowAxis, tuples.data[row * width + k] as number) ? 1 : 0;
+      any = any | hit;
+      (matching[k] as Uint8Array)[row] = any;
+    }
+  }
+  return matching;
+}
+
+/**
+ * The first and one-past-last tuple whose first `positions.length` values are `positions`, by
+ * binary search over the level ranks the tuples are sorted by. Empty when no tuple has them.
+ */
+function runOf(
+  tuples: RowTuples,
+  axes: readonly RowAxis[],
+  positions: readonly number[],
+): { lo: number; hi: number } {
+  const width = axes.length;
+  const compare = (row: number): number => {
+    for (let k = 0; k < positions.length; k += 1) {
+      const rank = (axes[k] as RowAxis).rank;
+      const difference =
+        (rank[tuples.data[row * width + k] as number] as number) -
+        (rank[positions[k] as number] as number);
+      if (difference !== 0) {
+        return difference;
+      }
+    }
+    return 0;
+  };
+  let lo = 0;
+  let hi = tuples.count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (compare(mid) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  const first = lo;
+  hi = tuples.count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (compare(mid) <= 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return { lo: first, hi: lo };
+}
+
+/** The position of a step's value on its axis, or undefined when the axis has no such value. */
+function positionOf(axis: RowAxis, step: PathStep): number | undefined {
+  if (step.attributeId !== axis.attributeId) {
+    return undefined;
+  }
+  return axis.attribute === undefined
+    ? axis.dimension.idToIndex.get(step.valueId)
+    : axis.attribute.valueIdToIndex.get(step.valueId);
+}
+
+interface AttributeProjection {
+  project(): ProjectedRowOfPath[];
+  /** Recomputes only the rows under the group row `key`; undefined when a full projection is needed. */
+  splice(previous: readonly ProjectedRowOfPath[], key: string): ProjectedRowOfPath[] | undefined;
+}
+
+function createAttributeProjection(
+  input: RowProjectionOfPathInput,
+  matching: Uint8Array[] | undefined,
+): AttributeProjection {
   const { tuples, axes, expansion } = input;
   const width = axes.length;
-  const text = (input.filter?.text ?? '').trim().toLowerCase();
-  const rows: ProjectedRowOfPath[] = [];
+  let rows: ProjectedRowOfPath[] = [];
   const measures = [...input.measures].sort((a, b) => a.displayOrder - b.displayOrder);
   const rowDimensionIds = [...new Set(axes.map((axis) => axis.dimensionId))];
   const visible =
@@ -510,22 +586,6 @@ export function projectAttributeRows(input: RowProjectionOfPathInput): Projected
     }
   };
 
-  // Which runs match the text: a run matches when its own value or a descendant's does.
-  // Computed once, bottom-up over the tuples, only when a text filter is on.
-  let matching: Uint8Array[] | undefined;
-  if (text !== '' && tuples.count > 0) {
-    matching = Array.from({ length: width }, () => new Uint8Array(tuples.count));
-    for (let row = 0; row < tuples.count; row += 1) {
-      let any = 0;
-      for (let k = width - 1; k >= 0; k -= 1) {
-        const hit = matches(text, axes[k] as RowAxis, tuples.data[row * width + k] as number)
-          ? 1
-          : 0;
-        any = any | hit;
-        (matching[k] as Uint8Array)[row] = any;
-      }
-    }
-  }
   const runMatches = (level: number, lo: number, hi: number): boolean => {
     if (matching === undefined) {
       return true;
@@ -596,25 +656,177 @@ export function projectAttributeRows(input: RowProjectionOfPathInput): Projected
     }
   };
 
-  rows.push({
-    kind: 'group',
-    key: '',
-    path: [],
-    level: 0,
-    dimensionId: undefined,
-    attributeId: undefined,
-    valueId: undefined,
-    label: 'All',
-    attributeName: undefined,
-    hasChildren: width > 0 && tuples.count > 0,
-    expanded: width > 0 && tuples.count > 0 && isRowExpanded(expansion, '', 0),
-  });
-  if (tuples.count === 0 || width === 0) {
-    measureRows('', []);
+  const project = (): ProjectedRowOfPath[] => {
+    rows = [];
+    rows.push({
+      kind: 'group',
+      key: '',
+      path: [],
+      level: 0,
+      dimensionId: undefined,
+      attributeId: undefined,
+      valueId: undefined,
+      label: 'All',
+      attributeName: undefined,
+      hasChildren: width > 0 && tuples.count > 0,
+      expanded: width > 0 && tuples.count > 0 && isRowExpanded(expansion, '', 0),
+    });
+    if (tuples.count === 0 || width === 0) {
+      measureRows('', []);
+      return rows;
+    }
+    emit(0, 0, tuples.count, '', []);
     return rows;
+  };
+
+  const splice = (
+    previous: readonly ProjectedRowOfPath[],
+    key: string,
+  ): ProjectedRowOfPath[] | undefined => {
+    if (key === '') {
+      return undefined; // The All row holds every row: nothing to keep.
+    }
+    const start = previous.findIndex((row) => row.kind === 'group' && row.key === key);
+    const first = previous[start];
+    if (first === undefined || first.kind !== 'group' || !first.hasChildren) {
+      return undefined;
+    }
+    const positions: number[] = [];
+    for (let k = 0; k < first.path.length; k += 1) {
+      const position = positionOf(axes[k] as RowAxis, first.path[k] as PathStep);
+      if (position === undefined) {
+        return undefined;
+      }
+      positions.push(position);
+    }
+    const { lo, hi } = runOf(tuples, axes, positions);
+    if (lo === hi) {
+      return undefined;
+    }
+    // The rows under a group row are its measure rows (`key#…`) or its descendants (`key/…`),
+    // contiguous after it: keys escape `/` and `#` in ids, so the prefixes are exact.
+    const below = `${key}/`;
+    const own = `${key}#`;
+    let end = start + 1;
+    while (end < previous.length) {
+      const rowKey = (previous[end] as ProjectedRowOfPath).key;
+      if (!rowKey.startsWith(below) && !rowKey.startsWith(own)) {
+        break;
+      }
+      end += 1;
+    }
+    rows = [{ ...first, expanded: isRowExpanded(expansion, key, first.level) }];
+    emit(first.level, lo, hi, key, [...first.path]);
+    const result = previous.slice(0, start);
+    for (const row of rows) result.push(row);
+    for (let at = end; at < previous.length; at += 1) {
+      result.push(previous[at] as ProjectedRowOfPath);
+    }
+    return result;
+  };
+
+  return { project, splice };
+}
+
+/**
+ * Projects the tuples into the visible rows. The first row is All. A row at level k < n
+ * has one child per distinct value at position k among its run, in tuple order. An expanded
+ * row emits its children and no measure rows; a collapsed row, or a row at level n, emits one
+ * measure row per worksheet measure directly under it (no extra All row between them). Text
+ * keeps a row if its label or a descendant's label matches. Sorting reorders siblings only.
+ */
+export function projectAttributeRows(input: RowProjectionOfPathInput): ProjectedRowOfPath[] {
+  return createAttributeProjection(
+    input,
+    textMatches(input.tuples, input.axes, input.filter),
+  ).project();
+}
+
+const ATTRIBUTE_INPUT_KEYS: (keyof RowProjectionOfPathInput)[] = [
+  'tuples',
+  'axes',
+  'measures',
+  'hideNonDimensionedMeasures',
+  'sort',
+  'filter',
+];
+
+/** The one override key that differs between two row expansions, when that is the only change. */
+function singleToggledRowKey(before: RowExpansion, after: RowExpansion): string | undefined {
+  if (
+    before.globalDepth !== after.globalDepth ||
+    Math.abs(before.overrides.size - after.overrides.size) > 1
+  ) {
+    return undefined;
   }
-  emit(0, 0, tuples.count, '', []);
-  return rows;
+  let changed: string | undefined;
+  for (const [key, state] of before.overrides) {
+    if (after.overrides.get(key) === state) continue;
+    if (changed !== undefined) return undefined;
+    changed = key;
+  }
+  for (const key of after.overrides.keys()) {
+    if (before.overrides.has(key)) continue;
+    if (changed !== undefined) return undefined;
+    changed = key;
+  }
+  return changed;
+}
+
+/**
+ * Returns a projector that reuses its last result while every input object is identical (by
+ * reference), so re-renders that change nothing are free. When only the expansion changed by
+ * one toggled row, only that row's subtree is projected again and spliced into the previous
+ * rows (tech spec §9.3), which keeps an expand or collapse inside one frame on a 50k layout.
+ * The text matches are kept while the tuples and the filter are the same objects. Any other
+ * change, or a toggle that cannot be spliced, projects in full.
+ */
+export function createAttributeRowProjector(): (
+  input: RowProjectionOfPathInput,
+) => ProjectedRowOfPath[] {
+  let last: { input: RowProjectionOfPathInput; rows: ProjectedRowOfPath[] } | undefined;
+  let matches:
+    | {
+        tuples: RowTuples;
+        axes: readonly RowAxis[];
+        filter: AttributeRowFilter | undefined;
+        matching: Uint8Array[] | undefined;
+      }
+    | undefined;
+  const matchingOf = (input: RowProjectionOfPathInput): Uint8Array[] | undefined => {
+    if (
+      matches?.tuples !== input.tuples ||
+      matches.axes !== input.axes ||
+      matches.filter !== input.filter
+    ) {
+      matches = {
+        tuples: input.tuples,
+        axes: input.axes,
+        filter: input.filter,
+        matching: textMatches(input.tuples, input.axes, input.filter),
+      };
+    }
+    return matches.matching;
+  };
+  return (input) => {
+    const previous = last?.input;
+    if (last && previous && ATTRIBUTE_INPUT_KEYS.every((key) => previous[key] === input[key])) {
+      if (previous.expansion === input.expansion) {
+        return last.rows;
+      }
+      const key = singleToggledRowKey(previous.expansion, input.expansion);
+      if (key !== undefined) {
+        const rows = createAttributeProjection(input, matchingOf(input)).splice(last.rows, key);
+        if (rows !== undefined) {
+          last = { input, rows };
+          return rows;
+        }
+      }
+    }
+    const rows = createAttributeProjection(input, matchingOf(input)).project();
+    last = { input, rows };
+    return rows;
+  };
 }
 
 // --- Search (§9.5) --------------------------------------------------------------------------
@@ -628,6 +840,11 @@ export function searchRowPaths(
   tuples: RowTuples,
   axes: readonly RowAxis[],
   query: string,
+  /**
+   * The row filter of the view. The tuples already hold only what its values keep; with its text,
+   * a path is returned only when every row on it is one the text keeps (§9.5).
+   */
+  filter?: AttributeRowFilter,
 ): RowPath[] {
   const text = query.trim().toLowerCase();
   const width = axes.length;
@@ -635,6 +852,30 @@ export function searchRowPaths(
   if (text === '' || tuples.count === 0) {
     return found;
   }
+  const matching = textMatches(tuples, axes, filter);
+  // Per level, how many tuples before each one match the filter text at that level or deeper.
+  const before = matching?.map((column) => {
+    const counts = new Int32Array(tuples.count + 1);
+    column.forEach((hit, at) => {
+      counts[at + 1] = (counts[at] as number) + hit;
+    });
+    return counts;
+  });
+  const shown = (row: number, level: number): boolean => {
+    if (before === undefined) {
+      return true;
+    }
+    const positions: number[] = [];
+    for (let k = 0; k <= level; k += 1) {
+      positions.push(tuples.data[row * width + k] as number);
+      const { lo, hi } = runOf(tuples, axes, positions);
+      const counts = before[k] as Int32Array;
+      if ((counts[hi] as number) - (counts[lo] as number) === 0) {
+        return false;
+      }
+    }
+    return true;
+  };
   for (let row = 0; row < tuples.count; row += 1) {
     // A prefix is new when it differs from the previous tuple's at any of its levels.
     let changed = row === 0 ? 0 : width;
@@ -648,7 +889,7 @@ export function searchRowPaths(
     }
     for (let k = changed; k < width; k += 1) {
       const axis = axes[k] as RowAxis;
-      if (matches(text, axis, tuples.data[row * width + k] as number)) {
+      if (matches(text, axis, tuples.data[row * width + k] as number) && shown(row, k)) {
         found.push(
           Array.from({ length: k + 1 }, (_, at) => ({
             attributeId: (axes[at] as RowAxis).attributeId,

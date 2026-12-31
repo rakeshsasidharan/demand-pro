@@ -1244,8 +1244,11 @@ Time uses the same structure on its own axis.
 - Memoized on input identity. The cost is O(tuples × levels) when fully
   expanded and O(visible rows) otherwise, since a collapsed row skips its run.
 - Budget: ≤ 75 ms for a fully expanded layout over 50k intersections with up
-  to 10 row attributes (§12). If the benchmark misses it, fall back to
-  incremental splicing.
+  to 10 row attributes (§12).
+- `createAttributeRowProjector` splices a single toggle: when only one row's
+  override changed, it finds that row's run of tuples by binary search and
+  projects only its subtree into the previous rows (about 2 ms on the 50k
+  layout, inside one frame). Any other change projects in full.
 
 Example, rows Family › Vendor › Server Type, Altos collapsed under Turin:
 

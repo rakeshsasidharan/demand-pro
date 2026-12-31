@@ -1,4 +1,10 @@
-import type { HeaderBand, NodePath, ProjectedRow, TimeColumn } from '@demandpro/hierarchy';
+import type {
+  HeaderBand,
+  NodePath,
+  ProjectedRow,
+  ProjectedRowOfPath,
+  TimeColumn,
+} from '@demandpro/hierarchy';
 
 /**
  * Everything a grid adapter needs to draw the worksheet (tech spec §10.2, §10.8). It holds
@@ -37,3 +43,36 @@ export interface CellRequest {
 }
 
 export type { NodePath };
+
+/** One row attribute of the worksheet, as the row depth select and the badges name it. */
+export interface RowAttributeView {
+  readonly dimensionId: string;
+  readonly attributeId: string;
+  /** The attribute's name, or the main item's name for a main item row. */
+  readonly name: string;
+}
+
+/**
+ * The view model of a worksheet whose rows are grouped by attributes (tech spec D28, §10.2): group
+ * rows and measure rows by row path, the time columns and their header bands.
+ */
+export interface AttributeWorksheetViewModel {
+  readonly worksheetId: string;
+  readonly scenarioId: string | undefined;
+  /** The row attributes in nesting order; a group row at level k sits on the attribute k − 1. */
+  readonly rowAttributes: readonly RowAttributeView[];
+  /** Visible rows in display order: the All row, group rows and measure rows. */
+  readonly rows: readonly ProjectedRowOfPath[];
+  readonly columns: readonly TimeColumn[];
+  readonly bands: readonly HeaderBand[];
+  readonly showTotals: boolean;
+  /** True when a row filter hides rows (the toolbar shows a banner). */
+  readonly filtered: boolean;
+}
+
+/** The cells to fetch for a viewport of an attribute worksheet, after overscan. */
+export interface AttributeCellRequest {
+  readonly scenarioId: string | undefined;
+  readonly rows: readonly ProjectedRowOfPath[];
+  readonly columns: readonly TimeColumn[];
+}
