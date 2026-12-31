@@ -3,7 +3,6 @@ import {
   type TimeConfiguration,
   type TimeConfigurationType,
 } from '@demandpro/domain';
-import { useQuery } from '@tanstack/react-query';
 import { CalendarClockIcon, CircleAlertIcon, InfoIcon } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
@@ -18,7 +17,8 @@ import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
 import { blockingData, MutationError } from './blocking_errors';
 import { previewCalendar, type YearSummary } from './calendar_preview';
-import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { useAdminMutation } from './use_admin_mutation';
+import { useAdminModel } from './admin_model';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -109,11 +109,7 @@ export function draftFromForm(form: FormState, closedThrough: string | undefined
  * Horizon card to extend it and the Closed-through date. The years update as the settings change.
  */
 export function TimePage() {
-  const endpoints = useEndpoints();
-  const query = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
-  });
+  const query = useAdminModel();
   if (query.isPending) {
     return (
       <PageContainer>

@@ -1,9 +1,7 @@
 import type { ReadCube } from '@demandpro/domain';
-import { useQuery } from '@tanstack/react-query';
 import { LayersIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useEndpoints } from '../api/api_context';
 import { DataTable, type DataTableColumn } from '../components/data_table';
 import { ErrorPage } from '../components/error_page';
 import { PageContainer } from '../components/page_container';
@@ -11,7 +9,7 @@ import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
 import { RowActions, type RowAction } from '../components/row_actions';
 import { DeleteCubeDialog, NewCubeDialog, RenameCubeDialog } from './cube_dialogs';
-import { MODEL_KEY } from './use_admin_mutation';
+import { useAdminModel } from './admin_model';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -54,16 +52,12 @@ type Open =
 
 /** `/admin/cubes`: every cube in a `DataTable`, created in a `Dialog` (UI spec §10.10). */
 export function CubesPage() {
-  const endpoints = useEndpoints();
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   // The button that opened "New cube", which gets focus back when the dialog closes.
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState<Open>();
-  const query = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
-  });
+  const query = useAdminModel();
   if (query.isPending) {
     return (
       <PageContainer>

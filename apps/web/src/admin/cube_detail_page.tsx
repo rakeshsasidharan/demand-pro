@@ -1,4 +1,8 @@
-import type { ReadCube } from '@demandpro/domain';
+import {
+  isAttributeModelResponse,
+  type AttributeMembersPayload,
+  type ReadCube,
+} from '@demandpro/domain';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { PencilIcon, SearchXIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -13,7 +17,9 @@ import { dimensionPath } from './cubes_page';
 import { DeleteCubeDialog, RenameCubeDialog } from './cube_dialogs';
 import { combineMembers, IntersectionsCard, selectMembers } from './cube_intersections';
 import { ImportPanel } from './import_panel';
-import { MODEL_KEY, membersKey } from './use_admin_mutation';
+import { attributeMembersKey, useAdminModel } from './admin_model';
+import { allMemberId, mainItemsAsMembers } from './main_items';
+import { membersKey } from './use_admin_mutation';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -49,22 +55,32 @@ export function CubeDetailPage() {
   // The buttons that open the dialogs: focus goes back to them when a dialog closes.
   const [renameButton, setRenameButton] = useState<HTMLButtonElement | null>(null);
   const [deleteButton, setDeleteButton] = useState<HTMLButtonElement | null>(null);
-  const model = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
-  });
+  const model = useAdminModel();
+  const attributeFormat = model.data !== undefined && isAttributeModelResponse(model.data);
   const cube = model.data?.cubes.find((candidate) => candidate.id === cubeId);
   const count = useQuery({
     queryKey: intersectionsKey(cubeId),
     queryFn: ({ signal }) => endpoints.intersections(cubeId, signal),
     enabled: cube !== undefined,
   });
+  // On the attribute model a dimension's main items stand under one All member (D17).
   const members = useQueries({
-    queries: (cube?.dimensionIds ?? []).map((dimensionId) => ({
-      queryKey: membersKey(dimensionId),
-      queryFn: ({ signal }: { signal: AbortSignal }) => endpoints.members(dimensionId, signal),
-      select: selectMembers,
-    })),
+    queries: (cube?.dimensionIds ?? []).map((dimensionId) =>
+      attributeFormat
+        ? {
+            queryKey: attributeMembersKey(dimensionId),
+            queryFn: ({ signal }: { signal: AbortSignal }) =>
+              endpoints.attributeMembers(dimensionId, signal),
+            select: (payload: AttributeMembersPayload) =>
+              selectMembers({ modelVersion: 0, dimensionId, members: mainItemsAsMembers(payload) }),
+          }
+        : {
+            queryKey: membersKey(dimensionId),
+            queryFn: ({ signal }: { signal: AbortSignal }) =>
+              endpoints.members(dimensionId, signal),
+            select: selectMembers,
+          },
+    ),
     combine: combineMembers,
   });
 
@@ -124,7 +140,27 @@ export function CubeDetailPage() {
         }
       />
       <DimensionsCard cube={cube} dimensions={dimensions} />
-      <IntersectionsCard cube={cube} dimensionNames={names} count={count} members={members} />
+      <IntersectionsCard
+        cube={cube}
+        dimensionNames={names}
+        count={count}
+        members={members}
+        {...(attributeFormat
+          ? {
+              toRequest: (selections: string[][]) =>
+                selections.map((chosen, index) => {
+                  const dimensionId = cube.dimensionIds[index] ?? '';
+                  const tree = members.data?.[index]?.tree;
+                  // All is not a main item: it stands for every main item of the dimension.
+                  return chosen.includes(allMemberId(dimensionId)) && tree !== undefined
+                    ? [...tree.byId.values()]
+                        .filter((node) => node.id !== allMemberId(dimensionId))
+                        .map((node) => node.id)
+                    : chosen;
+                }),
+            }
+          : {})}
+      />
       <ImportPanel
         type="intersections"
         cubeCode={cube.code}
@@ -187,18 +223,43 @@ export function CubeDetailPage() {
   );
 }
 
+/** Level names top to leaf on a tree model; the main item and attribute count on the attribute model. */
+function describeDimension(
+  dimension:
+    | {
+        levels?: ReadonlyArray<{ name: string }>;
+        mainItem?: { name: string };
+        attributes?: ReadonlyArray<{ name: string }>;
+      }
+    | undefined,
+): string {
+  if (dimension?.mainItem !== undefined) {
+    const count = dimension.attributes?.length ?? 0;
+    return `${dimension.mainItem.name} · ${count.toLocaleString()} ${count === 1 ? 'attribute' : 'attributes'}`;
+  }
+  return (dimension?.levels ?? []).map((level) => level.name).join(' › ');
+}
+
 /** The cube's dimensions in order, one `Item` each, with Time last (UI spec §10.4). */
 function DimensionsCard({
   cube,
   dimensions,
 }: {
   cube: ReadCube;
-  dimensions: ReadonlyMap<string, { name: string; levels: ReadonlyArray<{ name: string }> }>;
+  dimensions: ReadonlyMap<
+    string,
+    {
+      name: string;
+      levels?: ReadonlyArray<{ name: string }>;
+      mainItem?: { name: string };
+      attributes?: ReadonlyArray<{ name: string }>;
+    }
+  >;
 }) {
   const rows = cube.dimensionIds.map((id) => ({
     id,
     name: dimensions.get(id)?.name ?? id,
-    levels: (dimensions.get(id)?.levels ?? []).map((level) => level.name).join(' › '),
+    levels: describeDimension(dimensions.get(id)),
   }));
   return (
     <Card>

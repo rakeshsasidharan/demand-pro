@@ -111,6 +111,11 @@ export interface IntersectionsCardProps {
   readonly dimensionNames: ReadonlyMap<string, string>;
   readonly count: UseQueryResult<IntersectionsResponse>;
   readonly members: MembersState;
+  /**
+   * Turns the picked members into the request's lists, one per cube dimension. On the attribute
+   * model the All member is replaced by every main item; by default the picks are sent as they are.
+   */
+  readonly toRequest?: (selections: string[][]) => string[][];
 }
 
 type Step = 'closed' | 'select' | 'confirm';
@@ -126,6 +131,7 @@ export function IntersectionsCard({
   dimensionNames,
   count,
   members,
+  toRequest = (selections) => selections,
 }: IntersectionsCardProps) {
   const endpoints = useEndpoints();
   const [step, setStep] = useState<Step>('closed');
@@ -325,7 +331,7 @@ export function IntersectionsCard({
         pending={generate.isPending}
         returnFocus={opener}
         alert={<MutationError error={generate.error} />}
-        onConfirm={() => generate.mutate(selections)}
+        onConfirm={() => generate.mutate(toRequest(selections))}
       />
     </Card>
   );

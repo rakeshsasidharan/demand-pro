@@ -1,3 +1,4 @@
+import { isAttributeModelResponse } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLinkIcon, InfoIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -14,7 +15,12 @@ import { MutationError } from './blocking_errors';
 import { DeleteWorksheetDialog } from './delete_dialogs';
 import { CheckboxField, CheckboxOption, FormSection, SelectField, TextField } from './form_fields';
 import { MissingObject } from './missing_object';
-import { MODEL_KEY, useAdminMutation } from './use_admin_mutation';
+import { useAdminMutation } from './use_admin_mutation';
+import { AttributeWorksheetForm } from '../components/attribute_worksheet_form';
+import {
+  draftFromAttributeWorksheet,
+  emptyAttributeWorksheetDraft,
+} from './attribute_worksheet_rules';
 import {
   TIME_LEVEL_NAMES,
   checkWorksheetDraft,
@@ -26,7 +32,8 @@ import {
   type WorksheetContext,
   type WorksheetDraft,
 } from './worksheet_rules';
-import { WORKSHEETS_KEY, worksheetPath } from './worksheets_page';
+import { worksheetPath } from './worksheets_page';
+import { useAdminModel, useAdminWorksheets } from './admin_model';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { FieldDescription, FieldLegend, FieldSet } from '@/components/ui/field';
@@ -49,11 +56,8 @@ interface WorksheetFormValues extends WorksheetDraft {
 export function WorksheetFormPage() {
   const { worksheetId } = useParams();
   const endpoints = useEndpoints();
-  const model = useQuery({ queryKey: MODEL_KEY, queryFn: ({ signal }) => endpoints.model(signal) });
-  const worksheets = useQuery({
-    queryKey: WORKSHEETS_KEY,
-    queryFn: ({ signal }) => endpoints.worksheets(signal),
-  });
+  const model = useAdminModel();
+  const worksheets = useAdminWorksheets();
   const timeId = model.data?.dimensions.find((dimension) => dimension.kind === 'time')?.id;
   const periods = useQuery({
     queryKey: ['members', timeId],
@@ -89,11 +93,11 @@ export function WorksheetFormPage() {
       </PageContainer>
     );
   }
-  const existing =
+  const found =
     worksheetId === undefined
       ? undefined
       : worksheets.data?.find((candidate) => candidate.id === worksheetId);
-  if (worksheetId !== undefined && existing === undefined) {
+  if (worksheetId !== undefined && found === undefined) {
     return (
       <MissingObject
         title="Worksheet not found"
@@ -102,17 +106,39 @@ export function WorksheetFormPage() {
       />
     );
   }
+  const data = model.data;
+  if (data !== undefined && isAttributeModelResponse(data)) {
+    const existing = found !== undefined && 'rows' in found ? found : undefined;
+    return (
+      <AttributeWorksheetForm
+        key={existing?.id ?? 'new'}
+        worksheetId={worksheetId}
+        initial={
+          existing === undefined
+            ? emptyAttributeWorksheetDraft()
+            : draftFromAttributeWorksheet(existing)
+        }
+        context={{
+          dimensions: data.dimensions,
+          cubes: data.cubes,
+          measures: data.measures,
+          periods: periods.data ?? [],
+        }}
+      />
+    );
+  }
+  const existing = found !== undefined && 'rowDimensionIds' in found ? found : undefined;
   return (
     <WorksheetForm
       key={existing?.id ?? 'new'}
       worksheetId={worksheetId}
       initial={existing === undefined ? emptyWorksheetDraft() : draftFromWorksheet(existing)}
       context={{
-        dimensions: model.data?.dimensions ?? [],
-        measures: model.data?.measures ?? [],
+        dimensions: data?.dimensions ?? [],
+        measures: data?.measures ?? [],
         periods: periods.data ?? [],
       }}
-      cubes={model.data?.cubes ?? []}
+      cubes={data?.cubes ?? []}
     />
   );
 }

@@ -154,20 +154,20 @@ describe('worksheet list', () => {
 
   it('shows an alert with Retry when the worksheets cannot be loaded', async () => {
     const user = userEvent.setup();
-    let attempts = 0;
+    // The sidebar reads the worksheets too, so every read fails until the page has said so.
+    let failing = true;
     renderApp({
       route: '/admin/worksheets',
       routes: {
         ...READS,
-        'GET /api/worksheets': () => {
-          attempts += 1;
-          return attempts === 1
+        'GET /api/worksheets': () =>
+          failing
             ? errorResponse(500, 'internal', 'Worksheets are unavailable')
-            : json([WORKSHEET]);
-        },
+            : json([WORKSHEET]),
       },
     });
     expect(await screen.findByText('Worksheets could not be loaded')).toBeInTheDocument();
+    failing = false;
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('link', { name: 'Demand review' })).toBeInTheDocument();
   });

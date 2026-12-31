@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleAlertIcon, CircleCheckIcon, FileCheckIcon, UploadIcon } from 'lucide-react';
 import { useEffect, useId, useState, type FormEvent } from 'react';
+import type * as React from 'react';
 import { useEndpoints } from '../api/api_context';
 import type { ImportIssue, ImportJob, ImportReport } from '../api/import_contracts';
 import { DataTable } from '../components/data_table';
@@ -124,12 +125,16 @@ export function importStage(
 
 /** Uploads a CSV file through the presigned flow (#40) and shows the validation report. */
 export interface ImportPanelProps {
-  type: 'members' | 'intersections' | 'holds';
+  type: 'members' | 'items' | 'intersections' | 'holds';
   /** Required for intersection and holds imports: the cube the rows belong to. */
   cubeCode?: string;
+  /** Required for a main items file (`items`): the dimension it fills. */
+  dimensionCode?: string;
   heading: string;
   /** What the columns of the file must be. */
   columns: string;
+  /** Replaces the default card description, for a file format that needs explaining. */
+  description?: React.ReactNode;
   fileLabel: string;
   /** Queries to refresh once the import has finished, besides the model. */
   refreshKeys: ReadonlyArray<readonly unknown[]>;
@@ -142,7 +147,7 @@ export interface ImportPanelProps {
  * `Spinner`; during the job a `Progress` with a status line; then the report.
  */
 export function ImportPanel(props: ImportPanelProps) {
-  const { type, cubeCode, heading, columns, fileLabel, refreshKeys, sample } = props;
+  const { type, cubeCode, dimensionCode, heading, columns, fileLabel, refreshKeys, sample } = props;
   const endpoints = useEndpoints();
   const queryClient = useQueryClient();
   const id = useId();
@@ -154,6 +159,7 @@ export function ImportPanel(props: ImportPanelProps) {
       fileName: csv.name,
       sizeBytes: csv.size,
       ...(cubeCode === undefined ? {} : { cubeCode }),
+      ...(dimensionCode === undefined ? {} : { dimensionCode }),
     });
     await endpoints.admin.uploadImport(target.uploadUrl, csv);
     return target.importId;
@@ -203,7 +209,8 @@ export function ImportPanel(props: ImportPanelProps) {
             {heading}
           </CardTitle>
           <CardDescription>
-            The whole file is validated first; if anything is wrong, nothing is imported.
+            {props.description ??
+              'The whole file is validated first; if anything is wrong, nothing is imported.'}
           </CardDescription>
         </CardHeader>
         <form onSubmit={submit} className="flex flex-col gap-6">

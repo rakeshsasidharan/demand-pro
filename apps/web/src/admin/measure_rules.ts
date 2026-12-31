@@ -9,11 +9,11 @@ import {
   type AggregatorRegistry,
 } from '@demandpro/aggregation';
 import {
+  CreateAttributeMeasureSchema,
   CreateMeasureSchema,
   createMeasureDefinitionSchema,
   type AggregationRule,
   type CreateMeasure,
-  type Dimension,
   type MeasureDefinition,
   type NumberFormat,
   type RegisteredAggregator,
@@ -69,13 +69,29 @@ export interface MeasureDraft {
   nullDisplay: string;
 }
 
+/**
+ * A dimension as the measure form needs it, in either model format: a tree dimension has levels
+ * (which `editableLevels` may name); an attribute dimension has none (D28).
+ */
+export interface MeasureDimension {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'standard' | 'time';
+  readonly levels?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+}
+
 export interface MeasureContext {
   cubes: readonly ReadCube[];
-  dimensions: readonly Dimension[];
+  dimensions: readonly MeasureDimension[];
   /** Every measure in the model; the one being edited is `editingId`. */
   measures: readonly MeasureDefinition[];
   editingId?: string | undefined;
   registry?: AggregatorRegistry;
+  /**
+   * The model is in the attribute format (D27): a measure is editable at every grouping, so the
+   * body has no `editableLevels` (D28).
+   */
+  attributeFormat?: boolean;
 }
 
 /**
@@ -106,7 +122,9 @@ export function registryFromServer(
   return registry;
 }
 
-export function timeDimensionOf(dimensions: readonly Dimension[]): Dimension | undefined {
+export function timeDimensionOf<D extends MeasureDimension>(
+  dimensions: readonly D[],
+): D | undefined {
   return dimensions.find((dimension) => dimension.kind === 'time');
 }
 
@@ -166,7 +184,7 @@ export function draftFromMeasure(measure: MeasureDefinition): MeasureDraft {
 /** The dimensions a cube's measure is aggregated over, in the default evaluation order. */
 export function cubeDimensionIds(
   cube: ReadCube | undefined,
-  dimensions: readonly Dimension[],
+  dimensions: readonly MeasureDimension[],
 ): string[] {
   const time = timeDimensionOf(dimensions);
   return [...(cube?.dimensionIds ?? []), ...(time === undefined ? [] : [time.id])];
@@ -177,7 +195,7 @@ function toNumber(text: string): number | undefined {
 }
 
 /** The request body the draft describes; fields the form cannot express are left to validation. */
-export function draftToPayload(draft: MeasureDraft): unknown {
+export function draftToPayload(draft: MeasureDraft, attributeFormat = false): unknown {
   const used = [draft.defaultRule, ...draft.overrides.map((override) => override.rule)];
   const min = toNumber(draft.min);
   const max = toNumber(draft.max);
@@ -205,7 +223,7 @@ export function draftToPayload(draft: MeasureDraft): unknown {
         : {}),
     },
     editable: draft.editable,
-    editableLevels: draft.editable ? editableLevels : {},
+    ...(attributeFormat ? {} : { editableLevels: draft.editable ? editableLevels : {} }),
     spreadFallback: draft.spreadFallback,
     validation,
     numberFormat: {
@@ -240,8 +258,10 @@ export function checkDraft(draft: MeasureDraft, context: MeasureContext): DraftC
   if (time === undefined) {
     problems.push('Time has not been configured yet. Configure it under Admin › Time first.');
   }
-  const body = draftToPayload(draft);
-  const parsed = CreateMeasureSchema.safeParse(body);
+  const body = draftToPayload(draft, context.attributeFormat === true);
+  const parsed = (
+    context.attributeFormat === true ? CreateAttributeMeasureSchema : CreateMeasureSchema
+  ).safeParse(body);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
       problems.push(
@@ -290,9 +310,11 @@ export function checkDraft(draft: MeasureDraft, context: MeasureContext): DraftC
       problems.push('The evaluation order must list every dimension of the cube, and time, once.');
     }
   }
-  for (const [dimensionId, levelIds] of Object.entries(draft.editableLevels)) {
+  const levelRestrictions =
+    context.attributeFormat === true ? [] : Object.entries(draft.editableLevels);
+  for (const [dimensionId, levelIds] of levelRestrictions) {
     const dimension = context.dimensions.find((candidate) => candidate.id === dimensionId);
-    if (levelIds.some((id) => dimension?.levels.every((level) => level.id !== id) ?? true)) {
+    if (levelIds.some((id) => dimension?.levels?.every((level) => level.id !== id) ?? true)) {
       problems.push('An editable level does not belong to its dimension.');
     }
   }
@@ -351,7 +373,7 @@ function hasWeightCycle(weightId: string, context: MeasureContext): boolean {
 export function describeEvaluation(
   draft: MeasureDraft,
   cube: ReadCube | undefined,
-  dimensions: readonly Dimension[],
+  dimensions: readonly MeasureDimension[],
   registry: AggregatorRegistry = createAggregatorRegistry(),
 ): string[] {
   const time = timeDimensionOf(dimensions);

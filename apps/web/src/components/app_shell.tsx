@@ -13,7 +13,7 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { MODEL_KEY } from '../admin/use_admin_mutation';
+import { ADMIN_MODEL_KEY, ADMIN_WORKSHEETS_KEY } from '../admin/admin_model';
 import { browserNavigation } from '../shell/browser_navigation';
 import { breadcrumbsFor, type CrumbNames } from '../shell/breadcrumbs';
 import { PageActionsProvider, PageActionsSlot } from '../shell/page_actions';
@@ -33,13 +33,14 @@ function useCrumbNames(pathname: string): CrumbNames {
     enabled: worksheetId !== undefined,
   });
   const model = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
+    // The admin pages read the model in either format (tech spec §8.1), and so do their crumbs.
+    queryKey: ADMIN_MODEL_KEY,
+    queryFn: ({ signal }) => endpoints.anyModel(signal),
     enabled: needsModel,
   });
   const adminWorksheets = useQuery({
-    queryKey: ['worksheets'],
-    queryFn: ({ signal }) => endpoints.worksheets(signal),
+    queryKey: ADMIN_WORKSHEETS_KEY,
+    queryFn: ({ signal }) => endpoints.anyWorksheets(signal),
     enabled: /^\/admin\/worksheets\/[^/]+$/.test(pathname),
   });
   return {

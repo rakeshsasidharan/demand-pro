@@ -1,9 +1,8 @@
-import type { Dimension } from '@demandpro/domain';
-import { useQuery } from '@tanstack/react-query';
+import { isAttributeModelResponse, type Dimension } from '@demandpro/domain';
 import { NetworkIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useEndpoints } from '../api/api_context';
+import { AttributeDimensionList } from '../components/attribute_dimension_list';
 import { CodeBadge } from '../components/code_badge';
 import { DataTable, type DataTableColumn } from '../components/data_table';
 import { ErrorPage } from '../components/error_page';
@@ -17,7 +16,7 @@ import {
   plural,
   RenameDimensionDialog,
 } from './dimension_dialogs';
-import { MODEL_KEY } from './use_admin_mutation';
+import { useAdminModel } from './admin_model';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -69,14 +68,10 @@ type Open =
 
 /** `/admin/dimensions`: every dimension in a `DataTable`, created in a `Dialog` (UI spec §10.10). */
 export function DimensionsPage() {
-  const endpoints = useEndpoints();
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<Open>();
-  const query = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
-  });
+  const query = useAdminModel();
 
   if (query.isPending) {
     return (
@@ -96,6 +91,11 @@ export function DimensionsPage() {
         />
       </PageContainer>
     );
+  }
+
+  const model = query.data;
+  if (isAttributeModelResponse(model)) {
+    return <AttributeDimensionList model={model} />;
   }
 
   /** The time dimension is generated: it can be opened, never renamed or deleted here. */
@@ -131,7 +131,7 @@ export function DimensionsPage() {
       />
       <DataTable
         label="Dimensions"
-        data={query.data.dimensions}
+        data={model.dimensions}
         getRowId={(dimension) => dimension.id}
         name={{ header: 'Name', value: (dimension) => dimension.name, href: dimensionPath }}
         columns={COLUMNS}
