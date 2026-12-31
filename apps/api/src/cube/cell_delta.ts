@@ -1,4 +1,5 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { DELTA_SUMMARY_FORMAT } from '../event_log/stored_format';
 import type { CountEffect } from '../event_log/value_counts';
 import type { CellEdit, HoldChange } from './scenario_cube';
 
@@ -41,6 +42,17 @@ export interface CellDelta {
    * knows each cell's old value; the guards of a model change add them to the base's counts.
    */
   readonly effects: readonly CountEffect[];
+  /**
+   * One encoded change summary per audit row (tech spec D30, `attribute_history/change_summary`),
+   * or null for a row without one (a hold, or a tree-model edit). Absent on deltas that carry
+   * none. A delta with summaries is sealed in `deltaWriteFormat`.
+   */
+  readonly summaries?: readonly (Uint8Array | null)[];
+}
+
+/** The format to seal a delta with: 2 when it carries a change summary, else 1. */
+export function deltaWriteFormat(delta: CellDelta): number {
+  return delta.summaries?.some((summary) => summary !== null) === true ? DELTA_SUMMARY_FORMAT : 1;
 }
 
 /** The payload is not a delta this release can read. */
@@ -63,6 +75,8 @@ interface Header {
   readonly audit: readonly DeltaAuditRow[];
   readonly effects: readonly CountEffect[];
   readonly cubes: readonly CubeSection[];
+  /** Byte length of each audit row's summary, 0 for none; the bytes follow the cube arrays. */
+  readonly summaries?: readonly number[];
 }
 
 const GZIP_LEVEL = 1;
@@ -119,11 +133,26 @@ export function encodeDelta(delta: CellDelta): Uint8Array {
       chunks.push(padded);
     }
   }
+  let summaryLengths: number[] | undefined;
+  if (delta.summaries !== undefined) {
+    if (delta.summaries.length !== delta.audit.length) {
+      throw new RangeError('a delta needs one summary entry per audit row');
+    }
+    summaryLengths = delta.summaries.map((summary) => summary?.byteLength ?? 0);
+    for (const summary of delta.summaries) {
+      if (summary !== null && summary.byteLength > 0) {
+        const padded = new Uint8Array(align8(summary.byteLength));
+        padded.set(summary);
+        chunks.push(padded);
+      }
+    }
+  }
   const header: Header = {
     source: delta.source,
     audit: delta.audit,
     effects: delta.effects,
     cubes: sections,
+    ...(summaryLengths === undefined ? {} : { summaries: summaryLengths }),
   };
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
   const lengthPrefix = Buffer.alloc(4);
@@ -154,7 +183,11 @@ function isHeader(value: unknown): value is Header {
         cube.cells >= 0 &&
         Number.isInteger(cube.holds) &&
         cube.holds >= 0,
-    )
+    ) &&
+    (header.summaries === undefined ||
+      (Array.isArray(header.summaries) &&
+        header.summaries.length === header.audit.length &&
+        header.summaries.every((length) => Number.isInteger(length) && length >= 0)))
   );
 }
 
@@ -234,8 +267,28 @@ export function decodeDelta(payload: Uint8Array): CellDelta {
     }
     return { cubeId: section.cubeId, cells, holds };
   });
+  let summaries: (Uint8Array | null)[] | undefined;
+  if (header.summaries !== undefined) {
+    summaries = header.summaries.map((length) => {
+      if (length === 0) {
+        return null;
+      }
+      if (offset + align8(length) > raw.length) {
+        throw new DeltaFormatError('the delta is truncated (summaries)');
+      }
+      const bytes = new Uint8Array(raw.subarray(offset, offset + length));
+      offset += align8(length);
+      return bytes;
+    });
+  }
   if (offset !== raw.length) {
     throw new DeltaFormatError('the delta has trailing bytes');
   }
-  return { source: header.source, cubes, audit: header.audit, effects: header.effects };
+  return {
+    source: header.source,
+    cubes,
+    audit: header.audit,
+    effects: header.effects,
+    ...(summaries === undefined ? {} : { summaries }),
+  };
 }

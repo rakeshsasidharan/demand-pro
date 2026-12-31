@@ -1,5 +1,6 @@
+import { auditChangesKey, INLINE_SUMMARY_BYTES } from '../attribute_history/change_summary';
 import { decodeDelta, type DeltaAuditRow } from '../cube/cell_delta';
-import { openBody, type FormatPolicy } from './stored_format';
+import { ENTRY_FORMAT_POLICY, openBody, type FormatPolicy } from './stored_format';
 import type { BlobStore } from './log_store';
 import type { LogEntry, ModelChangeRecord } from './log_types';
 
@@ -24,6 +25,14 @@ export interface AuditItem {
   readonly at: number;
   readonly user: string | null;
   readonly row: DeltaAuditRow;
+  /**
+   * The row's change summary (`attribute_history/change_summary`), when it fits inline. At most
+   * one of `changes` and `changesKey` is set; a row with neither predates summaries (D30) and
+   * the history resolves it through the legacy scopes.
+   */
+  readonly changes?: Uint8Array;
+  /** Blob key of a summary larger than `INLINE_SUMMARY_BYTES`, under `audit-changes/`. */
+  readonly changesKey?: string;
 }
 
 /** One model change, as `model_change` rows were. */
@@ -76,11 +85,15 @@ export interface AuditStore {
   queryModelLog(query: AuditQuery): Promise<{ items: readonly ModelLogItem[]; next?: string }>;
 }
 
-/** The audit items of one delta entry. Other kinds of entry carry none. */
+/**
+ * The audit items of one delta entry. Other kinds of entry carry none. A change summary larger
+ * than `INLINE_SUMMARY_BYTES` is written to its blob first; the key is fixed per row, so a
+ * replay finds it there and writes nothing new.
+ */
 export async function auditItemsOf(
   entry: LogEntry,
   blobs: BlobStore,
-  policy?: FormatPolicy,
+  policy: FormatPolicy = ENTRY_FORMAT_POLICY,
 ): Promise<AuditItem[]> {
   if (entry.kind !== 'delta') {
     return [];
@@ -97,17 +110,31 @@ export async function auditItemsOf(
   }
   const what = `delta of scenario ${entry.scenarioId} version ${String(entry.version)}`;
   const delta = decodeDelta(openBody(what, stored, policy).body);
-  return delta.audit.map((row, index) => ({
-    pk: auditPartition(entry.scenarioId, row.measureId),
-    sk: auditSortKey(entry.at, entry.version, index),
-    scenarioId: entry.scenarioId,
-    measureId: row.measureId,
-    version: entry.version,
-    index,
-    at: entry.at,
-    user: entry.user ?? null,
-    row,
-  }));
+  return Promise.all(
+    delta.audit.map(async (row, index): Promise<AuditItem> => {
+      const item: AuditItem = {
+        pk: auditPartition(entry.scenarioId, row.measureId),
+        sk: auditSortKey(entry.at, entry.version, index),
+        scenarioId: entry.scenarioId,
+        measureId: row.measureId,
+        version: entry.version,
+        index,
+        at: entry.at,
+        user: entry.user ?? null,
+        row,
+      };
+      const summary = delta.summaries?.[index] ?? null;
+      if (summary === null) {
+        return item;
+      }
+      if (summary.byteLength <= INLINE_SUMMARY_BYTES) {
+        return { ...item, changes: summary };
+      }
+      const changesKey = auditChangesKey(entry.scenarioId, entry.version, index);
+      await blobs.putIfAbsent(changesKey, summary);
+      return { ...item, changesKey };
+    }),
+  );
 }
 
 /** Records of a DynamoDB stream, reduced to what the projection reads. */
@@ -139,7 +166,7 @@ export async function projectBatch(
   records: readonly ProjectionRecord[],
   store: AuditStore,
   blobs: BlobStore,
-  policy?: FormatPolicy,
+  policy: FormatPolicy = ENTRY_FORMAT_POLICY,
 ): Promise<ProjectionResult> {
   const failed: string[] = [];
   let auditWritten = 0;

@@ -30,6 +30,19 @@ export interface FormatPolicy {
 
 export const DEFAULT_FORMAT_POLICY: FormatPolicy = { current: CURRENT_FORMAT };
 
+/**
+ * The format of a log entry body that is a delta carrying change summaries (tech spec D30,
+ * `cube/cell_delta`). Format 1 entry bodies carry none.
+ */
+export const DELTA_SUMMARY_FORMAT = 2;
+
+/**
+ * What readers of log entry bodies accept: deltas with change summaries, and everything before.
+ * This is the read half of the two-release step for `DELTA_SUMMARY_FORMAT`; the attribute edit
+ * writer seals its deltas in that format once this release is live everywhere.
+ */
+export const ENTRY_FORMAT_POLICY: FormatPolicy = { current: DELTA_SUMMARY_FORMAT, previous: 1 };
+
 /** The formats a policy accepts, oldest first. */
 export function supportedFormats(policy: FormatPolicy = DEFAULT_FORMAT_POLICY): number[] {
   return policy.previous === undefined ? [policy.current] : [policy.previous, policy.current];

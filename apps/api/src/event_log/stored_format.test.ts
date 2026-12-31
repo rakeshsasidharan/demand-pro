@@ -3,9 +3,12 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { decodeDelta } from '../cube/cell_delta';
 import {
   assertSupportedFormat,
   CURRENT_FORMAT,
+  DELTA_SUMMARY_FORMAT,
+  ENTRY_FORMAT_POLICY,
   decodeModelDocument,
   encodeModelDocument,
   openBody,
@@ -186,8 +189,26 @@ describe('golden files: every accepted format is still readable', () => {
     ).toBe(true);
   });
 
+  it('format 2 delta with change summaries (#231)', () => {
+    const { format, body } = openBody(
+      'golden',
+      fixture(DELTA_SUMMARY_FORMAT, 'delta_summary.bin'),
+      ENTRY_FORMAT_POLICY,
+    );
+    expect(format).toBe(2);
+    const delta = decodeDelta(body);
+    expect(delta.audit[0]?.scope).toEqual({
+      path: [{ attributeId: '7', valueId: '8' }],
+      periodId: '9',
+    });
+    expect(delta.cubes[0]?.cells).toEqual([{ measureId: '2', row: 0, week: 1, value: 5 }]);
+    expect(delta.summaries).toEqual([new Uint8Array([1, 2, 3])]);
+    // Readers of entry bodies accept both formats.
+    expect(supportedFormats(ENTRY_FORMAT_POLICY)).toEqual([1, 2]);
+  });
+
   it('has a golden directory for every format the reader accepts', () => {
-    for (const format of supportedFormats()) {
+    for (const format of [...supportedFormats(), ...supportedFormats(ENTRY_FORMAT_POLICY)]) {
       expect(statSync(join(here, '__fixtures__', `format_${String(format)}`)).isDirectory()).toBe(
         true,
       );

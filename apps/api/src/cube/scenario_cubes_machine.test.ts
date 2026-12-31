@@ -1,7 +1,9 @@
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { DELTA_SUMMARY_FORMAT } from '../event_log/stored_format';
 import { encodeDocument } from '../model_document/document';
 import { buildDemoDocument, clone } from '../model_document/test_support';
-import { decodeDelta, encodeDelta, DeltaFormatError } from './cell_delta';
+import { decodeDelta, deltaWriteFormat, encodeDelta, DeltaFormatError } from './cell_delta';
 import { BaseFormatError, ScenarioCubesMachine } from './scenario_cubes_machine';
 
 async function demo() {
@@ -48,6 +50,70 @@ describe('delta payloads', () => {
 
   it('refuses bytes that are not a delta', () => {
     expect(() => decodeDelta(new Uint8Array([1, 2, 3]))).toThrow(DeltaFormatError);
+  });
+
+  const auditRow = (measureId: string) => ({
+    measureId,
+    scope: { path: [], periodId: '5' },
+    oldAggregate: 1,
+    newAggregate: 2,
+    method: 'set',
+    factor: null,
+    leafCount: 1,
+    heldCount: 0,
+    reasonCode: null,
+    note: null,
+  });
+
+  it('round-trips one change summary per audit row, null for a row without one (#231)', () => {
+    const delta = {
+      source: 'ui' as const,
+      cubes: [{ cubeId: '1', cells: [{ measureId: '2', row: 0, week: 0, value: 3 }], holds: [] }],
+      audit: [auditRow('2'), auditRow('2'), auditRow('3')],
+      effects: [],
+      summaries: [new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), null, new Uint8Array([7])],
+    };
+    expect(decodeDelta(encodeDelta(delta))).toEqual(delta);
+    expect(deltaWriteFormat(delta)).toBe(DELTA_SUMMARY_FORMAT);
+  });
+
+  it('writes format 1 for a delta without summaries, and reads it without any', () => {
+    const delta = {
+      source: 'ui' as const,
+      cubes: [],
+      audit: [auditRow('2')],
+      effects: [],
+    };
+    expect(decodeDelta(encodeDelta(delta))).toEqual(delta);
+    expect(deltaWriteFormat(delta)).toBe(1);
+    expect(deltaWriteFormat({ ...delta, summaries: [null] })).toBe(1);
+  });
+
+  it('refuses summaries that do not match the audit rows or run past the payload', () => {
+    expect(() =>
+      encodeDelta({ source: 'ui', cubes: [], audit: [auditRow('2')], effects: [], summaries: [] }),
+    ).toThrow(RangeError);
+    const header = Buffer.from(
+      JSON.stringify({
+        source: 'ui',
+        audit: [auditRow('2')],
+        effects: [],
+        cubes: [],
+        summaries: [64],
+      }),
+    );
+    const prefix = Buffer.alloc(4);
+    prefix.writeUInt32LE(header.length);
+    expect(() => decodeDelta(gzipSync(Buffer.concat([prefix, header, Buffer.alloc(8)])))).toThrow(
+      /truncated \(summaries\)/,
+    );
+    const mismatched = Buffer.from(
+      JSON.stringify({ source: 'ui', audit: [], effects: [], cubes: [], summaries: [0] }),
+    );
+    prefix.writeUInt32LE(mismatched.length);
+    expect(() => decodeDelta(gzipSync(Buffer.concat([prefix, mismatched])))).toThrow(
+      /header is not valid/,
+    );
   });
 });
 
