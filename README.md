@@ -48,11 +48,20 @@ bucket. Use `--replace` only while nobody is editing; it fails if the model chan
 
 The seed writes the attribute format directly: the fixture's main items files go through the `items`
 import, so it needs no conversion. `pnpm convert:attributes` (same environment variables as
-`db:seed`) converts an environment that
-already has a tree model, once: it does nothing on an empty environment or a converted one. The
-deploy runs it after the smoke test when the repository variable `CONVERT_ATTRIBUTES` is `true`
-(see `infra/scripts/convert_attributes.sh`). Leave it off until the API reads the attribute format
-everywhere (issues #228 to #233): the tree-model code cannot read a converted model document.
+`db:seed`) converts an environment that already has a tree model, once: it does nothing on an
+empty environment or a converted one. It is a one-off that the owner runs by hand with their own
+AWS credentials, dev first, then prod after checking dev (#275); the deploy never runs it, so the
+deploy role has no access to the log table or the data bucket. Without pnpm, from the repository
+root:
+
+```sh
+LOG_TABLE_NAME=demandpro-dev-log DATA_BUCKET=demandpro-dev-data-<account> AWS_REGION=us-west-2 \
+  AWS_PROFILE=<profile> node_modules/.bin/tsx apps/api/src/convert_attributes_cli.ts
+```
+
+It prints what the conversion dropped (worksheet slicers, measure editable levels, row levels past
+10). Once both environments are converted, the converter and the tree format reader are removed
+(#295).
 
 `pnpm db:up` starts DynamoDB Local on `127.0.0.1:8001` (override with `DEMANDPRO_DYNAMODB_PORT`)
 for the log store contract tests and the acceptance suite; the contract tests start a container of

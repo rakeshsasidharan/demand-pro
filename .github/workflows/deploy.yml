@@ -80,7 +80,6 @@ jobs:
           account-id: ${{ vars.AWS_ACCOUNT_ID }}
           hosted-zone-id: ${{ vars.HOSTED_ZONE_ID }}
           alert-email: ${{ vars.ALERT_EMAIL }}
-          convert-attributes: ${{ vars.CONVERT_ATTRIBUTES }}
 
   # Runs only after dev deployed and passed its smoke check with the same artefacts.
   deploy-prod:
@@ -109,4 +108,3 @@ jobs:
           account-id: ${{ vars.AWS_ACCOUNT_ID }}
           hosted-zone-id: ${{ vars.HOSTED_ZONE_ID }}
           alert-email: ${{ vars.ALERT_EMAIL }}
-          convert-attributes: ${{ vars.CONVERT_ATTRIBUTES }}
