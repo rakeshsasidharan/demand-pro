@@ -143,7 +143,9 @@ The top bar sits inside `SidebarInset`, 48 px high, sticky. It holds the `Sideba
 | `/admin/worksheets`, `/admin/worksheets/:id` | Worksheet definitions (#34) |
 | `/admin/scenarios` | Scenarios (#34) |
 | `/admin/reason-codes` | Override reason codes (D22) |
-| `/admin/imports` | Import jobs and their reports |
+| `/admin/imports` | Import jobs and their reports (layout: §10.10, #283, #284) |
+| `/admin/forecasts` | Forecast runs (release 3, §12.7, proposed) |
+| `/admin/reattributions` | Reattributions (release 3, §12.10, proposed) |
 | `/terms` | Terms of Service (public, §3.5) |
 | `/privacy` | Privacy Policy (public, §3.5) |
 
@@ -765,6 +767,7 @@ Spacing uses Tailwind's 4 px scale and only these steps:
 | Cubes `/admin/cubes` and `/admin/cubes/:id` | `default` | List: `PageHeader` with "New cube" (`Dialog`) and a `DataTable` (Name, Dimensions as `Badge`s, Intersections count, `RowActions`). Detail: `PageHeader`, then `Card` "Dimensions" (`ItemGroup`), then `Card` "Intersections" (`DataTable`, with "Add intersections" opening the member picker in a `Dialog`), then `Card` "Danger zone" with a `destructive` outline button that opens a `ConfirmDialog`. |
 | Measures `/admin/measures`, `/admin/measures/:id` | list `default`, form `narrow` | List: `DataTable` (Name, Code, Cube, Rule `Badge`, Editable `Badge`, `RowActions`). Form: `PageHeader`, then `Card`s per `FieldSet`: General; Aggregation (default rule, per-dimension overrides as an `ItemGroup` with `RowActions`, evaluation order); Editing (editable `Switch`, spread fallback `RadioGroup`; an editable measure is editable at every grouping, TS D28); Validation; Number format (fields with a live preview in a muted box). Sticky `FormFooter`. |
 | Worksheets and scenarios `/admin/worksheets`, `/admin/scenarios` | list `default`, form `narrow` | Worksheets: `DataTable` and form pages as for measures (`Card`s: General, Measures, Rows, Horizon, Default view). **Rows** is an `ItemGroup` of the row attributes in order (ordinal in `ItemMedia`, attribute name, a dimension `Badge` in its colour, `RowActions`: Move up, Move down, Remove), with "Add row attribute" opening a `Command` in a `Popover` grouped by dimension (the main item first, then its attributes), offering only the dimensions of the chosen measures' cubes and hiding attributes already on the list; it is disabled with a `FieldDescription` at 10. **Default view** has the row depth `Select` ("All", then each row attribute) and the time depth. Scenarios: `DataTable` (Name, Based on, Created, `RowActions`: Rename, Copy, Delete), with "New scenario" in a `Dialog`. |
+| Imports `/admin/imports` (#283, #284) | `wide` | `PageHeader` "Imports" with "New import" as the primary action. A `DataTable` of jobs, newest first: Started, Type, File (truncated, full name in a `Tooltip`), Status (`Badge`: Pending, Running with a `Spinner`, Done, Failed, Partly done), Scenarios (for example "2 of 3 done"), By, and `RowActions` (View report, Download report CSV). Rows load 50 at a time with "Load more". The list refreshes every 15 s while a job is active. "New import" opens a `Dialog`: `Select` for the type, a dimension `Select` when the type is main items, a file `Field` with the expected columns in a `FieldDescription`, and "Upload and validate". While uploading it shows a `Progress`; afterwards the new job's row opens the report. A job's report opens in a right `Sheet` (560 px): a summary `Alert` (success, partly done or destructive) with the counts, a per-scenario list with a state `Badge` each, and a `DataTable` of row, column and message (first 200 issues, with a note when truncated). `Empty` when there are no jobs ("No imports yet", with the New import action). Planners get the admin guard; a missing job shows `MissingObject`. |
 | Reason codes `/admin/reason-codes` (#106) | `default` | `DataTable` (Code, Name, Active `Badge`, order) with `RowActions` (Rename, Move up, Move down, Deactivate or Activate). "New reason code" opens a `Dialog`. |
 | Sign-in, not found, error | centred, `max-w-sm` | A `Card` with the product mark, title, one sentence and the action (Google sign-in `Button`, Back to worksheets, Retry). The legal links sit under the card (`text-xs text-muted-foreground`). |
 | Health gate (waking up) | centred, `max-w-sm` | A `Card` with a `Spinner`, "Waking up DemandPro…" and a muted line on why. It becomes an error `Alert` with Retry after the timeout. |
@@ -814,3 +817,135 @@ and 1024 px, in light and dark mode.
     view.
 12. **Silent pending states.** A button that can be pressed twice, or a page with no skeleton
     while it loads.
+
+## 12. Later releases: proposed UI entries (#217)
+
+Entries for the features of product spec §17.3 and §17.4. Everything here is **proposed**: it
+follows the proposed defaults of product spec §15 (items 11–37) and is not built until its
+questions are answered. The Imports page is in §10.10. Components are shadcn only (§10.1), and
+state is never shown by colour alone (§1).
+
+### 12.1 Live editing (release 2, TS D32, #281, #282)
+
+- **Connection status** in the top bar (§3.2): a small `Badge` with a dot: "Live" (green),
+  "Reconnecting…" (amber, `Spinner`) or "Updating every minute" (muted, when the socket is
+  down). It has a `Tooltip` and is a polite live region that announces a change of state once.
+- **Presence:** an avatar stack (`Avatar`, at most 5, then "+N") to the left of the user menu.
+  It opens a `Popover` with each person's name and email, and "You" marked. It lists people
+  on the same worksheet and scenario only. The `Popover` is keyboard reachable.
+- **Remote change:** a cell another user changed gets a 1.5 s ring in `--cell-remote`
+  (default `var(--chart-3)`, a new app token) and a small corner glyph until the next
+  interaction. Its `Tooltip` says "Changed by <name>, <time>". With `prefers-reduced-motion`
+  there is no fade, only the glyph. The cell's accessible name adds "changed by <name>".
+- **Editing a cell that changed:** the editor keeps the draft and shows a line under it,
+  "<name> changed this to 1,250. Saving will ask you to resolve it." Enter then follows the
+  existing conflict path: the value reverts, the cell shows the current value and the `Retry`
+  action (§4.4).
+- **Many changes at once** (a large spread by someone else): one `Sonner` toast, "Updated by
+  <name>", instead of a highlight on every cell.
+
+### 12.2 Collapsible measure rows (release 2, TS D35, #287)
+
+- A chevron `Button` (ghost, `icon-xs`) in the row label cell of each row member, in front
+  of the first measure label (§4.2). Its name is "Collapse measure rows" or "Expand measure
+  rows" and it sets `aria-expanded`.
+- A collapsed row member shows the worksheet's first measure's values in its own row and a
+  count `Badge` "+3 measures" in the label cell.
+- A toolbar `ToggleGroup` "Measure rows": Expanded, Collapsed. Choosing one clears the local
+  choices, and a `Tooltip` says so.
+- Keyboard: Left and Right collapse and expand the focused row member's measure rows when the
+  focus is on its label. Focus stays on the row when it collapses.
+
+### 12.3 Conditional formatting (release 2, TS D36, #288, #289)
+
+- **Measure form** (§10.10): a `Card` "Conditional formatting" under Number format. An
+  `ItemGroup` of at most 5 rules in order, each with `RowActions` (Edit, Move up, Move down,
+  Delete). "Add rule" is disabled at 5 with a `FieldDescription`. The rule `Dialog` has a
+  comparison `Select`, a value `Input` (two for "between"), a style `ToggleGroup` with a
+  preview swatch for each style, and a label `Input` (required).
+- **Styles** are a fixed set: Positive, Warning, Negative, Info, Muted. Each maps to an app
+  token pair (`--cf-positive`, `--cf-positive-fg`, and so on) defined for light and dark with
+  at least 4.5:1 contrast. Each style also adds a glyph in the cell's corner (check,
+  triangle, cross, circle, dash), so colour is never the only cue.
+- **Worksheet:** a matching cell takes the style at every level. Its accessible name adds the
+  rule label. The toolbar has a "Rules" `Popover` with the legend (swatch, glyph, label,
+  measure) for the visible measures.
+
+### 12.4 Measures without time (release 2, TS D37, #291)
+
+- A timeless measure's row shows its value in every period cell in muted text, with a
+  "not by time" glyph in the row label (the same treatment as "not by Location", D15) and a
+  `Tooltip` "This value does not depend on time". Period total columns repeat the value.
+- Editing a cell of the row edits the one value. The editor shows "Applies to all periods".
+- The worksheet options `Popover` has "Hide measures without time", beside the D15 option.
+
+### 12.5 Charts (release 2, TS D38, #292)
+
+- A toolbar `Button` "Chart" with a `Toggle`-style pressed state, enabled when cells are
+  selected. It opens a bottom panel (`Resizable`, 280 px, 160–520 px) under the grid, on
+  screens of `lg` and wider; on smaller screens, a full-screen `Dialog`.
+- The panel header has a `ToggleGroup` (Line, Column), a "Table" `Toggle`, and Close. The chart
+  is the shadcn `Chart` (lazy-loaded). Colours are `--chart-1` to `--chart-5`, then the same
+  colours with dash patterns and markers. A legend names each series by row path and measure.
+- Several units give one small chart per unit (at most 4), each with its own axis and unit
+  label. Nulls leave a gap. A selection over 8 series or 106 points shows an `Alert` asking to
+  narrow the selection.
+- Accessibility: a one-sentence summary above the chart ("3 series, Jan to Jun, Units; the
+  highest is …"), the table view for the same data, and no information in colour alone.
+
+### 12.6 Formulas (release 3, TS D39)
+
+- **Measure form:** a `Card` "Formula" with a mono `Textarea` (1,000 characters), a measure
+  `Command` in a `Popover` to insert a reference, a `RadioGroup` "Calculate" (At each cell,
+  then combine; On the combined values), and a live validation line (`FieldError` or
+  `FieldDescription` "Valid: uses Units, Price"). A preview `Card` shows the result for a
+  chosen sample row and week.
+- **Worksheet:** a calculated measure's label carries an "fx" `Badge`, its cells use the
+  read-only style (§4.4), and its `Tooltip` shows the formula. The context menu omits Hold and
+  Clear.
+
+### 12.7 Statistical forecasting (release 3, TS D40)
+
+- **`/admin/forecasts`** (`wide`): a `DataTable` of runs (Started, History measure, Target,
+  Method, Scenarios, Status `Badge`, Series forecast and skipped) with "New forecast". The
+  `Dialog` has history measure, target baseline measure, method `Select` (with a
+  `FieldDescription` each), horizon, scenarios (`Checkbox` list) and a dry-run option that
+  reports counts without writing. A run opens the same report `Sheet` as an import (§10.10),
+  listing skipped series.
+- The target baseline measure's label on the worksheet gets a "Forecast <date>" `Tooltip`.
+
+### 12.8 Drag-and-drop pivot (release 3, TS D41)
+
+- A toolbar `Button` "Fields" opens a right `Sheet` (400 px) with three `Card`s: **Rows**
+  (ordered, 1 to 10), **Slicers**, and **Available** (grouped by dimension). Each field is a
+  draggable `Item` with a grip `ItemMedia`. Dragging between lists moves it; dropping on Slicers
+  opens a value `Command`.
+- **Keyboard and screen reader:** every field's `RowActions` has Move up, Move down, Move to
+  rows, Move to slicers and Remove, and a live region announces each move.
+- "Reset view" restores the admin's rows. Slicers show as `Badge`s in the worksheet header
+  ("Vendor: Altos Computing ✕"), and a banner says "Totals cover <value> only".
+- Columns stay time; the `Sheet` shows them as a fixed, labelled item.
+
+### 12.9 Split-week allocation (release 3, TS D42)
+
+- **`/admin/time`:** the Calendar `Card` gains a `RadioGroup` "Weeks that span two months":
+  "Count the week in the month with its Thursday" and "Split by days". Changing it opens a
+  `ConfirmDialog` that says month, quarter and year totals change and weekly values do not.
+- **Worksheet:** a month column that contains a split week shows a `Tooltip` "Includes 3 of 7
+  days of week 5". A month edit that the rule rejects names the reason (product spec §15, item
+  32).
+
+### 12.10 Reattribution (release 3, TS D44)
+
+- **`/admin/reattributions`** (`wide`): `PageHeader` with "Record reattribution". A `DataTable`
+  of changeovers (Main item, Attribute, From value, To value, Changeover week, Recorded by,
+  `RowActions`: Edit, Remove). A search `InputGroup` filters by main item.
+- **Record `Dialog`:** main item `Command`, attribute `Select`, new value `Command` (from the
+  attribute's list), changeover week `Select` (week labels from the time configuration), and a
+  `FieldDescription` "Values before this week stay with <old value>". A changeover before the
+  closed-through date shows a destructive `Alert` and needs a confirmation.
+- **Members tab** (§10.10): an attribute cell with a timeline shows a clock glyph, and its
+  picker `Popover` lists the timeline ("Altos Computing until week 2027-W14, then Beta
+  Systems").
+- **Worksheet:** a row whose group changes inside the visible horizon shows a `Tooltip`
+  "Some items joined or left this group during the period".

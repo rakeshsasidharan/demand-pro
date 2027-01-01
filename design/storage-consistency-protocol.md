@@ -1537,3 +1537,28 @@ dump script's usage is `design/support-queries.md`.
    (§19.3).
 4. **Support queries move to DuckDB over the export** for everything except values, plus a
    CSV dump script for values (§19.5).
+
+## 20. Later releases: effect on the protocol (#217)
+
+The features of tech spec §18 (decisions D32–D44, all proposed) touch the log and the blobs
+only as follows. Nothing here changes the invariants of §4 (contiguity, at most once, no lost
+updates, convergence, fence, exact bases). Each change that adds a field or format follows the
+rule already used for entry format 2: **readers first, writers one release later**, and a
+format number for anything that changes a snapshot.
+
+| Feature | Log entries | Blobs | Invariants and formats |
+| --- | --- | --- | --- |
+| Live editing (D32) | None written. A `fanout` consumer **reads** the table's stream, as the projection Lambda does. Connection items live under `CONN#<scenario>`, never under `SCN#`. | None | None. A push carries no values; a lost or duplicated push costs latency only, because clients fetch values from the log through the normal read (§5.1). |
+| Imports page (D33) | None. A `JOBINDEX` item is written with each `JOB#<id>` item, outside every scenario's log. | None | None |
+| Idempotency keys (D34) | The delta carries optional `reply` (applied and rejected lists, versions) and `reqHash`. The commit id becomes `idem:<hash(user, key)>`. | A delta over 64 KiB carries them in its blob | Invariant 2 already makes a commit id appear at most once. The lookup queries the entries after the client's version (at most 1,000) by key range, so it adds no index. New optional fields: readers first. |
+| Collapsible rows, conditional formatting, charts, pivot (D35, D36, D38, D41) | None | None | None. View state, or model document fields only (D36). |
+| Measures without time (D37) | A change to one has `week = null`. | The base snapshot has a flat section per timeless measure. | A new snapshot format number, readers first. Invariants 4 and 7 (convergence, exact bases) are extended to timeless measures and property-tested with mixed timed and timeless deltas. |
+| Formulas (D39) | None. Calculated measures store no values. | None | None. The formula is in the model document. |
+| Statistical forecasting (D40) | One `base` entry per scenario, commit id `forecast:<jobId>:<scenario>`, like an import (§5.5, §15.3). | A base blob per scenario | As for imports: atomic per scenario, resumable, and a re-read if an edit lands during the merge. |
+| Split weeks (D42) | None | None | None. Values stay by week; only roll-ups change. |
+| Separate accounts (D43) | None | None | None. Each environment keeps its own table and buckets. |
+| Reattribution (D44) | None. It is a model change (§5.3): freeze, prepare, switch. | A new model document | Invariants 5, 6 and 9 hold unchanged. No values are remapped, because leaves stay `(main item, week)`. |
+
+The two that matter most to the protocol are idempotency keys, which store a reply in the
+delta, and measures without time, which add a snapshot section. Both get property tests in
+their build issues (#285, #290).
