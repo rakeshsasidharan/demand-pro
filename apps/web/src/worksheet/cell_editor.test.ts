@@ -42,13 +42,18 @@ const LAPTOPS = [{ attributeId: CATEGORY_ID, valueId: 'c-laptops' }];
  * A runtime on the fixture with Laptops expanded: Laptop A and Laptop B are item rows (leaves),
  * Desktops stays collapsed, so its measure row is an aggregate.
  */
-async function setup(cellsEdit: EditCall, values: Record<string, number | null> = {}) {
+async function setup(
+  cellsEdit: EditCall,
+  values: Record<string, number | null> = {},
+  closedPeriods: readonly string[] = [],
+) {
   const store = { scenario: 9, overrides: values };
   const cellsQuery = vi.fn((query: Parameters<typeof answerCells>[0]) => {
     const result = answerCells(query);
     return Promise.resolve({
       ...result,
       versions: { model: 4, scenario: store.scenario },
+      lockedPeriods: query.periodIds.filter((id) => closedPeriods.includes(id)),
       values: result.values.map((row, r) =>
         row.map((measure) =>
           measure.map((value, p) => {
@@ -153,6 +158,32 @@ describe('CellEditor', () => {
     // Make the cell read-only by reloading it with that metadata.
     runtime.cache.clear();
     expect(editor.begin(cell)).toBe(false);
+  });
+
+  it('blocks a cell of a closed period up front: no editor, no typed start, no request (D13)', async () => {
+    const { runtime, editor, edit, address } = await setup(
+      () => Promise.reject(new Error('unused')),
+      {},
+      ['q1'],
+    );
+    const closed = address('p-a', 'q1');
+    const open = address('p-a', 'q2');
+    expect(editor.canEdit(closed)).toBe(false);
+    expect(editor.begin(closed)).toBe(false);
+    expect(editor.begin(closed, '5')).toBe(false);
+    expect(runtime.interaction.getState().edit).toBeUndefined();
+    expect(edit).not.toHaveBeenCalled();
+    // The open period of the same row still opens.
+    expect(editor.canEdit(open)).toBe(true);
+    expect(editor.begin(open)).toBe(true);
+  });
+
+  it('blocks a group row in a closed period too, and leaves it editable in the open ones', async () => {
+    // Only periods the server lists as fully closed block; a parent period with some open
+    // weeks is not listed, so its cells stay editable and the server spreads over the open weeks.
+    const { editor, address } = await setup(() => Promise.reject(new Error('unused')), {}, ['q1']);
+    expect(editor.canEdit(address('c-desktops', 'q1'))).toBe(false);
+    expect(editor.canEdit(address('c-desktops', 'q2'))).toBe(true);
   });
 
   it('saves a leaf edit at once, shows it optimistically, then refetches the changed cells', async () => {

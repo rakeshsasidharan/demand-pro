@@ -143,6 +143,8 @@ export function weightedDependants(
  */
 export class CellCache {
   private readonly entries = new Map<string, Entry>();
+  /** The periods the server reported as fully closed (D13), at any level. */
+  private readonly closed = new Set<string>();
   /** Cell key → the id of the fetch that is bringing it. */
   private readonly inflight = new Map<string, number>();
   private fetches = 0;
@@ -161,6 +163,11 @@ export class CellCache {
 
   get size(): number {
     return this.entries.size;
+  }
+
+  /** The periods known to be fully closed (D13); a period the server has not reported is open. */
+  get closedPeriodIds(): ReadonlySet<string> {
+    return this.closed;
   }
 
   /** The cached cell of a row path, measure and period, or `undefined` while it is not loaded. */
@@ -283,6 +290,7 @@ export class CellCache {
         // An edit or version change landed while this was in flight; these values may be stale.
         return;
       }
+      result.lockedPeriods.forEach((periodId) => this.closed.add(periodId));
       query.paths.forEach((path, row) => {
         const values = valuesOf(path);
         query.measureIds.forEach((measureId, measure) => {
@@ -371,6 +379,7 @@ export class CellCache {
   /** Drops everything and fetches the visible cells again. */
   clear(): void {
     this.entries.clear();
+    this.closed.clear();
     this.versions.clear();
     this.generation += 1;
     this.inflight.clear();

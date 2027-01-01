@@ -90,6 +90,8 @@ export interface PasteSummary {
   readonly applied: number;
   /** Values not sent: a cell that is read-only, not loaded, outside the grid, unchanged or not a number. */
   readonly skipped: number;
+  /** Values not sent because the cell is in a closed period (D13); not counted in `skipped`. */
+  readonly closed: number;
   readonly rejected: number;
 }
 
@@ -196,10 +198,19 @@ export class CellEditor {
         );
   }
 
-  /** Whether the cell is loaded and the server says it can be edited. */
+  /** Whether the cell is in a fully closed period (D13): its edits are blocked up front. */
+  private inClosedPeriod(located: Located): boolean {
+    return this.options.cache.closedPeriodIds.has(located.column.periodId);
+  }
+
+  /** Whether the cell is loaded, in an open period, and the server says it can be edited. */
   canEdit(address: CellAddress): boolean {
     const located = this.locate(address);
-    return located !== undefined && this.cached(located)?.meta.editable === true;
+    return (
+      located !== undefined &&
+      this.cached(located)?.meta.editable === true &&
+      !this.inClosedPeriod(located)
+    );
   }
 
   /**
@@ -319,6 +330,7 @@ export class CellEditor {
     const width = matrix.reduce((most, row) => Math.max(most, row.length), 0);
     const targets = pasteTargets(model, anchor, matrix.length, width);
     let skipped = 0;
+    let closed = 0;
     const batch: PastedEdit[] = [];
     matrix.forEach((values, y) => {
       values.forEach((raw, x) => {
@@ -326,6 +338,11 @@ export class CellEditor {
         const located = target === undefined ? undefined : this.locate(target);
         const cell = located === undefined ? undefined : this.cached(located);
         const parsed = parseEditText(raw, this.options.locale);
+        if (located !== undefined && cell?.meta.editable === true && this.inClosedPeriod(located)) {
+          // Counted apart from the other skips, so the user hears why (D13).
+          closed += 1;
+          return;
+        }
         if (
           located === undefined ||
           cell === undefined ||
@@ -340,7 +357,7 @@ export class CellEditor {
       });
     });
     if (batch.length === 0) {
-      return Promise.resolve({ applied: 0, skipped, rejected: 0 });
+      return Promise.resolve({ applied: 0, skipped, closed, rejected: 0 });
     }
     this.dismissNotice();
     const pending = { ...this.session.getState().pending };
@@ -350,7 +367,7 @@ export class CellEditor {
     this.session.setState({ pending });
     const run = async (): Promise<PasteSummary> => {
       const summary = await this.sendBatch(batch);
-      return { ...summary, skipped };
+      return { ...summary, skipped, closed };
     };
     const next = this.queue.then(run, run);
     this.queue = next.then(
@@ -361,7 +378,9 @@ export class CellEditor {
   }
 
   /** Sends pasted edits in requests of at most {@link MAX_EDITS_PER_REQUEST}, in order. */
-  private async sendBatch(batch: readonly PastedEdit[]): Promise<Omit<PasteSummary, 'skipped'>> {
+  private async sendBatch(
+    batch: readonly PastedEdit[],
+  ): Promise<Omit<PasteSummary, 'skipped' | 'closed'>> {
     const { scenarioId } = this.options.controller.getViewModel();
     let applied = 0;
     let rejected = 0;

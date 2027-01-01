@@ -85,8 +85,6 @@ export interface WorksheetGridViewProps {
   readonly dimensionNames: Readonly<Record<string, string>>;
   readonly timeIndex: DimensionIndex;
   readonly measures: ReadonlyMap<string, GridMeasure>;
-  /** Periods that are fully closed (D13); their cells use the locked style. */
-  readonly closedPeriodIds?: ReadonlySet<string>;
   /** The locale of the numbers; defaults to the browser's. */
   readonly locale?: string;
 }
@@ -105,7 +103,6 @@ export function WorksheetGridView({
   dimensionNames,
   timeIndex,
   measures,
-  closedPeriodIds,
   locale: localeProp,
 }: WorksheetGridViewProps) {
   // The browser's locale is resolved once per mounted view: `userLocale` asks Intl which
@@ -186,6 +183,10 @@ export function WorksheetGridView({
   }, [dimensions, measures]);
 
   const scenarioId = model.scenarioId;
+  // The periods the server reported as fully closed (D13). The set only grows until the cache is
+  // cleared, so its size tells the display cells below when it changed.
+  const closedPeriodIds = cache.closedPeriodIds;
+  const closedCount = closedPeriodIds.size;
   // Display cells are reused until their cached cell is replaced, so a cache notification only
   // builds the cells that arrived (#127). The column key is part of the key because a period
   // total and its period share an entry but differ in style. Anything else a display cell
@@ -193,10 +194,10 @@ export function WorksheetGridView({
   const displayCells = useMemo(() => {
     void measures;
     void locale;
-    void closedPeriodIds;
+    void closedCount;
     void isAggregate;
     return new DisplayCellCache();
-  }, [measures, locale, closedPeriodIds, isAggregate]);
+  }, [measures, locale, closedCount, isAggregate]);
   const cellAt = useMemo(() => {
     // `cellsVersion` is a dependency on purpose: a new function makes the grid repaint whenever
     // the cache changed. Unchanged cells come back from `displayCells` as the same objects.
@@ -213,7 +214,7 @@ export function WorksheetGridView({
         return undefined;
       }
       const aggregate = column.kind === 'total' || column.hasChildren || isAggregate(row);
-      const locked = closedPeriodIds?.has(column.periodId) ?? false;
+      const locked = closedPeriodIds.has(column.periodId);
       const key = noEdits ? undefined : addressKey({ rowKey: row.key, columnKey: column.key });
       const pending = key === undefined ? undefined : session.pending[key];
       const rejection = key === undefined ? undefined : session.rejections[key];
@@ -372,7 +373,13 @@ export function WorksheetGridView({
       }
       interaction.getState().selectCell(anchor);
       void editor.paste(anchor, text).then((summary) => {
-        const message = `${summary.applied} applied, ${summary.skipped} skipped, ${summary.rejected} rejected`;
+        const closed =
+          summary.closed === 0
+            ? ''
+            : `. ${plural(summary.closed, 'cell')} in closed periods ${
+                summary.closed === 1 ? 'was' : 'were'
+              } skipped`;
+        const message = `${summary.applied} applied, ${summary.skipped} skipped, ${summary.rejected} rejected${closed}`;
         if (summary.rejected > 0) {
           toast.error(message);
         } else {
@@ -405,6 +412,7 @@ export function WorksheetGridView({
           }
           onCommand={(command, pageSize) => controller.runGridCommand(command, pageSize)}
           editing={editing}
+          closedPeriodIds={closedPeriodIds}
         />
       </div>
       <WorksheetStatusBar
