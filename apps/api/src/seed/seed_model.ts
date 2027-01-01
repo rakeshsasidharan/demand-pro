@@ -54,9 +54,10 @@ function fail(what: string, issues: ReadonlyArray<{ file: string; row: number; r
 }
 
 /**
- * The descriptions of the attributes cut from levels: `attribute_values.csv` holds the value
+ * The value lists of the attributes cut from levels: `attribute_values.csv` holds the value
  * lists of every attribute, and each list is imported as the attribute value file of tech spec §5
- * (`code,description`). Without the file, a value is described by its code.
+ * (`code,description`). It runs before the main items files, which only name values the lists
+ * have (#264). Without the file the lists hold `-` alone, so the items files can only be blank.
  */
 async function importValueLists(
   service: AttributeModelChangeService,
@@ -170,6 +171,8 @@ export async function seedDemoModel(
   let jobs = 0;
   const request = () => ({ jobId: `seed-${randomUUID()}-${String((jobs += 1))}`, user });
 
+  // The value lists come first: a main items file only names values the lists already have.
+  await importValueLists(services.attributeModels, user, directory);
   for (const dimension of document.dimensions) {
     if (dimension.kind !== 'standard') {
       continue;
@@ -185,7 +188,6 @@ export async function seedDemoModel(
       throw fail(`${dimension.code} main items`, report.issues);
     }
   }
-  await importValueLists(services.attributeModels, user, directory);
   let intersections = 0;
   let values = 0;
   for (const cube of document.cubes) {

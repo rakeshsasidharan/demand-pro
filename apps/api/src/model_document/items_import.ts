@@ -22,9 +22,12 @@ import { standardDimension } from './attribute_changes';
  * The `items` import (tech spec §5, D29): one file per dimension. `code` and `name` are the main
  * item's; every other column is headed by an attribute code and holds value codes.
  *
+ * - A value code must be in the attribute's list (#264): the file never adds one. An unknown code
+ *   is reported with its row, its column (the attribute code) and the code, so it is added on the
+ *   attribute's value page or in its value file first. A blank cell is `-`, which every list has.
  * - A header that names no attribute of the dimension adds one, with the header as its code
- *   and name. A value code the list does not have yet is added, with the code as its
- *   description. A blank cell is `-`.
+ *   and name. Its list starts with `-` alone, so until its own value file is imported its cells
+ *   can only be blank.
  * - A row whose code is a new main item adds it; a row whose code exists updates its name and
  *   its values for the columns in the file (a D29 change: its values move to the new groups).
  * - Attributes left out of the file, and main items left out of it, keep what they have. The
@@ -116,18 +119,7 @@ export function importMainItems(
     const existing = dimension.attributes.find((candidate) => candidate.code === code);
     let working: WorkingAttribute;
     if (existing !== undefined) {
-      working = {
-        attribute: {
-          ...existing,
-          values: {
-            ids: [...existing.values.ids],
-            codes: [...existing.values.codes],
-            descriptions: [...existing.values.descriptions],
-            sortOrders: [...existing.values.sortOrders],
-          },
-        },
-        created: false,
-      };
+      working = { attribute: existing, created: false };
     } else {
       const withAttribute = allocateAttributeIds(work, 'attribute', 1);
       const withValue = allocateAttributeIds(withAttribute.document, 'value', 1);
@@ -181,7 +173,6 @@ export function importMainItems(
     itemsCreated: 0,
     itemsUpdated: 0,
     attributesCreated: added.length,
-    valuesCreated: 0,
     rows: 0,
   };
   const seenInFile = new Set<string>();
@@ -248,17 +239,14 @@ export function importMainItems(
       const working = byCode.get(attributeCode) as WorkingAttribute;
       const cell = (fields[at + 2] as string).trim();
       const valueCode = cell === '' ? BLANK_VALUE_CODE : cell;
-      const list = working.attribute.values;
-      let position = list.codes.indexOf(valueCode);
+      const position = working.attribute.values.codes.indexOf(valueCode);
       if (position < 0) {
-        const allocated = allocateAttributeIds(counterDocument, 'value', 1);
-        counterDocument = allocated.document;
-        position = list.ids.length;
-        list.ids.push(allocated.ids[0] as string);
-        list.codes.push(valueCode);
-        list.descriptions.push(valueCode);
-        list.sortOrders.push(Math.max(-1, ...list.sortOrders) + 1);
-        stats.valuesCreated += 1;
+        issue(
+          row,
+          `value ${valueCode} is not in the list of attribute ${attributeCode}: add it on its value page or import its value file first`,
+          attributeCode,
+        );
+        return;
       }
       const column = valueIndex[working.attribute.id] as number[];
       if (known !== undefined && column[target] !== position) {
@@ -277,14 +265,9 @@ export function importMainItems(
     return { document, report: successReport(stats, started, issues.issues) };
   }
 
-  // Put the working lists back: changed lists replace the dimension's, new attributes follow.
-  const changedLists = new Map(attributes.map(({ attribute }) => [attribute.id, attribute]));
   const next: StandardAttributeDimension = {
     ...dimension,
-    attributes: [
-      ...dimension.attributes.map((attribute) => changedLists.get(attribute.id) ?? attribute),
-      ...added,
-    ],
+    attributes: [...dimension.attributes, ...added],
     mainItems: {
       ids: items.ids,
       codes: items.codes,

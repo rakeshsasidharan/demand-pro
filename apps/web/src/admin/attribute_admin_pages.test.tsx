@@ -538,6 +538,52 @@ describe('main items', () => {
       dimensionCode: 'SERVER',
     });
   });
+
+  it('says a value code must be in its attribute list, and reports each unknown code (#264)', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/dimensions/1?tab=import',
+      routes: {
+        ...READS,
+        'POST /api/admin/imports': json(
+          { importId: 'j2', uploadUrl: '/api/admin/imports/j2/upload' },
+          201,
+        ),
+        'PUT /api/admin/imports/j2/upload': new Response(null, { status: 202 }),
+        'GET /api/admin/imports/j2': json({
+          id: 'j2',
+          type: 'items',
+          status: 'failed',
+          report: {
+            type: 'items',
+            ok: false,
+            issues: [
+              {
+                file: 'items.csv',
+                row: 4,
+                column: 'VENDOR',
+                reason:
+                  'value NEW-CO is not in the list of attribute VENDOR: add it on its value page or import its value file first',
+              },
+            ],
+            totalIssues: 1,
+            truncated: false,
+            stats: { itemsCreated: 0 },
+          },
+        }),
+      },
+    });
+    expect(await screen.findByText(/must already be in the attribute.s list/)).toBeInTheDocument();
+    await user.upload(
+      screen.getByLabelText('Main items CSV file'),
+      new File(['code,name,VENDOR\n'], 'items.csv', { type: 'text/csv' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Upload and import' }));
+    const issues = await screen.findByRole('table', { name: 'Import issues' }, { timeout: 5000 });
+    expect(issues).toHaveTextContent('VENDOR');
+    expect(issues).toHaveTextContent('value NEW-CO is not in the list of attribute VENDOR');
+    expect(within(issues).getByRole('cell', { name: '4' })).toBeInTheDocument();
+  });
 });
 
 describe('attribute worksheet form', () => {

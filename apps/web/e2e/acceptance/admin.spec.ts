@@ -13,7 +13,7 @@ import {
 
 /**
  * An administrator builds a model from nothing through the attribute admin pages: a Channel
- * dimension with its main items and a Group attribute from a main items file, a cube over Product,
+ * dimension with a Group attribute and its values, then its main items from a main items file, a cube over Product,
  * Location and Channel with intersections, a measure and a worksheet whose rows group by
  * attributes of all three dimensions. A planner then plans in that worksheet: rows expanded,
  * partly collapsed and fully collapsed, an edit on one channel's row, and the roll-ups above it.
@@ -70,7 +70,30 @@ async function createChannelDimension(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Channel', level: 1 })).toBeVisible();
   await expect(page.getByText('0 attributes · 0 main items')).toBeVisible();
 
-  // The channels and their group, from a main items file: the file adds the Group attribute.
+  // The Group attribute and its values come first: a main items file adds no value (#264).
+  const dimensionUrl = page.url();
+  await page.getByRole('tab', { name: 'Attributes' }).click();
+  const addAttribute = page.getByRole('form', { name: 'Add attribute' });
+  await addAttribute.getByRole('textbox', { name: 'New attribute code' }).fill('GROUP');
+  await addAttribute.getByRole('textbox', { name: 'Name' }).fill('Group');
+  await addAttribute.getByRole('button', { name: 'Add attribute' }).click();
+  await page.getByRole('button', { name: 'Actions for Group' }).click();
+  await page.getByRole('menuitem', { name: 'Edit values' }).click();
+  await page
+    .getByLabel('Group values CSV file')
+    .setInputFiles(
+      csv('group_values.csv', [
+        'code,description',
+        ...[...new Set(CHANNELS.map((channel) => channel.group))].map(
+          (group) => `${group},${group}`,
+        ),
+      ]),
+    );
+  await page.getByRole('button', { name: 'Upload and import' }).click();
+  await expect(page.getByText('Import completed')).toBeVisible();
+
+  // The channels and their group, from a main items file of values the list has.
+  await page.goto(dimensionUrl);
   await page.getByRole('tab', { name: 'Import' }).click();
   await page
     .getByLabel('Main items CSV file')

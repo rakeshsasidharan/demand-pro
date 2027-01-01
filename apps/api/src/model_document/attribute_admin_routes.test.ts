@@ -421,7 +421,7 @@ describe('attribute admin routes', () => {
     expect(result.status).toBe(200);
     expect(result.body.data).toMatchObject({
       ok: true,
-      stats: { itemsCreated: 0, attributesCreated: 0, valuesCreated: 0 },
+      stats: { itemsCreated: 0, attributesCreated: 0 },
     });
     expect(result.body.modelVersion).toBe(1);
   });

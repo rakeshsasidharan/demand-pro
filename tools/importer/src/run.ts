@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { fileSource, parseCsvLine, type CsvSource, type ImportReport } from '@demandpro/api/import';
+import {
+  csvRow,
+  fileSource,
+  parseCsvLine,
+  textSource,
+  type CsvSource,
+  type ImportReport,
+} from '@demandpro/api/import';
 import {
   diskValuesSource,
   type ImportRequest,
@@ -21,6 +28,13 @@ export interface Importer {
   /** A main items file (tech spec §5) into the dimension with this code. */
   importItems(
     dimensionCode: string,
+    source: CsvSource,
+    request: ImportRequest,
+  ): Promise<ImportReport>;
+  /** An attribute value file (`code,description`, tech spec §5) into one attribute's list. */
+  importAttributeValues(
+    dimensionCode: string,
+    attributeCode: string,
     source: CsvSource,
     request: ImportRequest,
   ): Promise<ImportReport>;
@@ -52,6 +66,7 @@ async function valuesSource(path: string): Promise<ValuesFileSource> {
 
 export const USAGE = `Usage:
   importer members --members <members.csv> [--levels <levels.csv>]
+  importer attribute-values --dimension <code> --attribute <code> <values.csv>
   importer items --dimension <code> <items.csv>
   importer intersections --cube <code> <file.csv>
   importer values --cube <code> <file.csv>
@@ -63,13 +78,18 @@ Options (all commands):
   --max-issues <n>     List at most n problems per run (default: 200)
 
 members        Imports dimension levels and members. Members are merged by dimension and code.
+attribute-values  Imports an attribute's value file: code, description. New values are added, known ones
+               get the description. Import the lists before the main items files.
 items          Imports a dimension's main items file: code, name, then one column per attribute code
-               with value codes. New attributes and values are added, existing main items updated,
-               nothing is deleted. Needs a model in the attribute format (pnpm convert:attributes).
+               with value codes. A value code must be in the attribute's list (a problem is reported
+               per row and nothing is imported), new attributes are added, existing main items are
+               updated, nothing is deleted. Needs a model in the attribute format
+               (pnpm convert:attributes).
 intersections  Imports the leaf-member combinations of a cube. Existing ones are left alone.
 values         Imports a weekly values matrix. Closed weeks may be written (D13) and are audited.
 holds          Imports held cells from a support dump holds file: 1 marks a held cell, empty leaves it as is.
-fixture        Imports a tools/datagen fixture: the main items file of each dimension, then each cube's
+fixture        Imports a tools/datagen fixture: the value lists (attribute_values.csv), the main items
+               file of each dimension, then each cube's
                intersections and values. The model (dimensions, attributes, scenarios, cubes,
                measures) must already exist in the attribute format: pnpm db:seed creates it from
                a fixture.
@@ -82,6 +102,12 @@ export class UsageError extends Error {}
 export type Command =
   | { readonly kind: 'members'; readonly members: string; readonly levels?: string }
   | { readonly kind: 'items'; readonly dimension: string; readonly file: string }
+  | {
+      readonly kind: 'attribute-values';
+      readonly dimension: string;
+      readonly attribute: string;
+      readonly file: string;
+    }
   | {
       readonly kind: 'intersections' | 'values' | 'holds';
       readonly cube: string;
@@ -105,6 +131,7 @@ export function parseCommand(argv: readonly string[]): Parsed {
       levels: { type: 'string' },
       cube: { type: 'string' },
       dimension: { type: 'string' },
+      attribute: { type: 'string' },
       user: { type: 'string', default: 'importer' },
       'max-issues': { type: 'string' },
     },
@@ -141,6 +168,23 @@ export function parseCommand(argv: readonly string[]): Parsed {
         throw new UsageError('items needs --dimension <code> and a CSV file');
       }
       return { command: { kind: 'items', dimension: values.dimension, file }, options };
+    }
+    case 'attribute-values': {
+      const [file] = positionals;
+      if (values.dimension === undefined || values.attribute === undefined || file === undefined) {
+        throw new UsageError(
+          'attribute-values needs --dimension <code>, --attribute <code> and a CSV file',
+        );
+      }
+      return {
+        command: {
+          kind: 'attribute-values',
+          dimension: values.dimension,
+          attribute: values.attribute,
+          file,
+        },
+        options,
+      };
     }
     case 'intersections':
     case 'values':
@@ -205,6 +249,40 @@ async function firstColumn(directory: string, file: string): Promise<string[]> {
     .map((line) => parseCsvLine(line)[0] ?? '');
 }
 
+/**
+ * The value lists of a fixture's `attribute_values.csv` (`dimension_code`, `attribute_code`,
+ * `code`, `description`), each as an attribute value file. A fixture without the file has none.
+ */
+async function valueLists(
+  directory: string,
+): Promise<{ dimension: string; attribute: string; text: string }[]> {
+  let text: string;
+  try {
+    text = await readFile(join(directory, 'attribute_values.csv'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return [];
+    }
+    throw error;
+  }
+  const lists = new Map<string, { dimension: string; attribute: string; lines: string[] }>();
+  for (const line of text.split('\n').slice(1)) {
+    if (line.trim() === '') {
+      continue;
+    }
+    const [dimension = '', attribute = '', code = '', description = ''] = parseCsvLine(line);
+    const key = `${dimension}|${attribute}`;
+    const list = lists.get(key) ?? { dimension, attribute, lines: [] };
+    list.lines.push(csvRow([code, description]));
+    lists.set(key, list);
+  }
+  return [...lists.values()].map(({ dimension, attribute, lines }) => ({
+    dimension,
+    attribute,
+    text: `code,description\n${lines.join('\n')}\n`,
+  }));
+}
+
 /** Runs a parsed command against the importer. Stops at the first import that fails. */
 export async function execute({ command, options }: Parsed, service: Importer): Promise<RunResult> {
   const output: string[] = [];
@@ -231,6 +309,19 @@ export async function execute({ command, options }: Parsed, service: Importer): 
       );
       return { ok, output };
     }
+    case 'attribute-values': {
+      const ok = await step(
+        `attribute values (${command.dimension} ${command.attribute})`,
+        async () =>
+          service.importAttributeValues(
+            command.dimension,
+            command.attribute,
+            await fileSource(command.file),
+            request(options),
+          ),
+      );
+      return { ok, output };
+    }
     case 'intersections':
     case 'values':
     case 'holds': {
@@ -251,6 +342,21 @@ export async function execute({ command, options }: Parsed, service: Importer): 
     }
     case 'fixture': {
       const dir = command.directory;
+      // The main items files name only values the lists have (#264), so the lists go in first.
+      for (const list of await valueLists(dir)) {
+        if (
+          !(await step(`attribute values (${list.dimension} ${list.attribute})`, () =>
+            service.importAttributeValues(
+              list.dimension,
+              list.attribute,
+              textSource('attribute_values.csv', list.text),
+              request(options),
+            ),
+          ))
+        ) {
+          return { ok: false, output };
+        }
+      }
       for (const dimension of await firstColumn(dir, 'dimensions.csv')) {
         const file = `items_${dimension.toLowerCase()}.csv`;
         if (

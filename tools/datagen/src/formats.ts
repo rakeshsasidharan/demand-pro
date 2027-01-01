@@ -7,7 +7,7 @@
  * | ------------------------- | ------------------------------------------------------------------------------------------ |
  * | `dimensions.csv`          | code, name, main_item (the main item's name, for example `Server Type`)                    |
  * | `attributes.csv`          | dimension_code, code, name, worksheet_row (`true` for an attribute a worksheet groups rows by) |
- * | `attribute_values.csv`     | dimension_code, attribute_code, code, description (the value lists of the attributes from levels) |
+ * | `attribute_values.csv`     | dimension_code, attribute_code, code, description (the value lists of every attribute)                  |
  * | `items_<dimension>.csv`   | the main items file of tech spec §5: code, name, then one column per attribute code        |
  * | `time_configuration.csv`  | type, week_start_day, horizon_start_year, horizon_end_year, fiscal_year_start_month, fiscal_year_start_weekday, closed_through |
  * | `scenarios.csv`           | code, name, is_default                                                                     |
@@ -16,10 +16,11 @@
  * | `intersections_<cube>.csv`| one column per cube dimension (named by its code), holding leaf member codes                |
  * | `values_<cube>.csv`       | scenario_code, measure_code, one column per cube dimension, then one column per week code   |
  *
- * `attribute_values.csv`: the value lists of the attributes cut from the levels, in the order of
- * their first main item: the description of a value is the name of the level member it came from.
- * The seed imports it per attribute as the attribute value file (`code,description`, tech spec
- * §5). The free-form attributes have no rows: their values are their own descriptions.
+ * `attribute_values.csv`: the value lists of every attribute, in the order of their first main
+ * item. The description of a value of an attribute cut from a level is the name of the level member
+ * it came from; a free-form value is its own code and description. The seed imports it per
+ * attribute as the attribute value file (`code,description`, tech spec §5) before the main items
+ * files, which only name values the lists have (#264).
  *
  * `items_<dimension>.csv`: one row per main item, in display order. Every column after `name` is
  * headed by an attribute code listed for the dimension in `attributes.csv`, in the same order,

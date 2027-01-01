@@ -192,8 +192,10 @@ function StandardDimension({ dimension }: { dimension: AttributeDimension }) {
               <>
                 One row per {dimension.mainItem.name}: <span className="font-mono">code</span>,{' '}
                 <span className="font-mono">name</span>, then one column per attribute code holding
-                value codes. New attributes and value codes are added, a blank cell is -, and
-                nothing is deleted. If any row is invalid, nothing is imported.
+                value codes. A value code must already be in the attribute&apos;s list: add it on
+                its value page or import its value file first. A new attribute column is added with
+                the blank value only, a blank cell is -, and nothing is deleted. If any row is
+                invalid, nothing is imported.
               </>
             }
             columns={[

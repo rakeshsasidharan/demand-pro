@@ -149,6 +149,9 @@ describe('writeItemFiles', () => {
       ['SERVER', 'FAMILY', 'GENOA', 'Genoa'],
       ['SERVER', 'VENDOR', 'ALTOS-COMPUTING', 'Altos Computing'],
       ['SERVER', 'VENDOR', 'ALTOS-COMPUTING-2', 'Altos-Computing'],
+      ['SERVER', 'CORES', '64', '64'],
+      ['SERVER', 'CORES', '32', '32'],
+      ['SERVER', 'ECC', 'true', 'true'],
     ]);
     expect(files[2]?.rows).toBe(4);
   });
