@@ -101,6 +101,7 @@ export interface AdminModelService {
   deleteWorksheet(actor: string, id: string): Promise<Mutated<null>>;
   createScenario(actor: string, input: CreateScenario): Promise<Mutated<ScenarioView>>;
   updateScenario(actor: string, id: string, input: UpdateScenario): Promise<Mutated<ScenarioView>>;
+  deleteScenario(actor: string, id: string): Promise<Mutated<null>>;
   copyScenario(
     actor: string,
     sourceId: string,

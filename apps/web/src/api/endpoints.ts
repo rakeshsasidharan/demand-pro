@@ -161,6 +161,13 @@ export function createEndpoints(client: ApiClient) {
         client.sendJson('PATCH', '/api/cells', request, CellEditResultSchema),
     },
     admin: {
+      deleteScenario: (id: string) =>
+        client.sendJson(
+          'DELETE',
+          `/api/admin/scenarios/${encodeURIComponent(id)}`,
+          undefined,
+          MutatedSchema,
+        ),
       deleteWorksheet: (id: string) =>
         client.sendJson(
           'DELETE',

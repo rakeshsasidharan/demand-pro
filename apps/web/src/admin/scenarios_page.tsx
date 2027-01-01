@@ -1,4 +1,4 @@
-import type { ReadScenario } from '@demandpro/domain';
+import { isBaselineScenario, type ReadScenario } from '@demandpro/domain';
 import { GitBranchIcon, PlusIcon } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -12,6 +12,7 @@ import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
 import { RowActions, type RowAction } from '../components/row_actions';
 import { MutationError } from './blocking_errors';
+import { DeleteScenarioDialog } from './delete_dialogs';
 import { CopyScenarioDialog, NewScenarioDialog, RenameScenarioDialog } from './scenario_dialogs';
 import { useAdminMutation } from './use_admin_mutation';
 import { useAdminModel } from './admin_model';
@@ -20,7 +21,7 @@ import { Button } from '@/components/ui/button';
 
 type Open =
   | {
-      kind: 'rename' | 'copy' | 'archive';
+      kind: 'rename' | 'copy' | 'archive' | 'delete';
       scenario: ReadScenario;
       trigger: HTMLButtonElement | null;
     }
@@ -126,6 +127,23 @@ export function ScenariosPage() {
         },
       });
     }
+    const protectedReason = scenario.isDefault
+      ? 'the default'
+      : isBaselineScenario(scenario)
+        ? 'the baseline'
+        : undefined;
+    actions.push({
+      label:
+        protectedReason === undefined
+          ? 'Delete'
+          : `Delete (${protectedReason} scenario cannot be deleted)`,
+      destructive: true,
+      disabled: protectedReason !== undefined,
+      onSelect: (trigger) => {
+        update.reset();
+        setOpen({ kind: 'delete', scenario, trigger });
+      },
+    });
     return actions;
   }
 
@@ -170,6 +188,15 @@ export function ScenariosPage() {
       {open?.kind === 'copy' ? (
         <CopyScenarioDialog
           source={open.scenario}
+          open
+          returnFocus={open.trigger}
+          onOpenChange={close}
+        />
+      ) : null}
+      {open?.kind === 'delete' ? (
+        <DeleteScenarioDialog
+          id={open.scenario.id}
+          name={open.scenario.name}
           open
           returnFocus={open.trigger}
           onOpenChange={close}

@@ -802,6 +802,26 @@ describe('cube, measure, worksheet, scenario and time admin on the attribute mod
     expect(archiveDefault.status).toBe(409);
     expect(archiveDefault.body.error?.code).toBe('model_constraint');
 
+    const deleteDefault = await call(e, 'DELETE', `/api/admin/scenarios/${source.id}`);
+    expect(deleteDefault.status).toBe(409);
+    expect(deleteDefault.body.error?.code).toBe('model_constraint');
+    const head = (await e.stores.log.modelHead()).version;
+    const deleted = await call(e, 'DELETE', `/api/admin/scenarios/${createdId}`);
+    expect(deleted).toMatchObject({ status: 200, body: { modelVersion: head + 1 } });
+    expect((await e.stores.log.modelHead()).change).toMatchObject({
+      entity: 'scenario',
+      action: 'delete',
+      user: ADMIN,
+      summary: { code: 'WORK' },
+    });
+    const recreated = await call(e, 'POST', '/api/admin/scenarios', {
+      code: 'WORK',
+      name: 'Again',
+    });
+    expect(recreated.status).toBe(201);
+    const recreatedId = (recreated.body['data'] as { id: string }).id;
+    expect(recreatedId).not.toBe(createdId);
+
     const copied = await call(e, 'POST', `/api/admin/scenarios/${source.id}:copy`, {
       code: 'COPY',
       name: 'Copy of baseline',
@@ -825,7 +845,7 @@ describe('cube, measure, worksheet, scenario and time admin on the attribute mod
         return Array.from(column ?? []).filter((value) => !Number.isNaN(value)).length;
       });
     expect(await valuesOf(copyId)).toBe(weeks);
-    expect(await valuesOf(createdId)).toBe(0);
+    expect(await valuesOf(recreatedId)).toBe(0);
 
     // Time: extend the horizon (allowed with values, D16) and set the closed-through date.
     const extended = await call(e, 'PUT', '/api/admin/time-configuration', {

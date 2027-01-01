@@ -214,6 +214,9 @@ export class ModelChangeService implements AdminModelService {
   ): Promise<Mutated<ScenarioView>> {
     return this.run(actor, (model) => scenarios.updateScenario(model, id, input));
   }
+  public deleteScenario(actor: string, id: string): Promise<Mutated<null>> {
+    return this.run(actor, (model) => scenarios.deleteScenario(model, id));
+  }
   public copyScenario(
     actor: string,
     sourceId: string,

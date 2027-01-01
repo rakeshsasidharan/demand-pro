@@ -302,6 +302,9 @@ export class AttributeModelChangeService {
   public updateScenario(actor: string, id: string, input: UpdateScenario) {
     return this.run<ScenarioView>(actor, (d) => model.updateScenario(d, id, input));
   }
+  public deleteScenario(actor: string, id: string) {
+    return this.run<null>(actor, (d) => model.deleteScenario(d, id));
+  }
   public copyScenario(actor: string, sourceId: string, input: CopyScenario) {
     return this.run<CopyScenarioResult>(actor, (d) => model.copyScenario(d, sourceId, input));
   }
