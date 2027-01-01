@@ -152,9 +152,11 @@ test.describe('PS §13.3 acceptance scenarios', () => {
     // 4. One month to weeks; the other months stay months.
     const month = await valueOf(unconstrained(page, member, 'Jan 2025'));
     await page.getByRole('button', { name: 'Expand Jan 2025', exact: true }).click();
-    await expect(grid(page).getByRole('columnheader', { name: /^\d{4}-W\d{2}$/ })).not.toHaveCount(
-      0,
-    );
+    // A closed week's header also says so, and the closed flag can land before or after the
+    // headers are drawn, so the name may or may not carry the suffix here.
+    await expect(
+      grid(page).getByRole('columnheader', { name: /^\d{4}-W\d{2}(?:, closed period)?$/ }),
+    ).not.toHaveCount(0);
     const weeks = (await periodHeaders(page)).filter((name) => /^\d{4}-W\d{2}$/.test(name));
     // A week belongs to exactly one month (calendar membership is explicit), so January has
     // four or five of them.
