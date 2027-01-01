@@ -40,11 +40,13 @@ import {
   type CreateAttribute,
   type CreateAttributeDimension,
   type CreateAttributeMeasure,
+  type CreateAttributeValue,
   type CreateAttributeWorksheet,
   type CreateMainItem,
   type UpdateAttribute,
   type UpdateAttributeDimension,
   type UpdateAttributeMeasure,
+  type UpdateAttributeValue,
   type UpdateAttributeWorksheet,
   type UpdateMainItem,
 } from '@demandpro/domain';
@@ -52,7 +54,12 @@ import { z } from 'zod';
 import type { ApiClient } from './api_client';
 import { ApiError } from './api_error';
 import type { HealthStatus } from '../health/wake_up';
-import { ImportJobSchema, UploadTargetSchema, type CreateImportBody } from './import_contracts';
+import {
+  ImportJobSchema,
+  ImportReportSchema,
+  UploadTargetSchema,
+  type CreateImportBody,
+} from './import_contracts';
 
 /** What every admin mutation answers: the changed record and the new `model_version`. */
 const GenerateResultSchema = z.object({
@@ -66,6 +73,12 @@ const GenerateResultSchema = z.object({
 
 const MutatedSchema = z.object({ data: z.unknown(), modelVersion: z.number().int() });
 
+/** What an attribute value file import answers: the report, which holds the file's problems. */
+const ValuesImportedSchema = z.object({
+  data: ImportReportSchema,
+  modelVersion: z.number().int(),
+});
+
 const WorksheetListSchema = z.array(WorksheetSchema);
 
 /** `GET /worksheets` in either format: tree worksheets, or attribute worksheets with `rows`. */
@@ -76,6 +89,9 @@ const AnyWorksheetSchema = z.union([WorksheetSchema, AttributeWorksheetSchema]);
 
 const dimensionUrl = (dimensionId: string): string =>
   `/api/admin/dimensions/${encodeURIComponent(dimensionId)}`;
+
+const attributeUrl = (dimensionId: string, attributeId: string): string =>
+  `${dimensionUrl(dimensionId)}/attributes/${encodeURIComponent(attributeId)}`;
 
 /** Typed calls for the endpoints of tech spec §8.1 that the app shell uses. */
 export function createEndpoints(client: ApiClient) {
@@ -335,6 +351,43 @@ export function createEndpoints(client: ApiClient) {
           `${dimensionUrl(dimensionId)}/attributes/${encodeURIComponent(attributeId)}`,
           undefined,
           MutatedSchema,
+        ),
+      /** One attribute's value list (#226): add, edit the description, delete (D16). */
+      createAttributeValue: (
+        dimensionId: string,
+        attributeId: string,
+        body: CreateAttributeValue,
+      ) => client.postJson(`${attributeUrl(dimensionId, attributeId)}/values`, body, MutatedSchema),
+      updateAttributeValue: (
+        dimensionId: string,
+        attributeId: string,
+        valueId: string,
+        body: UpdateAttributeValue,
+      ) =>
+        client.sendJson(
+          'PATCH',
+          `${attributeUrl(dimensionId, attributeId)}/values/${encodeURIComponent(valueId)}`,
+          body,
+          MutatedSchema,
+        ),
+      /** Refused with `409 model_constraint` naming the main items that use it (D16). */
+      deleteAttributeValue: (dimensionId: string, attributeId: string, valueId: string) =>
+        client.sendJson(
+          'DELETE',
+          `${attributeUrl(dimensionId, attributeId)}/values/${encodeURIComponent(valueId)}`,
+          undefined,
+          MutatedSchema,
+        ),
+      /** A value file (`code,description`) as text; a file with problems changes nothing. */
+      importAttributeValues: (
+        dimensionId: string,
+        attributeId: string,
+        body: { csv: string; fileName?: string },
+      ) =>
+        client.postJson(
+          `${attributeUrl(dimensionId, attributeId)}/values:import`,
+          body,
+          ValuesImportedSchema,
         ),
       createMainItem: (dimensionId: string, body: CreateMainItem) =>
         client.postJson(`${dimensionUrl(dimensionId)}/members`, body, MutatedSchema),

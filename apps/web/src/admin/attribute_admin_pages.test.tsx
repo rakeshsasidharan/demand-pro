@@ -317,11 +317,12 @@ describe('attribute dimension detail', () => {
     expect(calls.some((call) => call.key.startsWith('PATCH'))).toBe(false);
   });
 
-  it('says editing attribute values is coming soon', async () => {
+  it("opens an attribute's value list from Edit values", async () => {
     const user = userEvent.setup();
     renderApp({ route: '/admin/dimensions/1', routes: READS });
     await choose(user, 'Vendor', 'Edit values');
-    expect(await screen.findByText('Editing attribute values coming soon')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Vendor values' })).toBeVisible();
+    expect(await screen.findByRole('table', { name: 'Vendor values' })).toBeVisible();
   });
 
   it('deletes an attribute after a confirmation', async () => {

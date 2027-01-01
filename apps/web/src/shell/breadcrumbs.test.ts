@@ -4,6 +4,7 @@ import { breadcrumbsFor, type CrumbNames } from './breadcrumbs';
 const names: CrumbNames = {
   worksheet: (id) => (id === '7' ? 'Demand review' : undefined),
   dimension: (id) => (id === '1' ? 'Product' : undefined),
+  attribute: (dimensionId, id) => (dimensionId === '1' && id === '11' ? 'Family' : undefined),
   cube: (id) => (id === '2' ? 'Sales' : undefined),
   measure: (id) => (id === '3' ? 'Consensus Forecast' : undefined),
   adminWorksheet: (id) => (id === '7' ? 'Demand review' : undefined),
@@ -38,6 +39,19 @@ describe('breadcrumbsFor', () => {
       label: 'Consensus Forecast',
     });
     expect(breadcrumbsFor('/admin/worksheets/7', names).at(-1)).toEqual({ label: 'Demand review' });
+  });
+
+  it('goes from the dimension to the value list of one of its attributes', () => {
+    expect(breadcrumbsFor('/admin/dimensions/1/attributes/11', names)).toEqual([
+      { label: 'Admin', to: '/admin' },
+      { label: 'Dimensions', to: '/admin/dimensions' },
+      { label: 'Product', to: '/admin/dimensions/1' },
+      { label: 'Family values' },
+    ]);
+    expect(breadcrumbsFor('/admin/dimensions/9/attributes/99', names).slice(2)).toEqual([
+      { label: 'Details', to: '/admin/dimensions/9' },
+      { label: 'Attribute values' },
+    ]);
   });
 
   it('handles new items, scenarios and names that are not loaded yet', () => {

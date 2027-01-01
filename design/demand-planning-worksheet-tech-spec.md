@@ -167,7 +167,7 @@ one now means a spec revision plus updates to the issues that depend on it.
 | D26 | Accepted behaviour changes | **Decided** (2026-12-19 and 2026-12-20) | (1) An import into several scenarios is **atomic per scenario**, and resumable (§5). (2) History lags a commit by about a second (§8.5). (3) A **cleared cell no longer blocks** deleting a measure or member, because the guards count non-null cells. (4) **Edit history no longer blocks** deleting a measure. (5) `PATCH /cells` and `POST /holds` accept client idempotency keys (§6.4); the HTTP layer does not read them yet. |
 | D27 | Attribute dimensions | **Decided** (2026-12-30, #225) | A standard dimension is **not a tree**. It has one **main item** list, its primary key (for example Server Type), and any number of **attributes** of the main item (for example Family, Vendor, CPU). Every main item has **exactly one value** per attribute, so "Altos Computing" is one Vendor value shared by every server type it supplies. A value is never blank: a blank is stored and shown as the value `-`. Each attribute is **its own list of values**, each with a **code** that never changes and an editable **description**. Every attribute behaves the same way, including today's free-form member attributes. A dimension has **no attribute order**. Attribute values have no attributes of their own (no snowflake); the document format leaves room for them. If a main item can have several values of something, that thing is a dimension of its own in the cube. **Time keeps its fixed tree**, Year → Quarter → Month → Week (D3). §4.1, §4.2. |
 | D28 | Worksheet rows by attributes | **Decided** (2026-12-30, #225; replaces D10) | **Rows** are an ordered list of **1 to 10 row attributes**, each an attribute or the main item of one of the worksheet cubes' dimensions, in any order, with no rule inside a dimension. One **All** row sits at the top, and each row attribute is its own nested level below it. Rows cover only the values that occur in the cubes' **intersections** (D17). Measures sit under the deepest visible row: a collapsed row shows its measures, aggregated, directly under it. A dimension with no row attribute is **aggregated over all of it**; there are no slicers. **Columns** are always time. One row depth replaces the per-dimension depths (D4). Any row aggregates over every main item that matches the values on its path, so skipping an attribute never changes a total. An editable measure is editable at **every** grouping: the "editable levels" setting is gone, and an edit spreads by D1. §9.3. |
-| D29 | Changing a main item's attribute value; import | **Decided** (2026-12-30, #225) | An admin can change a main item's value for an attribute, picking from that attribute's list. The change applies to **every week at once**: the item's values move to the new group, and history on grouped rows uses today's values (D30). Dated changes with a changeover date are **Reattribution**, a later feature (PS §17.2, added by #216). Main items and attribute values are imported in **one file per dimension** (§5); a value code the attribute does not have yet is added, with the code as its description. Separate files per attribute value list come with the attribute value pages (#226). |
+| D29 | Changing a main item's attribute value; import | **Decided** (2026-12-30, #225) | An admin can change a main item's value for an attribute, picking from that attribute's list. The change applies to **every week at once**: the item's values move to the new group, and history on grouped rows uses today's values (D30). Dated changes with a changeover date are **Reattribution**, a later feature (PS §17.2, added by #216). Main items and attribute values are imported in **one file per dimension** (§5); a value code the attribute does not have yet is added, with the code as its description. Separate files per attribute value list come with the attribute value pages (#226, §5). |
 | D30 | History on grouped rows | **Decided** (2026-12-30, #225) | A row's history lists every edit that changed any cell in its scope, on whatever grouping it was made. Each entry shows **the whole edit** (the row it was made on, old → new, who, when, reason) and **this row's share**: the change to this row for a `sum` measure ("+40 to this row"), otherwise the number of this row's cells it changed. Shares come from a change summary the audit projection keeps per edit (§8.5). Holds and reason codes work as before. |
 | D31 | Conversion of tree models | **Decided** (2026-12-30, #225) | Existing models are converted once (§4.6). Leaf members become main items with the same ids, so values, holds and intersections stay as they are. Each level above the leaves becomes an attribute. Members of one level with the same name merge into **one value**, whose code is made from the name (upper case, every run of characters other than A–Z and 0–9 becomes `-`, no leading or trailing `-`, for example `ALTOS-COMPUTING`) and whose description is the name. Worksheets get their row dimensions' levels in today's order. |
 
@@ -493,7 +493,7 @@ Admins (D12) manage the model in a **Model Admin** area:
 |---|---|
 | Dimensions | Create (code, name, main item name) or rename. Add, rename and delete attributes (D16). |
 | Members | A table of main items, one column per attribute: add, rename, delete (D16), and change an attribute value by picking it from that attribute's list (D29). CSV import of main items with their values (§5). |
-| Attribute values | View and edit each attribute's list (codes and descriptions): later, #226. Until then, values come from the import and the conversion. |
+| Attribute values | View and edit each attribute's list (#226): add a value (code, description), edit its description, delete it when no main item uses it (D16), see how many main items use each value, export the list and import a value file per attribute (§5). Codes never change, and the blank value `-` is fixed. |
 | Time | Edit the time configuration, extend the horizon, set the closed-through date |
 | Cubes | Create with a dimension set. Manage intersections by CSV import or by generating all combinations of selected main items. |
 | Measures | Create or edit the definition (§4.2), with live validation of the rules |
@@ -661,8 +661,28 @@ Then:
     D29 change and moves its values to the new groups.
   - Attributes left out of the file, and main items left out of it, keep
     what they have. The import never deletes.
-  - Separate files per attribute value list, which would reject an unknown
-    code, come with the attribute value pages (#226).
+  - A value code the attribute does not have yet is still added by this file.
+    Rejecting an unknown code, once the value files below exist, is a later
+    step (its own issue after #226).
+- **Attribute value file** (#226), one per attribute, imported on the
+  attribute's value page with `POST /admin/dimensions/:id/attributes/:aid/values:import`
+  (`{ csv, fileName? }`; the body is the file text, not an import job, since a
+  value list is small). The report has type `attribute_values`:
+
+  ```csv
+  code,description
+  ALTOS-COMPUTING,Altos Computing
+  BETA-SYSTEMS,Beta Systems
+  ```
+
+  - `code` is required; `description` is optional. A code the list does not
+    have is added (described by its code when the description is empty). A code
+    it has gets the description of the file when that is not empty.
+  - The blank value `-` cannot be in the file. Values left out of the file
+    keep what they have. The import never deletes.
+  - Any problem (empty or duplicate code, over 100 or 200 characters, wrong
+    header or column count) aborts the import, changes nothing, and is
+    reported by row. The export on the value page writes this same file.
 - **Values and holds files** (import types `values` and `holds`, with the
   cube's code in `cubeCode`) keep their layout on a model in the attribute
   format. Each key column is headed by a dimension code of the cube and holds
@@ -1027,6 +1047,8 @@ Errors look like `{ error: { code, message, details? } }`.
 | **Admin** (D12) | |
 | `POST/PATCH/DELETE /admin/dimensions[/:id]` | Dimension management (code, name, main item name) |
 | `POST/PATCH/DELETE /admin/dimensions/:id/attributes[/:aid]` | Add (code, name), rename, delete an attribute (D16: `409 model_constraint` naming the worksheets that use it) |
+| `POST/PATCH/DELETE /admin/dimensions/:id/attributes/:aid/values[/:vid]` | An attribute's value list (#226): add (`code`, optional `description`), change the `description` (the code is fixed, D16), delete. `409 duplicate` for a taken code; `422` for the blank value `-`; deleting a value that main items use is `409 model_constraint`, whose first entry counts the main items and the next ones (up to 20) name them |
+| `POST /admin/dimensions/:id/attributes/:aid/values:import` | An attribute value file as `{ csv, fileName? }` (§5); a file with problems changes nothing and answers `{ data: report }` |
 | `POST/PATCH/DELETE /admin/dimensions/:id/members[/:mid]` | Main items: add (`code`, `name`, `values`), rename, change values (`values: { [attributeId]: valueId }`, each from that attribute's list, D29), delete (D16) |
 | `POST /admin/imports` (`{ type, fileName }`, plus `dimensionCode` for `items`) | Creates an import job (`JOB#<id>`) and returns `{ importId, uploadUrl }`, a presigned S3 PUT (15-minute expiry, 500 MB max). The upload itself starts the import. Locally, `uploadUrl` is a local API endpoint. |
 | `GET /admin/imports/:id` | Import status and validation report |

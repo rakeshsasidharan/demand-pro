@@ -6,7 +6,7 @@ import {
 } from '@demandpro/domain';
 import { CheckIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
-import { toast } from 'sonner';
+import { useNavigate } from 'react-router';
 import { useEndpoints } from '../api/api_context';
 import { blockingData, MutationError } from '../admin/blocking_errors';
 import { plural } from '../admin/dimension_dialogs';
@@ -59,6 +59,7 @@ type Editing = { readonly id: string; readonly name: string } | undefined;
  */
 export function AttributesCard({ dimension, mainItems }: AttributesCardProps) {
   const endpoints = useEndpoints();
+  const navigate = useNavigate();
   const id = useId();
   const [editing, setEditing] = useState<Editing>();
   const [deleting, setDeleting] = useState<
@@ -276,9 +277,11 @@ export function AttributesCard({ dimension, mainItems }: AttributesCardProps) {
                         onSelect: () => startEditing(attribute.id, attribute.name),
                       },
                       {
-                        // The value list pages are #226; until then values come from the import.
                         label: 'Edit values',
-                        onSelect: () => toast.info('Editing attribute values coming soon'),
+                        onSelect: () =>
+                          void navigate(
+                            `/admin/dimensions/${encodeURIComponent(dimension.id)}/attributes/${encodeURIComponent(attribute.id)}`,
+                          ),
                       },
                       {
                         label: 'Delete',

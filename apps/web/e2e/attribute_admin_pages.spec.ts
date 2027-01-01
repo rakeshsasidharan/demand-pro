@@ -1,12 +1,12 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
-import { LONG_SERVER_NAME, useAttributeModel } from './support/attribute_admin';
+import { LONG_SERVER_NAME, SERVER_ITEMS, useAttributeModel } from './support/attribute_admin';
 import { expect, test } from './support/test';
 
 /**
  * The admin pages on an attribute-format model (#233, UI spec §10.10): the dimension list, the
- * dimension detail's Attributes, Members and Import tabs, the time dimension and the worksheet
- * form with row attributes. Layout checks at 1024 px, keyboard routes, an axe scan of each, and
+ * dimension detail's Attributes, Members and Import tabs, the value list of an attribute (#226),
+ * the time dimension and the worksheet form with row attributes. Layout checks at 1024 px, keyboard routes, an axe scan of each, and
  * screenshots at 1280 and 1024 px in light and dark mode.
  */
 
@@ -26,6 +26,10 @@ const PAGES = {
   import: {
     path: '/admin/dimensions/1?tab=import',
     ready: (page: Page) => page.getByLabel('Main items CSV file'),
+  },
+  values: {
+    path: '/admin/dimensions/1/attributes/12',
+    ready: (page: Page) => page.getByRole('table', { name: 'Vendor values' }),
   },
   time: {
     path: '/admin/dimensions/9',
@@ -133,6 +137,80 @@ test.describe('at 1024 px', () => {
     expect(body).toEqual({ values: { '12': '1203' } });
   });
 
+  test('the value list keeps one row height, with the blank value fixed and the page in view', async ({
+    page,
+  }) => {
+    await open(page, 'values');
+    const rows = PAGES.values.ready(page).locator('tbody tr');
+    await expect(rows).toHaveCount(4);
+    expect(new Set(await heights(rows)).size).toBe(1);
+    await expect(rows.first()).toContainText('Blank');
+    await expect(rows.first().getByRole('button')).toHaveCount(0);
+    await expect(rows.nth(1)).toContainText('Altos Computing');
+    await expect(page.getByRole('button', { name: 'Add value' })).toBeInViewport();
+    await expect(page.getByLabel('Vendor values CSV file')).toBeAttached();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  });
+
+  test('a value added on the attribute page can be picked for a main item', async ({ page }) => {
+    await useAttributeModel(page);
+    let created: unknown;
+    const extra = { id: '1204', code: 'DELTA', description: 'Delta Works' };
+    const withValue = () => ({
+      ...SERVER_ITEMS,
+      attributes: SERVER_ITEMS.attributes.map((attribute) =>
+        attribute.id !== '12' || created === undefined
+          ? attribute
+          : {
+              ...attribute,
+              values: {
+                ids: [...attribute.values.ids, extra.id],
+                codes: [...attribute.values.codes, extra.code],
+                descriptions: [...attribute.values.descriptions, extra.description],
+                sortOrder: [...attribute.values.sortOrder, attribute.values.sortOrder.length],
+              },
+            },
+      ),
+    });
+    await page.route(/\/api\/dimensions\/1\/members$/, (route) =>
+      route.fulfill({ json: withValue() }),
+    );
+    await page.route('**/api/admin/dimensions/1/attributes/12/values', async (route) => {
+      created = route.request().postDataJSON();
+      await route.fulfill({ status: 201, json: { data: extra, modelVersion: 4 } });
+    });
+    let moved: unknown;
+    await page.route('**/api/admin/dimensions/1/members/1001', async (route) => {
+      moved = route.request().postDataJSON();
+      await route.fulfill({ json: { data: { id: '1001' }, modelVersion: 5 } });
+    });
+
+    await page.goto(PAGES.values.path);
+    await expect(PAGES.values.ready(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Add value' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add Vendor value' });
+    await dialog.getByLabel('Code').fill('DELTA');
+    await dialog.getByLabel('Description').fill('Delta Works');
+    await dialog.getByRole('button', { name: 'Add value' }).click();
+    await expect(dialog).toBeHidden();
+    expect(created).toEqual({ code: 'DELTA', description: 'Delta Works' });
+    await expect(PAGES.values.ready(page).getByText('Delta Works')).toBeVisible();
+
+    await page.getByRole('link', { name: 'Server', exact: true }).first().click();
+    await page.getByRole('tab', { name: 'Members' }).click();
+    await page.getByRole('combobox', { name: /^Vendor of GENOA-2S-64C-02$/ }).click();
+    await page.getByPlaceholder('Search vendor by description or code').fill('delta');
+    await page.getByRole('option', { name: /Delta Works/ }).click();
+    const confirm = page.getByRole('alertdialog', {
+      name: 'Move GENOA-2S-64C-02 from Beta Systems to Delta Works?',
+    });
+    await confirm.getByRole('button', { name: 'Move GENOA-2S-64C-02' }).click();
+    await expect(confirm).toBeHidden();
+    expect(moved).toEqual({ values: { '12': '1204' } });
+  });
+
   test('the worksheet form lists the row attributes with their dimension badges', async ({
     page,
   }) => {
@@ -147,6 +225,16 @@ test.describe('at 1024 px', () => {
 });
 
 test.describe('keyboard', () => {
+  test('Edit values opens the value list, by keyboard', async ({ page }) => {
+    await open(page, 'attributes');
+    await page.getByRole('button', { name: 'Actions for Vendor' }).focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menuitem', { name: 'Edit values' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/admin\/dimensions\/1\/attributes\/12$/);
+    await expect(PAGES.values.ready(page)).toBeVisible();
+  });
+
   test('the tabs move with the arrow keys and keep the tab in the address', async ({ page }) => {
     await open(page, 'attributes');
     await page.getByRole('tab', { name: 'Attributes' }).focus();

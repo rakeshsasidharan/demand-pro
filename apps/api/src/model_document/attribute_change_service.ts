@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type {
   AttributeDimensionView,
   AttributeMeasure,
+  AttributeValueView,
   AttributeWorksheet,
   CopyScenario,
   CreateAttribute,
   CreateAttributeDimension,
   CreateAttributeMeasure,
+  CreateAttributeValue,
   CreateAttributeWorksheet,
   CreateCube,
   CreateMainItem,
@@ -17,6 +19,7 @@ import type {
   UpdateAttribute,
   UpdateAttributeDimension,
   UpdateAttributeMeasure,
+  UpdateAttributeValue,
   UpdateAttributeWorksheet,
   UpdateCube,
   UpdateMainItem,
@@ -45,6 +48,8 @@ import * as model from './attribute_model_changes';
 import { modelDocumentKey } from './document';
 import type { ChangeEntry } from './document_change';
 import { importMainItems } from './items_import';
+import * as values from './value_changes';
+import { importAttributeValues } from './values_import';
 import { HeadDocuments } from './loaded_model';
 import type { AggregatorRegistry } from './measure_changes';
 import { copyBase, type ScenarioCopier } from './scenario_copy';
@@ -142,6 +147,66 @@ export class AttributeModelChangeService {
       changes.deleteAttribute(d, dimensionId, id),
     );
   }
+  // Attribute values
+  public createValue(
+    actor: string,
+    dimensionId: string,
+    attributeId: string,
+    input: CreateAttributeValue,
+  ) {
+    return this.run<AttributeValueView>(actor, (d) =>
+      values.createValue(d, dimensionId, attributeId, input),
+    );
+  }
+  public updateValue(
+    actor: string,
+    dimensionId: string,
+    attributeId: string,
+    valueId: string,
+    input: UpdateAttributeValue,
+  ) {
+    return this.run<AttributeValueView>(actor, (d) =>
+      values.updateValue(d, dimensionId, attributeId, valueId, input),
+    );
+  }
+  public deleteValue(actor: string, dimensionId: string, attributeId: string, valueId: string) {
+    return this.run<null>(actor, (d) => values.deleteValue(d, dimensionId, attributeId, valueId));
+  }
+
+  /** Imports one attribute's value file (§5). A file with problems changes nothing and reports them. */
+  public importAttributeValues(
+    actor: string,
+    dimensionId: string,
+    attributeId: string,
+    text: string,
+    fileName?: string,
+    maxIssues?: number,
+  ): Promise<Mutated<ImportReport>> {
+    return this.run<ImportReport>(actor, (document) => {
+      const { document: next, report } = importAttributeValues(
+        document,
+        dimensionId,
+        attributeId,
+        text,
+        fileName,
+        maxIssues,
+      );
+      const changed = report.ok && next !== document;
+      return {
+        result: report,
+        document: next,
+        change: changed
+          ? {
+              entity: 'attribute',
+              entityId: attributeId,
+              action: 'update',
+              summary: { import: 'attribute_values', dimensionId, ...report.stats },
+            }
+          : undefined,
+      };
+    });
+  }
+
   // Main items
   public createMainItem(actor: string, dimensionId: string, input: CreateMainItem) {
     return this.run<MainItemView>(actor, (d) => changes.createMainItem(d, dimensionId, input));

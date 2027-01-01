@@ -11,10 +11,12 @@ import {
   GenerateIntersectionsSchema,
   type CompactMembers,
   CreateAttributeSchema,
+  CreateAttributeValueSchema,
   CreateMainItemSchema,
   UpdateAttributeDimensionSchema,
   UpdateAttributeMeasureSchema,
   UpdateAttributeSchema,
+  UpdateAttributeValueSchema,
   UpdateAttributeWorksheetSchema,
   UpdateCubeSchema,
   UpdateMainItemSchema,
@@ -49,6 +51,7 @@ const Id = z.string().min(1);
 const IdParams = z.strictObject({ id: DbIdSchema });
 const DimensionParams = z.strictObject({ id: Id });
 const AttributeParams = z.strictObject({ id: Id, attributeId: Id });
+const ValueParams = z.strictObject({ id: Id, attributeId: Id, valueId: Id });
 const MemberParams = z.strictObject({ id: Id, memberId: Id });
 const ImportBody = z.strictObject({ csv: z.string(), fileName: z.string().min(1).optional() });
 
@@ -163,6 +166,59 @@ export function attributeAdminTable(
       handler: async (request) => {
         const { id, attributeId } = AttributeParams.parse(request.params);
         return answer(await service.deleteAttribute(getActor(request), id, attributeId));
+      },
+    },
+    // Attribute values (#226): the list of each attribute
+    {
+      method: 'POST',
+      url: '/api/admin/dimensions/:id/attributes/:attributeId/values',
+      shared: false,
+      handler: async (request, reply) => {
+        const { id, attributeId } = AttributeParams.parse(request.params);
+        const input = CreateAttributeValueSchema.parse(request.body);
+        return reply
+          .code(201)
+          .send(answer(await service.createValue(getActor(request), id, attributeId, input)));
+      },
+    },
+    {
+      method: 'PATCH',
+      url: '/api/admin/dimensions/:id/attributes/:attributeId/values/:valueId',
+      shared: false,
+      handler: async (request) => {
+        const { id, attributeId, valueId } = ValueParams.parse(request.params);
+        const input = UpdateAttributeValueSchema.parse(request.body);
+        return answer(
+          await service.updateValue(getActor(request), id, attributeId, valueId, input),
+        );
+      },
+    },
+    {
+      method: 'DELETE',
+      url: '/api/admin/dimensions/:id/attributes/:attributeId/values/:valueId',
+      shared: false,
+      handler: async (request) => {
+        const { id, attributeId, valueId } = ValueParams.parse(request.params);
+        return answer(await service.deleteValue(getActor(request), id, attributeId, valueId));
+      },
+    },
+    /** One attribute's value file as the body (`{ csv, fileName? }`), `code,description`. */
+    {
+      method: 'POST',
+      url: '/api/admin/dimensions/:id/attributes/:attributeId/values::import',
+      shared: false,
+      handler: async (request) => {
+        const { id, attributeId } = AttributeParams.parse(request.params);
+        const body = ImportBody.parse(request.body);
+        return answer(
+          await service.importAttributeValues(
+            getActor(request),
+            id,
+            attributeId,
+            body.csv,
+            body.fileName,
+          ),
+        );
       },
     },
     // Main items

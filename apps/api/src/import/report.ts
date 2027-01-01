@@ -1,5 +1,8 @@
 export type ImportType = 'members' | 'items' | 'intersections' | 'values' | 'holds';
 
+/** What a report is about: an import job's type, or an attribute value file (imported directly). */
+export type ReportType = ImportType | 'attribute_values';
+
 /** One problem found in a file. `row` is the file line number (the header is row 1); 0 means the file as a whole. */
 export interface ImportIssue {
   readonly file: string;
@@ -20,7 +23,7 @@ export interface ScenarioOutcome {
 }
 
 export interface ImportReport {
-  readonly type: ImportType;
+  readonly type: ReportType;
   /** True when the merge was committed. Any issue aborts the merge, so ok implies no issues. */
   readonly ok: boolean;
   /** At most `maxIssues` issues, in file and row order. */
