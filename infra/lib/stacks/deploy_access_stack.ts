@@ -164,6 +164,51 @@ export class DeployAccessStack extends Stack {
       }),
     );
 
+    // The deploy converts each environment's model to attribute dimensions after the smoke test
+    // (#275, tech spec 4.6). `convertToAttributeModel` reads the model head and scenario list,
+    // fences the model and its scenarios in one change, and writes the new model document. So:
+    // the model and scenario partitions of the log table only (leading keys, as in
+    // log_access.ts), no Scan and no `dynamodb:*`, and the model document prefix of the data
+    // bucket only.
+    const logTableArn = `arn:${this.partition}:dynamodb:${APP_REGION}:${this.account}:table/demandpro-*-log`;
+    const dataBucketArn = `arn:${this.partition}:s3:::demandpro-*-data-${this.account}`;
+    this.deployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ConvertModelReadLog',
+        actions: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query'],
+        resources: [logTableArn],
+        conditions: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['MODEL', 'SCN#*'] },
+        },
+      }),
+    );
+    this.deployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ConvertModelWriteLog',
+        // TransactWriteItems is authorised by its parts.
+        actions: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:ConditionCheckItem'],
+        resources: [logTableArn],
+        conditions: {
+          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['MODEL', 'SCN#*'] },
+        },
+      }),
+    );
+    this.deployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ConvertModelListDocuments',
+        actions: ['s3:ListBucket'],
+        resources: [dataBucketArn],
+        conditions: { StringLike: { 's3:prefix': ['models/*'] } },
+      }),
+    );
+    this.deployRole.addToPolicy(
+      new PolicyStatement({
+        sid: 'ConvertModelDocuments',
+        actions: ['s3:GetObject', 's3:PutObject'],
+        resources: [`${dataBucketArn}/models/*`],
+      }),
+    );
+
     // --- Diff role ------------------------------------------------------------------------
     this.diffRole = new Role(this, 'DiffRole', {
       roleName: DIFF_ROLE_NAME,

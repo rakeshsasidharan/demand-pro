@@ -50,9 +50,11 @@ The seed writes the attribute format directly: the fixture's main items files go
 import, so it needs no conversion. `pnpm convert:attributes` (same environment variables as
 `db:seed`) converts an environment that
 already has a tree model, once: it does nothing on an empty environment or a converted one. The
-deploy runs it after the smoke test when the repository variable `CONVERT_ATTRIBUTES` is `true`
-(see `infra/scripts/convert_attributes.sh`). Leave it off until the API reads the attribute format
-everywhere (issues #228 to #233): the tree-model code cannot read a converted model document.
+deploy runs it after the smoke test on every deploy (see `infra/scripts/convert_attributes.sh`),
+for dev and then prod, and fails the step if it is denied or errors. The deploy role may read and
+write only the model and scenario partitions of the log table and the model document prefix of the
+data bucket (`DeployAccessStack`, #275). Redeploy `DemandPro-DeployAccess` before merging a change
+to that grant, or the merge deploy fails at the conversion step.
 
 `pnpm db:up` starts DynamoDB Local on `127.0.0.1:8001` (override with `DEMANDPRO_DYNAMODB_PORT`)
 for the log store contract tests and the acceptance suite; the contract tests start a container of

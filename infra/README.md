@@ -172,6 +172,12 @@ whose Lambda versions were pruned is refused before any alias moves. Rollbacks, 
   so a run from any other branch, or from an environment that does not exist
   in the trust policy, cannot assume it. `DeployAccessStack` tests cover both roles' trust
   conditions.
+- The deploy role converts each environment's model to attribute dimensions after the smoke test
+  (`infra/scripts/convert_attributes.sh`, #275). For that it may read and write the log table's
+  `MODEL` and `SCN#*` partitions (`dynamodb:LeadingKeys`; no `Scan`, no `dynamodb:*`) and
+  `GetObject`/`PutObject` on the `models/` prefix of `demandpro-*-data-<account>`. The pipeline
+  cannot update its own role: the owner redeploys `DemandPro-DeployAccess` **before** merging a
+  change to these statements. An `AccessDenied` fails the deploy step.
 - The diff role trusts only `<prefix>:pull_request` and can read, not change, `DemandPro-*`
   stacks. `cdk diff` runs with `--method=template`, which uses only the lookup role. Pull requests
   from forks get no OIDC token and skip the job.

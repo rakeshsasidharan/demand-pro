@@ -643,7 +643,10 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     writeState(state);
     const result = run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
     expect(result.status, result.output).toBe(0);
-    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8').trim().split('\n');
+    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter((line) => line.includes('cdk deploy'));
     expect(cdk).toHaveLength(2);
     expect(cdk[0]).toContain('--exclusively DemandPro-dev-App');
     expect(cdk[1]).toContain('cdk deploy DemandPro-dev-*');
@@ -652,7 +655,10 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
 
   it('deploys everything in one go once the cluster is gone', () => {
     run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
-    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8').trim().split('\n');
+    const cdk = readFileSync(join(stateDir, 'cdk.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter((line) => line.includes('cdk deploy'));
     expect(cdk).toHaveLength(1);
     expect(cdk[0]).not.toContain('--exclusively');
   });
@@ -794,15 +800,7 @@ describe('convert_attributes.sh (#227)', () => {
     );
     chmodSync(join(binDir, 'pnpm'), 0o755);
   }
-  const enabled = { DEMANDPRO_CONVERT_ATTRIBUTES: 'true', DEMANDPRO_REPO_ROOT: tmpdir() };
-
-  it('does nothing until the repository variable is true', () => {
-    fakePnpm('exit 1');
-    const result = run('convert_attributes.sh', ['dev']);
-    expect(result.status, result.output).toBe(0);
-    expect(result.output).toContain('Attribute conversion is off');
-    expect(existsSync(join(stateDir, 'pnpm.log'))).toBe(false);
-  });
+  const enabled = { DEMANDPRO_REPO_ROOT: tmpdir() };
 
   it('converts the environment named by the standard table and bucket names', () => {
     fakePnpm('echo converted');
@@ -813,11 +811,27 @@ describe('convert_attributes.sh (#227)', () => {
     );
   });
 
-  it('warns and lets the deploy go on while the deploy role has no access', () => {
-    fakePnpm('echo "AccessDeniedException: not allowed" >&2; exit 1');
+  it('runs the conversion on every deploy, without any switch', () => {
+    fakePnpm('echo "already in the attribute format; nothing to do"');
+    const result = run('convert_attributes.sh', ['prod'], enabled);
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('already in the attribute format; nothing to do');
+    expect(readFileSync(join(stateDir, 'pnpm.log'), 'utf8')).toContain('table=demandpro-prod-log');
+  });
+
+  it('prints the conversion summary in the job log', () => {
+    fakePnpm('echo "Converted the model to attribute dimensions"; echo "dropped 2 slicers"');
     const result = run('convert_attributes.sh', ['dev'], enabled);
     expect(result.status, result.output).toBe(0);
-    expect(result.output).toContain('::warning::');
+    expect(result.output).toContain('Converted the model to attribute dimensions');
+    expect(result.output).toContain('dropped 2 slicers');
+  });
+
+  it('fails the step when the deploy role is denied access', () => {
+    fakePnpm('echo "AccessDeniedException: not allowed" >&2; exit 1');
+    const result = run('convert_attributes.sh', ['dev'], enabled);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('::error::');
   });
 
   it('fails the step on any other error', () => {

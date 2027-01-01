@@ -202,6 +202,38 @@ describe('demandpro-github-deploy permissions', () => {
     expect(resource).not.toMatch(/access|google|signing/);
   });
 
+  it('reads and writes only the model and scenario partitions of the log table (#275)', () => {
+    const leading = { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['MODEL', 'SCN#*'] } };
+    const read = sid('ConvertModelReadLog');
+    expect(read['Action']).toEqual(['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query']);
+    expect(read['Condition']).toEqual(leading);
+    expect(JSON.stringify(read['Resource'])).toContain('table/demandpro-*-log');
+    const write = sid('ConvertModelWriteLog');
+    expect(write['Action']).toEqual([
+      'dynamodb:PutItem',
+      'dynamodb:UpdateItem',
+      'dynamodb:ConditionCheckItem',
+    ]);
+    expect(write['Condition']).toEqual(leading);
+    expect(JSON.stringify(write['Resource'])).toContain('table/demandpro-*-log');
+    for (const statement of statements) {
+      const actions = ([] as string[]).concat(statement['Action'] as string | string[]);
+      expect(actions).not.toContain('dynamodb:Scan');
+      for (const action of actions) expect(action).not.toMatch(/^dynamodb:\*$/);
+    }
+  });
+
+  it('reads and writes only the model document prefix of the data bucket (#275)', () => {
+    const documents = sid('ConvertModelDocuments');
+    expect(documents['Action']).toEqual(['s3:GetObject', 's3:PutObject']);
+    expect(JSON.stringify(documents['Resource'])).toContain(
+      `:s3:::demandpro-*-data-${TEST_ACCOUNT}/models/*`,
+    );
+    const list = sid('ConvertModelListDocuments');
+    expect(list['Action']).toBe('s3:ListBucket');
+    expect(list['Condition']).toEqual({ StringLike: { 's3:prefix': ['models/*'] } });
+  });
+
   it('does not grant IAM, wildcard actions or any statement without resource scoping', () => {
     for (const statement of statements) {
       const actions = ([] as string[]).concat(statement['Action'] as string | string[]);
