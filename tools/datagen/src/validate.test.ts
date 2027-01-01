@@ -40,128 +40,136 @@ describe('validateFixture on generated data', () => {
 describe('validateFixture: model rules', () => {
   it('reports a missing file', async () => {
     const copy = mutate(fixture, FILES.cubes, (text) => text);
-    copy.files.delete(FILES.members);
-    await expectIssue(copy, `${FILES.members}:0: file is missing`);
+    copy.files.delete(FILES.items('PRODUCT'));
+    await expectIssue(copy, `${FILES.items('PRODUCT')}:0: file is missing`);
+    const noAttributes = mutate(fixture, FILES.cubes, (text) => text);
+    noAttributes.files.delete(FILES.attributes);
+    await expectIssue(noAttributes, `${FILES.attributes}:0: file is missing`);
+    const noValues = mutate(fixture, FILES.cubes, (text) => text);
+    noValues.files.delete(FILES.attributeValues);
+    await expectIssue(noValues, `${FILES.attributeValues}:0: file is missing`);
   });
 
   it('reports a wrong header', async () => {
     await expectIssue(
-      mutate(fixture, FILES.members, replaceOnce('parent_code', 'parent')),
+      mutate(fixture, FILES.items('PRODUCT'), replaceOnce('code,name,CATEGORY', 'code,name,GROUP')),
+      'header must be',
+    );
+    await expectIssue(
+      mutate(fixture, FILES.attributes, replaceOnce('worksheet_row', 'rows')),
       'header must be',
     );
   });
 
-  it('reports an orphan parent', async () => {
+  it('reports attributes of the main items file that attributes.csv does not list', async () => {
     await expectIssue(
-      mutate(
-        fixture,
-        FILES.members,
-        replaceOnce('PRODUCT,FAM-01,Family 01,CAT-01', 'PRODUCT,FAM-01,Family 01,CAT-99'),
+      mutate(fixture, FILES.attributes, (text) =>
+        text
+          .split('\n')
+          .filter((line) => !line.startsWith('PRODUCT,RANK,'))
+          .join('\n'),
       ),
-      'orphan: parent "CAT-99"',
+      'header must be',
     );
   });
 
-  it('reports a cycle', async () => {
-    const text = fixture.text(FILES.members);
-    const lines = text.split('\n');
-    // CAT-01 (depth 0) becomes a child of its own descendant TYP-01 (depth 2).
-    const index = lines.findIndex((line) => line.startsWith('PRODUCT,CAT-01,'));
-    lines[index] = 'PRODUCT,CAT-01,Category 01,TYP-01,0,1,';
+  it('reports duplicate main item codes', async () => {
     await expectIssue(
-      mutate(fixture, FILES.members, () => lines.join('\n')),
-      'cycle',
+      mutate(
+        fixture,
+        FILES.items('PRODUCT'),
+        (text) => `${text}SKU-001,Again,CATEGORY-01,FAMILY-01,TYPE-01,S1,1,true\n`,
+      ),
+      'duplicate main item code "SKU-001"',
     );
   });
 
-  it('reports level and depth inconsistencies', async () => {
+  it('reports a main item without a code or a name', async () => {
     await expectIssue(
       mutate(
         fixture,
-        FILES.members,
-        replaceOnce('PRODUCT,FAM-01,Family 01,CAT-01,1,1,', 'PRODUCT,FAM-01,Family 01,CAT-01,2,1,'),
+        FILES.items('PRODUCT'),
+        (text) => `${text},Nameless,CATEGORY-01,FAMILY-01,TYPE-01,S1,1,true\n`,
       ),
-      /has depth 2 but its parent/,
+      'code and name are required',
     );
     await expectIssue(
       mutate(
         fixture,
-        FILES.members,
-        replaceOnce('PRODUCT,CAT-01,Category 01,,0,1,', 'PRODUCT,CAT-01,Category 01,,1,1,'),
+        FILES.items('PRODUCT'),
+        (text) => `${text}SKU-X,,CATEGORY-01,FAMILY-01,TYPE-01,S1,1,true\n`,
       ),
-      'is a child of the root but has depth 1',
+      'code and name are required',
     );
+  });
+
+  it('reports a row with the wrong number of fields', async () => {
     await expectIssue(
-      mutate(
-        fixture,
-        FILES.members,
-        replaceOnce('PRODUCT,CAT-01,Category 01,,0,1,', 'PRODUCT,CAT-01,Category 01,,9,1,'),
-      ),
-      'is not a level of PRODUCT',
+      mutate(fixture, FILES.items('PRODUCT'), (text) => `${text}SKU-X,X,CATEGORY-01\n`),
+      'expected 8 fields but found 3',
     );
   });
 
   it('reports duplicate and reserved codes', async () => {
     await expectIssue(
-      mutate(fixture, FILES.members, (text) => `${text}PRODUCT,CAT-01,Again,,0,9,\n`),
-      'duplicate member code "CAT-01"',
-    );
-    await expectIssue(
-      mutate(fixture, FILES.members, (text) => `${text}PRODUCT,ALL,Root,,0,9,\n`),
-      'system root',
-    );
-    await expectIssue(
-      mutate(fixture, FILES.dimensions, (text) => `${text}PRODUCT,Again\n`),
+      mutate(fixture, FILES.dimensions, (text) => `${text}PRODUCT,Again,Product\n`),
       'duplicate dimension code',
     );
     await expectIssue(
-      mutate(fixture, FILES.dimensions, (text) => `${text}TIME,Time\n`),
+      mutate(fixture, FILES.dimensions, (text) => `${text}TIME,Time,Week\n`),
       'reserved',
+    );
+    await expectIssue(
+      mutate(fixture, FILES.dimensions, (text) => `${text}NEW,New,\n`),
+      'code, name and main_item are required',
     );
   });
 
-  it('reports an unknown dimension, bad attributes and a bad sort order', async () => {
+  it('reports problems in the value lists', async () => {
     await expectIssue(
-      mutate(fixture, FILES.members, (text) => `${text}NOPE,X-1,X,,0,1,\n`),
+      mutate(fixture, FILES.attributeValues, (text) => `${text}PRODUCT,COLOUR,RED,Red\n`),
+      'unknown attribute "COLOUR" in PRODUCT',
+    );
+    await expectIssue(
+      mutate(fixture, FILES.attributeValues, (text) => `${text}PRODUCT,CATEGORY,-,Blank\n`),
+      'code and description are required',
+    );
+    await expectIssue(
+      mutate(fixture, FILES.attributeValues, (text) => `${text}PRODUCT,CATEGORY,CATEGORY-09,\n`),
+      'code and description are required',
+    );
+    await expectIssue(
+      mutate(
+        fixture,
+        FILES.attributeValues,
+        (text) => `${text}PRODUCT,CATEGORY,CATEGORY-01,Category 01\n`,
+      ),
+      'duplicate value code "CATEGORY-01" in PRODUCT CATEGORY',
+    );
+  });
+
+  it('reports attribute problems', async () => {
+    await expectIssue(
+      mutate(fixture, FILES.attributes, (text) => `${text}NOPE,COLOUR,Colour,false\n`),
       'unknown dimension "NOPE"',
     );
     await expectIssue(
-      mutate(
-        fixture,
-        FILES.members,
-        replaceOnce(
-          'PRODUCT,CAT-01,Category 01,,0,1,',
-          'PRODUCT,CAT-01,Category 01,,0,1,"{""a"":{""b"":1}}"',
-        ),
-      ),
-      'attributes must be a JSON object of scalar values',
+      mutate(fixture, FILES.attributes, (text) => `${text}PRODUCT,CATEGORY,Again,false\n`),
+      'duplicate attribute code "CATEGORY"',
     );
     await expectIssue(
-      mutate(
-        fixture,
-        FILES.members,
-        replaceOnce('PRODUCT,CAT-01,Category 01,,0,1,', 'PRODUCT,CAT-01,Category 01,,0,first,'),
-      ),
-      'sort_order must be a whole number',
-    );
-  });
-
-  it('reports level problems', async () => {
-    await expectIssue(
-      mutate(fixture, FILES.levels, replaceOnce('PRODUCT,1,Family', 'PRODUCT,3,Family')),
-      'depths 0, 1, 2',
+      mutate(fixture, FILES.attributes, (text) => `${text}PRODUCT,name,Name,false\n`),
+      '"name" cannot be an attribute code',
     );
     await expectIssue(
-      mutate(fixture, FILES.levels, (text) => `${text}NOPE,0,Level\n`),
-      'unknown dimension',
+      mutate(fixture, FILES.attributes, (text) => `${text}PRODUCT,COLOUR,Colour,maybe\n`),
+      'worksheet_row (true or false) are required',
     );
-    const eleven = Array.from({ length: 11 }, (_, i) => `PRODUCT,${i},L${i}`).join('\n');
-    const copy = mutate(
-      fixture,
-      FILES.levels,
-      (text) => `${text.split('\n')[0]}\n${eleven}\nLOCATION,0,Region\n`,
+    const many = Array.from({ length: 50 }, (_, i) => `PRODUCT,EXTRA-${i},Extra ${i},false`);
+    await expectIssue(
+      mutate(fixture, FILES.attributes, (text) => `${text}${many.join('\n')}\n`),
+      'at most 50',
     );
-    await expectIssue(copy, 'between 1 and 10 levels');
   });
 
   it('reports a bad time configuration', async () => {
@@ -230,12 +238,12 @@ describe('validateFixture: model rules', () => {
 });
 
 describe('validateFixture: intersections', () => {
-  it('reports an intersection that points to a non-leaf member', async () => {
+  it('reports an intersection that names a value, not a main item', async () => {
     const lines = fixture.text(FILES.intersections('DEMAND')).split('\n');
     lines[1] = 'CAT-01,SIT-01';
     await expectIssue(
       mutate(fixture, FILES.intersections('DEMAND'), () => lines.join('\n')),
-      'member "CAT-01" of PRODUCT is not a leaf',
+      'unknown main item "CAT-01" in PRODUCT',
     );
   });
 
@@ -244,7 +252,7 @@ describe('validateFixture: intersections', () => {
     lines[1] = 'SKU-99999,SIT-01';
     await expectIssue(
       mutate(fixture, FILES.intersections('DEMAND'), () => lines.join('\n')),
-      'unknown member "SKU-99999"',
+      'unknown main item "SKU-99999"',
     );
   });
 
@@ -357,8 +365,8 @@ describe('validateFixture: values', () => {
 
 describe('validateFixture: reporting', () => {
   it('caps the number of issues and says so', async () => {
-    const broken = mutate(fixture, FILES.members, (text) =>
-      text.replace(/,[A-Z]{3}-\d+,\d,\d+,/g, ',NOPE-1,1,1,'),
+    const broken = mutate(fixture, FILES.items('PRODUCT'), (text) =>
+      text.replace(/^SKU-\d+,/gm, ''),
     );
     const result = await validateFixture(new MemoryReader(broken), { maxIssues: 5 });
     expect(result.ok).toBe(false);
@@ -368,7 +376,7 @@ describe('validateFixture: reporting', () => {
 
   it('reports malformed CSV with a line number', async () => {
     await expectIssue(
-      mutate(fixture, FILES.members, (text) => `${text}PRODUCT,"broken\n`),
+      mutate(fixture, FILES.items('PRODUCT'), (text) => `${text}SKU-X,"broken\n`),
       /unterminated/,
     );
   });

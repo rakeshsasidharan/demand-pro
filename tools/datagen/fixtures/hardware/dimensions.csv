@@ -1,4 +1,4 @@
-code,name
-SERVER,Server
-COMPONENT,Component
-LOCATION,Location
+code,name,main_item
+SERVER,Server,Server Type
+COMPONENT,Component,Part
+LOCATION,Location,Data Center

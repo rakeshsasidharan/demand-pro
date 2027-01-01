@@ -18,7 +18,11 @@ import { MemoryStore } from './import_jobs/test_support';
 import { ImportJobRunner } from './import_pipeline/import_job_runner';
 import { ImportPipeline } from './import_pipeline/import_pipeline';
 import { MemoryImportJobStore } from './import_pipeline/memory_job_store';
-import { decodeIndexColumn } from './model_document/attribute_document';
+import {
+  decodeAnyDocument,
+  decodeIndexColumn,
+  isAttributeDocument,
+} from './model_document/attribute_document';
 import {
   encodeAttributeDocument,
   type AttributeModelDocument,
@@ -26,17 +30,13 @@ import {
   type TimeAttributeDimension,
 } from './model_document/attribute_document';
 import { convertToAttributes } from './model_document/convert_attributes';
-import { encodeDocument, modelDocumentKey } from './model_document/document';
+import { modelDocumentKey } from './model_document/document';
 import { exportMainItems } from './model_document/items_import';
-import { ModelCache } from './model_document/loaded_model';
 import { buildDemoDocument } from './model_document/test_support';
-import { modelDocumentFromCsv } from './seed/csv_model';
+import { seedDemoModel } from './seed/seed_model';
 import { buildAttributeLoadedCube } from './attribute_cube/attribute_state';
 import { ScenarioCubesMachine } from './cube';
 import { sealBody } from './event_log/stored_format';
-import { textSource } from './import';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 
 /**
  * #244 through the running API (`buildApp` over the stores, with the session and admin checks):
@@ -139,6 +139,7 @@ async function start(stores: Env['stores']): Promise<Env> {
       scenarios: services.scenarios,
       machine: services.machine,
       documents: services.attributeModels.documents,
+      attributeModel: services.attributeModels,
     }),
     attributeModel: services.attributeModels,
     store: uploads,
@@ -188,10 +189,7 @@ const HARDWARE = fileURLToPath(
   new URL('../../../tools/datagen/fixtures/hardware/', import.meta.url),
 );
 
-/**
- * The hardware demo's dimensions in the attribute format: the fixture model with its levels and
- * members imported as the seed does, then converted. Its values are not needed here.
- */
+/** The hardware demo as the seed writes it: the attribute format, straight from its main items files. */
 async function hardwareDocument(): Promise<AttributeModelDocument> {
   const stores: DocumentStores = {
     log: new MemoryLogStore({ initialModelVersion: 0 }),
@@ -200,37 +198,16 @@ async function hardwareDocument(): Promise<AttributeModelDocument> {
     reasons: new MemoryReasonStore(),
     jobs: new MemoryImportJobStore(),
   };
+  await seedDemoModel(stores, { directory: HARDWARE });
   const head = await stores.log.modelHead();
-  const document = { ...modelDocumentFromCsv(HARDWARE), modelVersion: head.version + 1 };
-  const modelKey = modelDocumentKey('hardware');
-  await stores.blobs.putIfAbsent(modelKey, await encodeDocument(document));
-  await stores.log.switchModel({
-    expectedHead: head.version,
-    nextHead: { version: document.modelVersion, modelKey },
-    entries: document.scenarios.map((scenario) => ({
-      ...genesis(scenario.id, 1),
-      epoch: document.modelVersion,
-      modelKey,
-    })),
-  });
-  const services = createDocumentServices(stores);
-  const pipeline = new ImportPipeline({
-    models: services.models,
-    scenarios: services.scenarios,
-    machine: services.machine,
-  });
-  const text = (file: string): Promise<string> => readFile(join(HARDWARE, file), 'utf8');
-  const report = await pipeline.importMembers(
-    {
-      levels: textSource('levels.csv', await text('levels.csv')),
-      members: textSource('members.csv', await text('members.csv')),
-    },
-    { jobId: 'hardware-members', user: 'seed' },
+  const document = await decodeAnyDocument(
+    'hardware',
+    (await stores.blobs.get(head.modelKey as string)) as Uint8Array,
   );
-  expect(report.issues).toEqual([]);
-  const loaded = await stores.log.modelHead();
-  const tree = await new ModelCache(stores.blobs).get(loaded.version, loaded.modelKey as string);
-  return convertToAttributes(tree.document).document;
+  if (!isAttributeDocument(document)) {
+    throw new Error('the seeded hardware model is not in the attribute format');
+  }
+  return document;
 }
 
 function standard(document: AttributeModelDocument): StandardAttributeDimension[] {
@@ -311,7 +288,7 @@ describe('the attribute admin routes in the running API (#244)', () => {
     }
     const server = files.find(({ dimension }) => dimension.code === 'SERVER');
     expect(server?.file).toContain('ALTOS-COMPUTING');
-  });
+  }, 60_000);
 
   it('answers every D16 rule on attributes, values and main items over HTTP', async () => {
     const document = convertToAttributes(buildDemoDocument()).document;

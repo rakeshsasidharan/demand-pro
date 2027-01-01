@@ -9,6 +9,7 @@ import {
 } from './config';
 import { csvRow } from './csv';
 import { DIMENSION_CODE_SEPARATOR, FILES, HEADERS, VALUES_KEY_COLUMNS } from './formats';
+import { buildAllItems, writeItemFiles, type TreeDimension } from './items';
 import {
   buildDimension,
   decodeCombination,
@@ -96,6 +97,16 @@ function buildIntersections(
   return { spec, dimensions, rows: indexes.map((index) => decodeCombination(index, sizes)) };
 }
 
+/** A generated dimension as the tree its main items file is cut from. */
+function treeOf(dimension: GeneratedDimension): TreeDimension {
+  return {
+    code: dimension.spec.code,
+    name: dimension.spec.name,
+    levels: dimension.spec.levels.map((level) => level.name),
+    members: dimension.members,
+  };
+}
+
 const flag = (value: boolean): string => (value ? 'true' : 'false');
 
 async function writeModel(
@@ -117,37 +128,13 @@ async function writeModel(
     written.push(await writer.close());
   };
 
+  const built = buildAllItems(dimensions.map(treeOf));
   await open(
     FILES.dimensions,
     HEADERS.dimensions,
-    dimensions.map((d) => csvRow([d.spec.code, d.spec.name])),
+    built.map(({ dimension, items }) => csvRow([dimension.code, dimension.name, items.mainItem])),
   );
-  await open(
-    FILES.levels,
-    HEADERS.levels,
-    dimensions.flatMap((d) =>
-      d.spec.levels.map((level, depth) => csvRow([d.spec.code, depth, level.name])),
-    ),
-  );
-  await open(
-    FILES.members,
-    HEADERS.members,
-    (function* () {
-      for (const dimension of dimensions) {
-        for (const member of dimension.members) {
-          yield csvRow([
-            dimension.spec.code,
-            member.code,
-            member.name,
-            member.parentCode,
-            member.depth,
-            member.sortOrder,
-            member.attributes === undefined ? '' : JSON.stringify(member.attributes),
-          ]);
-        }
-      }
-    })(),
-  );
+  written.push(...(await writeItemFiles(sink, built)));
   const { time } = config;
   await open(FILES.time, HEADERS.time, [
     csvRow([
@@ -239,8 +226,8 @@ async function writeValues(
 }
 
 /**
- * Generates a fixture into `sink`: the model (dimensions, levels, members, time, scenarios,
- * cubes, measures), the intersections of each cube and, unless `includeValues` is false, the
+ * Generates a fixture into `sink`: the model (dimensions, attributes, one main items file per
+ * dimension, time, scenarios, cubes, measures), the intersections of each cube and, unless `includeValues` is false, the
  * base values of the default scenario. The output depends on the configuration alone, so one
  * seed always gives byte-identical files. A `manifest.json` with row counts and SHA-256 hashes
  * is written last.

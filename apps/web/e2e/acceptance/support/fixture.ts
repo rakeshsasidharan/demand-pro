@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestInfo } from '@playwright/test';
 
-/** One member row of a datagen `members.csv`. */
+/** One member of a dimension as the tree it was generated from: a level value or a main item. */
 export interface FixtureMember {
   readonly dimension: string;
   readonly code: string;
@@ -25,13 +25,100 @@ export interface SeededFixture {
   intersections(cube: string): number;
 }
 
-/**
- * Splits one CSV line. Only the last column (`attributes`) is ever quoted, and the specs do not
- * need it, so the first six columns are read up to the first quote.
- */
+/** Splits one CSV line (RFC 4180 quoting, no line breaks inside a field). */
 function columns(line: string): string[] {
-  const quote = line.indexOf('"');
-  return (quote === -1 ? line : line.slice(0, quote)).split(',');
+  const fields: string[] = [];
+  let field = '';
+  let quoted = false;
+  for (let at = 0; at < line.length; at += 1) {
+    const char = line.charAt(at);
+    if (quoted) {
+      if (char === '"' && line.charAt(at + 1) === '"') {
+        field += '"';
+        at += 1;
+      } else if (char === '"') {
+        quoted = false;
+      } else {
+        field += char;
+      }
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === ',') {
+      fields.push(field);
+      field = '';
+    } else {
+      field += char;
+    }
+  }
+  fields.push(field);
+  return fields;
+}
+
+/** The rows of a datagen CSV file as records keyed by the header. */
+function records(directory: string, file: string): Array<Record<string, string>> {
+  const [header = '', ...lines] = readFileSync(join(directory, file), 'utf8').split(/\r?\n/);
+  const names = columns(header);
+  return lines
+    .filter((line) => line.trim() !== '')
+    .map((line) => {
+      const fields = columns(line);
+      return Object.fromEntries(names.map((name, at) => [name, fields[at] ?? '']));
+    });
+}
+
+/**
+ * The tree the datagen fixture was cut from, rebuilt from its main items files: every attribute
+ * a worksheet groups its rows by (`attributes.csv`) is a level, its values (`attribute_values.csv`)
+ * are the members of that level, and the main items are the leaves. Siblings keep the order in
+ * which they first appear.
+ */
+function membersOf(directory: string): FixtureMember[] {
+  const attributes = records(directory, 'attributes.csv');
+  const values = new Map(
+    records(directory, 'attribute_values.csv').map((row) => [
+      `${row['dimension_code']}|${row['attribute_code']}|${row['code']}`,
+      row['description'] ?? '',
+    ]),
+  );
+  const members: FixtureMember[] = [];
+  for (const { code: dimension = '' } of records(directory, 'dimensions.csv')) {
+    const levels = attributes
+      .filter((row) => row['dimension_code'] === dimension && row['worksheet_row'] === 'true')
+      .map((row) => row['code'] ?? '');
+    const seen = new Set<string>();
+    const siblings = new Map<string, number>();
+    const add = (member: Omit<FixtureMember, 'sortOrder'>): void => {
+      const key = `${member.parentCode ?? ''}`;
+      const order = (siblings.get(key) ?? 0) + 1;
+      siblings.set(key, order);
+      members.push({ ...member, sortOrder: order });
+    };
+    for (const item of records(directory, `items_${dimension.toLowerCase()}.csv`)) {
+      let parent: string | undefined;
+      levels.forEach((attribute, depth) => {
+        const code = item[attribute] ?? '';
+        if (!seen.has(`${depth}|${code}`)) {
+          seen.add(`${depth}|${code}`);
+          add({
+            dimension,
+            code,
+            name: values.get(`${dimension}|${attribute}|${code}`) ?? code,
+            parentCode: parent,
+            depth,
+          });
+        }
+        parent = code;
+      });
+      add({
+        dimension,
+        code: item['code'] ?? '',
+        name: item['name'] ?? '',
+        parentCode: parent,
+        depth: levels.length,
+      });
+    }
+  }
+  return members;
 }
 
 const cache = new Map<string, SeededFixture>();
@@ -47,22 +134,7 @@ export function seededFixture(testInfo: TestInfo): SeededFixture {
   const known = cache.get(directory);
   if (known !== undefined) return known;
 
-  const lines = readFileSync(join(directory, 'members.csv'), 'utf8').split(/\r?\n/);
-  const members = lines
-    .slice(1)
-    .filter((line) => line.trim() !== '')
-    .map((line): FixtureMember => {
-      const [dimension = '', code = '', name = '', parent = '', depth = '0', sort = '0'] =
-        columns(line);
-      return {
-        dimension,
-        code,
-        name,
-        parentCode: parent === '' ? undefined : parent,
-        depth: Number(depth),
-        sortOrder: Number(sort),
-      };
-    });
+  const members = membersOf(directory);
   const byKey = new Map(members.map((m) => [`${m.dimension}/${m.code}`, m]));
   const childrenOf = new Map<string, FixtureMember[]>();
   for (const member of members) {

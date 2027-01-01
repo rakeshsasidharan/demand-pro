@@ -69,9 +69,10 @@ items          Imports a dimension's main items file: code, name, then one colum
 intersections  Imports the leaf-member combinations of a cube. Existing ones are left alone.
 values         Imports a weekly values matrix. Closed weeks may be written (D13) and are audited.
 holds          Imports held cells from a support dump holds file: 1 marks a held cell, empty leaves it as is.
-fixture        Imports a tools/datagen fixture: members, then each cube's intersections and values.
-               The model (dimensions, scenarios, cubes, measures) must already exist: pnpm db:seed
-               creates it from a fixture.
+fixture        Imports a tools/datagen fixture: the main items file of each dimension, then each cube's
+               intersections and values. The model (dimensions, attributes, scenarios, cubes,
+               measures) must already exist in the attribute format: pnpm db:seed creates it from
+               a fixture.
 
 The environment is the one LOG_TABLE_NAME, DATA_BUCKET and your AWS credentials name.
 Any problem in a file aborts that import and nothing from it is saved. Exit code 1 on problems.`;
@@ -194,8 +195,9 @@ export interface RunResult {
   readonly output: string[];
 }
 
-async function cubeCodes(directory: string): Promise<string[]> {
-  const text = await readFile(join(directory, 'cubes.csv'), 'utf8');
+/** The codes in the first column of a fixture file, for example `dimensions.csv`. */
+async function firstColumn(directory: string, file: string): Promise<string[]> {
+  const text = await readFile(join(directory, file), 'utf8');
   return text
     .split('\n')
     .slice(1)
@@ -249,19 +251,17 @@ export async function execute({ command, options }: Parsed, service: Importer): 
     }
     case 'fixture': {
       const dir = command.directory;
-      const ok = await step('members', async () =>
-        service.importMembers(
-          {
-            levels: await fileSource(join(dir, 'levels.csv')),
-            members: await fileSource(join(dir, 'members.csv')),
-          },
-          request(options),
-        ),
-      );
-      if (!ok) {
-        return { ok, output };
+      for (const dimension of await firstColumn(dir, 'dimensions.csv')) {
+        const file = `items_${dimension.toLowerCase()}.csv`;
+        if (
+          !(await step(`items (${dimension})`, async () =>
+            service.importItems(dimension, await fileSource(join(dir, file)), request(options)),
+          ))
+        ) {
+          return { ok: false, output };
+        }
       }
-      for (const cube of await cubeCodes(dir)) {
+      for (const cube of await firstColumn(dir, 'cubes.csv')) {
         const lower = cube.toLowerCase();
         if (
           !(await step(`intersections (${cube})`, async () =>

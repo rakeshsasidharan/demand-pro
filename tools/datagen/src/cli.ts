@@ -101,7 +101,7 @@ async function validate(args: string[]): Promise<void> {
     process.stderr.write('... more issues not shown\n');
   }
   process.stdout.write(
-    `${result.ok ? 'Valid' : 'Invalid'}: ${result.stats.members} members, ${result.stats.intersections} intersections, ${result.stats.valueRows} value rows\n`,
+    `${result.ok ? 'Valid' : 'Invalid'}: ${result.stats.members} main items, ${result.stats.intersections} intersections, ${result.stats.valueRows} value rows\n`,
   );
   process.exit(result.ok ? 0 : 1);
 }

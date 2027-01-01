@@ -220,7 +220,7 @@ describe('importMainItems', () => {
       reasons: new MemoryReasonStore(),
       jobs: new MemoryImportJobStore(),
     };
-    await seedDemoModel(stores, { directory, attributes: true });
+    await seedDemoModel(stores, { directory });
     const head = await stores.log.modelHead();
     const seeded = await decodeAnyDocument(
       'head',

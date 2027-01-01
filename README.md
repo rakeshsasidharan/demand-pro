@@ -46,8 +46,9 @@ environment already has a model, unless `--replace` is given: then the fixture b
 version, with ids that follow on from the old model's, and the old model document stays in the
 bucket. Use `--replace` only while nobody is editing; it fails if the model changes during the run.
 
-`pnpm db:seed --attributes` converts the seeded model to attribute dimensions, and
-`pnpm convert:attributes` (same environment variables as `db:seed`) converts an environment that
+The seed writes the attribute format directly: the fixture's main items files go through the `items`
+import, so it needs no conversion. `pnpm convert:attributes` (same environment variables as
+`db:seed`) converts an environment that
 already has a tree model, once: it does nothing on an empty environment or a converted one. The
 deploy runs it after the smoke test when the repository variable `CONVERT_ATTRIBUTES` is `true`
 (see `infra/scripts/convert_attributes.sh`). Leave it off until the API reads the attribute format
@@ -66,7 +67,8 @@ the ones `tools/datagen` writes. The `tools/importer` CLI wraps the service:
 
 ```sh
 pnpm --filter @demandpro/importer import fixture tools/datagen/fixtures/small      # a whole fixture
-pnpm --filter @demandpro/importer import members --levels levels.csv --members members.csv
+pnpm --filter @demandpro/importer import items --dimension PRODUCT items_product.csv
+pnpm --filter @demandpro/importer import members --levels levels.csv --members members.csv   # tree model
 pnpm --filter @demandpro/importer import intersections --cube DEMAND intersections_demand.csv
 pnpm --filter @demandpro/importer import values --cube DEMAND values_demand.csv --user ann
 ```

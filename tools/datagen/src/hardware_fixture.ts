@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { MeasureSpecSchema, TIME_DIMENSION_CODE, type MeasureSpec } from './config';
 import { csvRow } from './csv';
 import { DIMENSION_CODE_SEPARATOR, FILES, HEADERS, VALUES_KEY_COLUMNS } from './formats';
+import { buildAllItems, writeItemFiles, type TreeDimension } from './items';
 import type { ManifestFile } from './generate';
 import {
   FAMILIES,
@@ -489,6 +490,29 @@ interface Member {
   readonly attributes?: Readonly<Record<string, Scalar>>;
 }
 
+/** The members of one dimension as the tree its main items file is cut from. */
+function treeOf(
+  code: string,
+  name: string,
+  levels: readonly string[],
+  members: readonly Member[],
+): TreeDimension {
+  return {
+    code,
+    name,
+    levels,
+    members: members
+      .filter((member) => member.dimension === code)
+      .map((member) => ({
+        code: member.code,
+        name: member.name,
+        parentCode: member.parent,
+        depth: member.depth,
+        attributes: member.attributes,
+      })),
+  };
+}
+
 const units = {
   decimals: 0,
   thousandsSeparator: true,
@@ -792,35 +816,17 @@ export async function buildHardwareFixture(
   });
 
   // Model files ------------------------------------------------------------------------------
-  await table(FILES.dimensions, HEADERS.dimensions, [
-    csvRow(['SERVER', 'Server']),
-    csvRow(['COMPONENT', 'Component']),
-    csvRow(['LOCATION', 'Location']),
-  ]);
-  await table(FILES.levels, HEADERS.levels, [
-    csvRow(['SERVER', 0, 'Family']),
-    csvRow(['SERVER', 1, 'Vendor']),
-    csvRow(['SERVER', 2, 'Server Type']),
-    csvRow(['COMPONENT', 0, 'Category']),
-    csvRow(['COMPONENT', 1, 'Part']),
-    csvRow(['LOCATION', 0, 'Region']),
-    csvRow(['LOCATION', 1, 'Data Center']),
+  const built = buildAllItems([
+    treeOf('SERVER', 'Server', ['Family', 'Vendor', 'Server Type'], members),
+    treeOf('COMPONENT', 'Component', ['Category', 'Part'], members),
+    treeOf('LOCATION', 'Location', ['Region', 'Data Center'], members),
   ]);
   await table(
-    FILES.members,
-    HEADERS.members,
-    members.map((m) =>
-      csvRow([
-        m.dimension,
-        m.code,
-        m.name,
-        m.parent,
-        m.depth,
-        m.sortOrder,
-        m.attributes === undefined ? '' : JSON.stringify(m.attributes),
-      ]),
-    ),
+    FILES.dimensions,
+    HEADERS.dimensions,
+    built.map(({ dimension, items }) => csvRow([dimension.code, dimension.name, items.mainItem])),
   );
+  files.push(...(await writeItemFiles(sink, built)));
   await table(FILES.time, HEADERS.time, [
     csvRow([
       HARDWARE_TIME.type,

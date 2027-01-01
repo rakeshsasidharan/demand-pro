@@ -54,7 +54,8 @@ describe('generateFixture: determinism', () => {
     if (first.profile.kind !== 'demand') throw new Error('test setup');
     first.profile = { ...first.profile, noise: 0.5 };
     const b = await generateInMemory(config);
-    expect(b.sha256(FILES.members)).toBe(a.sha256(FILES.members));
+    expect(b.sha256(FILES.items('PRODUCT'))).toBe(a.sha256(FILES.items('PRODUCT')));
+    expect(b.sha256(FILES.items('LOCATION'))).toBe(a.sha256(FILES.items('LOCATION')));
     expect(b.sha256(FILES.intersections('DEMAND'))).toBe(a.sha256(FILES.intersections('DEMAND')));
     expect(b.sha256(FILES.values('DEMAND'))).not.toBe(a.sha256(FILES.values('DEMAND')));
     // Pricing has its own streams, so it is untouched too.
@@ -74,8 +75,10 @@ describe('generateFixture: shape', () => {
     expect([...sink.files.keys()].sort()).toEqual(
       [
         FILES.dimensions,
-        FILES.levels,
-        FILES.members,
+        FILES.attributes,
+        FILES.attributeValues,
+        FILES.items('PRODUCT'),
+        FILES.items('LOCATION'),
         FILES.time,
         FILES.scenarios,
         FILES.cubes,
@@ -88,7 +91,7 @@ describe('generateFixture: shape', () => {
       ].sort(),
     );
     expect(rows(sink, FILES.dimensions)[0]).toEqual([...HEADERS.dimensions]);
-    expect(rows(sink, FILES.members)[0]).toEqual([...HEADERS.members]);
+    expect(rows(sink, FILES.attributes)[0]).toEqual([...HEADERS.attributes]);
     expect(rows(sink, FILES.measures)[0]).toEqual([...HEADERS.measures]);
     expect(rows(sink, FILES.intersections('DEMAND'))[0]).toEqual(['PRODUCT', 'LOCATION']);
     expect(rows(sink, FILES.intersections('PRICING'))[0]).toEqual(['PRODUCT']);
@@ -104,32 +107,86 @@ describe('generateFixture: shape', () => {
     }
   });
 
-  it('has Product with 4 levels and Location with 3', async () => {
+  it('has Product with a main item and 6 attributes and Location with a main item and 5', async () => {
     const sink = await generateInMemory();
-    const levels = rows(sink, FILES.levels).slice(1);
-    expect(levels.filter((row) => row[0] === 'PRODUCT').map((row) => row[2])).toEqual([
-      'Category',
-      'Family',
-      'Type',
-      'Product',
+    const dimensions = rows(sink, FILES.dimensions).slice(1);
+    expect(dimensions).toEqual([
+      ['PRODUCT', 'Product', 'Product'],
+      ['LOCATION', 'Location', 'Site'],
     ]);
-    expect(levels.filter((row) => row[0] === 'LOCATION').map((row) => row[2])).toEqual([
-      'Region',
-      'Country',
-      'Site',
+    const attributes = rows(sink, FILES.attributes).slice(1);
+    expect(
+      attributes.filter((row) => row[0] === 'PRODUCT').map((row) => [row[1], row[2], row[3]]),
+    ).toEqual([
+      ['CATEGORY', 'Category', 'true'],
+      ['FAMILY', 'Family', 'true'],
+      ['TYPE', 'Type', 'true'],
+      ['SEGMENT', 'segment', 'false'],
+      ['RANK', 'rank', 'false'],
+      ['ACTIVE', 'active', 'false'],
+    ]);
+    expect(
+      attributes.filter((row) => row[0] === 'LOCATION').map((row) => [row[1], row[3]]),
+    ).toEqual([
+      ['REGION', 'true'],
+      ['COUNTRY', 'true'],
+      ['SEGMENT', 'false'],
+      ['RANK', 'false'],
+      ['ACTIVE', 'false'],
     ]);
   });
 
-  it('writes member counts per level that match the manifest', async () => {
+  it('writes the value lists of the attributes from levels, described by the level member names', async () => {
+    const sink = await generateInMemory();
+    const values = rows(sink, FILES.attributeValues);
+    expect(values[0]).toEqual([...HEADERS.attributeValues]);
+    expect(values.slice(1, 4)).toEqual([
+      ['PRODUCT', 'CATEGORY', 'CATEGORY-01', 'Category 01'],
+      ['PRODUCT', 'CATEGORY', 'CATEGORY-02', 'Category 02'],
+      ['PRODUCT', 'CATEGORY', 'CATEGORY-03', 'Category 03'],
+    ]);
+    // Only the attributes from levels have a list; the free-form values describe themselves.
+    expect(new Set(values.slice(1).map((row) => `${row[0]}.${row[1]}`))).toEqual(
+      new Set([
+        'PRODUCT.CATEGORY',
+        'PRODUCT.FAMILY',
+        'PRODUCT.TYPE',
+        'LOCATION.REGION',
+        'LOCATION.COUNTRY',
+      ]),
+    );
+  });
+
+  it('writes a main items file per dimension: one row per leaf, the values of its ancestors', async () => {
+    const sink = await generateInMemory();
+    const products = rows(sink, FILES.items('PRODUCT'));
+    expect(products[0]).toEqual([
+      'code',
+      'name',
+      'CATEGORY',
+      'FAMILY',
+      'TYPE',
+      'SEGMENT',
+      'RANK',
+      'ACTIVE',
+    ]);
+    expect(products[1]?.slice(0, 5)).toEqual([
+      'SKU-001',
+      'Product 001',
+      'CATEGORY-01',
+      'FAMILY-01',
+      'TYPE-01',
+    ]);
+    expect(products[1]?.[5]).toMatch(/^S[1-4]$/);
+    const locations = rows(sink, FILES.items('LOCATION'));
+    expect(locations[1]?.slice(0, 4)).toEqual(['SIT-01', 'Site 01', 'REGION-01', 'COUNTRY-01']);
+  });
+
+  it('writes main item counts that match the leaf level of the manifest', async () => {
     const sink = new MemorySink();
     const manifest = await generateFixture(presetConfig('small'), sink);
-    const members = rows(sink, FILES.members).slice(1);
     for (const [dimension, counts] of Object.entries(manifest.counts.members)) {
-      counts.forEach((count, depth) => {
-        expect(
-          members.filter((row) => row[0] === dimension && row[4] === String(depth)).length,
-        ).toBe(count);
-      });
+      expect(rows(sink, FILES.items(dimension)).length - 1).toBe(counts.at(-1));
     }
     // The top levels stay within the 20% variance of their configured fan-out (4 and 3).
     expect(manifest.counts.members['PRODUCT']?.[0]).toBeGreaterThanOrEqual(3);
@@ -153,27 +210,27 @@ describe('generateFixture: shape', () => {
     expect(validation.issues).toEqual([]);
   });
 
-  it('writes distinct intersections of leaf members only', async () => {
+  it('writes distinct intersections of main items only', async () => {
     const sink = await generateInMemory();
-    const leaves = new Set(
-      rows(sink, FILES.members)
-        .slice(1)
-        .filter((row) => row[4] === '3' || row[4] === '2')
-        .map((row) => row[1]),
-    );
+    const codes = (dimension: string): Set<string> =>
+      new Set(
+        rows(sink, FILES.items(dimension))
+          .slice(1)
+          .map((row) => row[0]!),
+      );
+    const products = codes('PRODUCT');
+    const locations = codes('LOCATION');
     const demand = rows(sink, FILES.intersections('DEMAND')).slice(1);
     expect(new Set(demand.map((row) => row.join('|'))).size).toBe(demand.length);
     for (const [product, location] of demand) {
-      expect(leaves.has(product!)).toBe(true);
-      expect(leaves.has(location!)).toBe(true);
+      expect(products.has(product!)).toBe(true);
+      expect(locations.has(location!)).toBe(true);
     }
   });
 
   it('gives the Pricing cube every product', async () => {
     const sink = await generateInMemory();
-    const products = rows(sink, FILES.members)
-      .slice(1)
-      .filter((row) => row[0] === 'PRODUCT' && row[4] === '3');
+    const products = rows(sink, FILES.items('PRODUCT')).slice(1);
     expect(rows(sink, FILES.intersections('PRICING')).length - 1).toBe(products.length);
   });
 
@@ -300,7 +357,7 @@ describe('generateFixture: manifest', () => {
     expect(manifest.config.seed).toBe(5);
     const again = new MemorySink();
     await generateFixture(manifest.config, again);
-    expect(again.text(FILES.members)).toBe(sink.text(FILES.members));
+    expect(again.text(FILES.items('PRODUCT'))).toBe(sink.text(FILES.items('PRODUCT')));
     expect(fixtureDigest(manifest)).toMatch(/^[0-9a-f]{64}$/);
   });
 });
