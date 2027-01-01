@@ -24,10 +24,10 @@ describe('datagen CLI', () => {
     const b = mkdtempSync(join(tmpdir(), 'datagen-b-'));
     const first = cli(['generate', '--preset', '1k', '--seed', '7', '--out', a]);
     expect(first.status, first.stderr).toBe(0);
-    expect(first.stdout).toMatch(/Wrote 11 files/);
+    expect(first.stdout).toMatch(/Wrote 13 files/);
     expect(first.stdout).toContain('"DEMAND":1000');
     expect(cli(['generate', '--preset', 'small', '--seed', '7', '--out', b]).status).toBe(0);
-    for (const file of [FILES.members, FILES.values('DEMAND'), FILES.manifest]) {
+    for (const file of [FILES.items('PRODUCT'), FILES.values('DEMAND'), FILES.manifest]) {
       expect(readFileSync(join(a, file), 'utf8')).toBe(readFileSync(join(b, file), 'utf8'));
     }
     const check = cli(['validate', a]);
@@ -39,12 +39,12 @@ describe('datagen CLI', () => {
     const dir = mkdtempSync(join(tmpdir(), 'datagen-bad-'));
     expect(cli(['generate', '--out', dir, '--no-values']).status).toBe(0);
     writeFileSync(
-      join(dir, FILES.members),
-      `${readFileSync(join(dir, FILES.members), 'utf8')}PRODUCT,SKU-X,X,CAT-99,3,1,\n`,
+      join(dir, FILES.items('PRODUCT')),
+      `${readFileSync(join(dir, FILES.items('PRODUCT')), 'utf8')}SKU-001,Again,CATEGORY-01,FAMILY-01,TYPE-01,S1,1,true\n`,
     );
     const check = cli(['validate', dir]);
     expect(check.status).toBe(1);
-    expect(check.stderr).toContain('orphan');
+    expect(check.stderr).toContain('duplicate main item code');
     expect(check.stdout).toMatch(/^Invalid: /);
   });
 

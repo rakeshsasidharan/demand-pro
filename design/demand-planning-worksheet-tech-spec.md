@@ -694,10 +694,23 @@ Then:
   intersection as `no intersection for (...)`. The merge and the one `base`
   commit per scenario are the same for both formats.
 - **`tools/datagen`** is a deterministic, seeded generator for a configurable
-  model. Default fixture: Product (main item and 4 attributes) × Location
-  (main item and 2 attributes), with
+  model. Default fixture: Product (main item, 3 attributes from its levels and
+  3 free-form attributes) × Location (main item, 2 attributes from its levels
+  and the same 3 free-form attributes), with
   1k, 10k or 50k intersections (the product spec's scale target, PS §10),
-  2 years of weeks, and 5 measures across 2 cubes.
+  2 years of weeks, and 5 measures across 2 cubes. It writes the attribute
+  format directly, not the tree files: per dimension one main items file
+  (`items_<dimension>.csv`, the format above), and `attributes.csv`, which
+  names each dimension's attributes and says which of them a worksheet groups
+  its rows by, and `attribute_values.csv`, the value lists of the attributes
+  from levels. Each level above the deepest becomes an attribute whose values
+  are the names at that level, as codes by the code rule of §4.6 described by
+  the name, so a value shared by several parents (the cloud hardware fixture's
+  Vendor `ALTOS-COMPUTING` under every family) is one value. The seed creates
+  the attributes, loads the fixture through this `items` import, sets the
+  descriptions with the attribute value files, then imports the intersections
+  and values, and needs no conversion; an intersections file names main items by code, in the
+  attribute format as it names leaf members in the tree format.
 
 ---
 

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { formatReport, parseCommand, UsageError } from './run';
+import type { ImportReport } from '@demandpro/api/import';
+import { fileURLToPath } from 'node:url';
+import { execute, formatReport, parseCommand, UsageError, type Importer } from './run';
 
 describe('parseCommand', () => {
   it('parses each command with defaults', () => {
@@ -71,5 +73,64 @@ describe('formatReport', () => {
       '  members.csv: empty',
       '  ... and 3 more (raise --max-issues to list them)',
     ]);
+  });
+});
+
+describe('execute: fixture', () => {
+  const DIRECTORY = fileURLToPath(new URL('../../datagen/fixtures/small/', import.meta.url));
+  const report = (type: ImportReport['type'], ok = true): ImportReport => ({
+    type,
+    ok,
+    issues: [],
+    totalIssues: 0,
+    truncated: false,
+    stats: {},
+    durationMs: 1,
+  });
+
+  function recorder(failOn?: string): { calls: string[]; service: Importer } {
+    const calls: string[] = [];
+    const step =
+      (name: string, type: ImportReport['type']) =>
+      (...args: unknown[]): Promise<ImportReport> => {
+        const label = `${name} ${String(args[0])}`;
+        calls.push(label);
+        return Promise.resolve(report(type, label !== failOn));
+      };
+    return {
+      calls,
+      service: {
+        importMembers: step('members', 'members'),
+        importItems: step('items', 'items'),
+        importIntersections: step('intersections', 'intersections'),
+        importValues: step('values', 'values'),
+        importHolds: step('holds', 'holds'),
+      } as Importer,
+    };
+  }
+
+  it('imports the main items file of every dimension, then each cube', async () => {
+    const { calls, service } = recorder();
+    const { command, options } = parseCommand(['fixture', DIRECTORY]);
+    const result = await execute({ command, options }, service);
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual([
+      'items PRODUCT',
+      'items LOCATION',
+      'intersections DEMAND',
+      'values DEMAND',
+      'intersections PRICING',
+      'values PRICING',
+    ]);
+    expect(result.output[0]).toMatch(/^items \(PRODUCT\): imported/);
+  });
+
+  it('stops at the first import that fails', async () => {
+    const { calls, service } = recorder('items LOCATION');
+    const { command, options } = parseCommand(['fixture', DIRECTORY]);
+    const result = await execute({ command, options }, service);
+    expect(result.ok).toBe(false);
+    expect(calls).toEqual(['items PRODUCT', 'items LOCATION']);
+    expect(result.output[1]).toMatch(/^items \(LOCATION\): FAILED/);
   });
 });

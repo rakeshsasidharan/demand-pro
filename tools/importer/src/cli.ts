@@ -33,6 +33,7 @@ try {
     scenarios: services.scenarios,
     machine: services.machine,
     documents: services.attributeModels.documents,
+    attributeModel: services.attributeModels,
   });
   const attributes = new AttributeModelChangeService({
     log: stores.log,

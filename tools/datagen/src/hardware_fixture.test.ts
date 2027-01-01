@@ -156,6 +156,10 @@ function rows(sink: MemorySink, file: string): string[][] {
     .map(parseCsvLine);
 }
 
+function header(sink: MemorySink, file: string): string[] {
+  return parseCsvLine(sink.text(file).split('\n')[0] as string);
+}
+
 describe('billOfMaterials', () => {
   it('takes CPU, DIMM and drive quantities from the catalog', () => {
     const bom = quantities(SERVERS[0] as CatalogServer);
@@ -339,20 +343,51 @@ describe('buildHardwareFixture', () => {
     );
   });
 
-  it('describes each server type in its member attributes', async () => {
+  it('describes each server type in its main items file', async () => {
     const sink = new MemorySink();
     await buildHardwareFixture(CATALOG, sink);
-    const member = rows(sink, FILES.members).find((r) => r[1] === 'SRV-TURIN-01');
-    expect(member?.[2]).toBe('Dell PowerEdge R7725 · 2× EPYC 9555');
-    expect(member?.[3]).toBe('VND-TURIN-DELL');
-    expect(JSON.parse(member?.[6] ?? '{}')).toMatchObject({
-      source: 'SPEC CPU2017',
-      sockets: 2,
-      cores: 128,
-      memoryGb: 768,
-      dataDrives: '2 × 3.84 TB NVMe SSD',
-      awsProfile: 'x8aedz.metal-24xl',
-      rackUnits: 2,
-    });
+    const columns = header(sink, FILES.items('SERVER'));
+    const item = rows(sink, FILES.items('SERVER')).find((r) => r[0] === 'SRV-TURIN-01') as string[];
+    const cell = (attribute: string): string | undefined => item[columns.indexOf(attribute)];
+    expect(item[1]).toBe('Dell PowerEdge R7725 · 2× EPYC 9555');
+    expect(cell('FAMILY')).toBe('AMD-EPYC-9005-TURIN');
+    expect(cell('VENDOR')).toBe('DELL');
+    expect(cell('SOURCE')).toBe('SPEC CPU2017');
+    expect(cell('SOCKETS')).toBe('2');
+    expect(cell('CORES')).toBe('128');
+    expect(cell('MEMORYGB')).toBe('768');
+    expect(cell('DATADRIVES')).toBe('2 × 3.84 TB NVMe SSD');
+    expect(cell('AWSPROFILE')).toBe('x8aedz.metal-24xl');
+    expect(cell('RACKUNITS')).toBe('2');
+  });
+
+  it('gives a vendor one value in every family, and does not repeat level attributes', async () => {
+    const sink = new MemorySink();
+    await buildHardwareFixture(CATALOG, sink);
+    const columns = header(sink, FILES.items('SERVER'));
+    expect(columns.slice(0, 4)).toEqual(['code', 'name', 'FAMILY', 'VENDOR']);
+    // `vendor` of the catalog is the VENDOR attribute, not a second column.
+    expect(columns.filter((code) => code.startsWith('VENDOR'))).toEqual(['VENDOR']);
+    const hpe = rows(sink, FILES.items('SERVER')).filter(
+      (r) => r[columns.indexOf('VENDOR')] === 'HPE',
+    );
+    expect(hpe).toHaveLength(2);
+    expect(new Set(hpe.map((r) => r[columns.indexOf('FAMILY')])).size).toBe(2);
+    expect(header(sink, FILES.items('LOCATION'))).toEqual(['code', 'name', 'REGION']);
+    // One list value for the vendor, described by its name.
+    const list = rows(sink, FILES.attributeValues).filter(
+      (r) => r[0] === 'SERVER' && r[1] === 'VENDOR',
+    );
+    expect(list.filter((r) => r[2] === 'HPE')).toEqual([['SERVER', 'VENDOR', 'HPE', 'HPE']]);
+    const attributes = rows(sink, FILES.attributes);
+    expect(attributes.filter((r) => r[0] === 'SERVER').slice(0, 2)).toEqual([
+      ['SERVER', 'FAMILY', 'Family', 'true'],
+      ['SERVER', 'VENDOR', 'Vendor', 'true'],
+    ]);
+    expect(rows(sink, FILES.dimensions)).toEqual([
+      ['SERVER', 'Server', 'Server Type'],
+      ['COMPONENT', 'Component', 'Part'],
+      ['LOCATION', 'Location', 'Data Center'],
+    ]);
   });
 });

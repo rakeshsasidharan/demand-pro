@@ -5,9 +5,10 @@
  *
  * | File                      | Columns                                                                                    |
  * | ------------------------- | ------------------------------------------------------------------------------------------ |
- * | `dimensions.csv`          | code, name                                                                                 |
- * | `levels.csv`              | dimension_code, depth, name (depth 0 is the top level, below the system root "All")         |
- * | `members.csv`             | dimension_code, code, name, parent_code, depth, sort_order, attributes                      |
+ * | `dimensions.csv`          | code, name, main_item (the main item's name, for example `Server Type`)                    |
+ * | `attributes.csv`          | dimension_code, code, name, worksheet_row (`true` for an attribute a worksheet groups rows by) |
+ * | `attribute_values.csv`     | dimension_code, attribute_code, code, description (the value lists of the attributes from levels) |
+ * | `items_<dimension>.csv`   | the main items file of tech spec §5: code, name, then one column per attribute code        |
  * | `time_configuration.csv`  | type, week_start_day, horizon_start_year, horizon_end_year, fiscal_year_start_month, fiscal_year_start_weekday, closed_through |
  * | `scenarios.csv`           | code, name, is_default                                                                     |
  * | `cubes.csv`               | code, name, dimension_codes (pipe separated, in cube order)                                  |
@@ -15,9 +16,15 @@
  * | `intersections_<cube>.csv`| one column per cube dimension (named by its code), holding leaf member codes                |
  * | `values_<cube>.csv`       | scenario_code, measure_code, one column per cube dimension, then one column per week code   |
  *
- * `members.csv`: an empty `parent_code` means a child of the dimension's system root "All",
- * which is never listed. `depth` is the level's depth. `attributes` is a JSON object of scalar
- * values, or empty.
+ * `attribute_values.csv`: the value lists of the attributes cut from the levels, in the order of
+ * their first main item: the description of a value is the name of the level member it came from.
+ * The seed imports it per attribute as the attribute value file (`code,description`, tech spec
+ * §5). The free-form attributes have no rows: their values are their own descriptions.
+ *
+ * `items_<dimension>.csv`: one row per main item, in display order. Every column after `name` is
+ * headed by an attribute code listed for the dimension in `attributes.csv`, in the same order,
+ * and holds a value code; an empty cell is the blank value `-`. The `items` import reads the
+ * file as it is.
  *
  * `measures.csv`: `aggregation`, `validation` and `number_format` are JSON objects shaped like
  * the domain types. Aggregation overrides name dimensions by code, and `TIME` is the time
@@ -30,21 +37,22 @@
  */
 export const FILES = {
   dimensions: 'dimensions.csv',
-  levels: 'levels.csv',
-  members: 'members.csv',
+  attributes: 'attributes.csv',
+  attributeValues: 'attribute_values.csv',
   time: 'time_configuration.csv',
   scenarios: 'scenarios.csv',
   cubes: 'cubes.csv',
   measures: 'measures.csv',
   manifest: 'manifest.json',
+  items: (dimensionCode: string): string => `items_${dimensionCode.toLowerCase()}.csv`,
   intersections: (cubeCode: string): string => `intersections_${cubeCode.toLowerCase()}.csv`,
   values: (cubeCode: string): string => `values_${cubeCode.toLowerCase()}.csv`,
 } as const;
 
 export const HEADERS = {
-  dimensions: ['code', 'name'],
-  levels: ['dimension_code', 'depth', 'name'],
-  members: ['dimension_code', 'code', 'name', 'parent_code', 'depth', 'sort_order', 'attributes'],
+  dimensions: ['code', 'name', 'main_item'],
+  attributes: ['dimension_code', 'code', 'name', 'worksheet_row'],
+  attributeValues: ['dimension_code', 'attribute_code', 'code', 'description'],
   time: [
     'type',
     'week_start_day',

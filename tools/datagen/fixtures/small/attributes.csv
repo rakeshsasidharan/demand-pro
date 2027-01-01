@@ -1,0 +1,12 @@
+dimension_code,code,name,worksheet_row
+PRODUCT,CATEGORY,Category,true
+PRODUCT,FAMILY,Family,true
+PRODUCT,TYPE,Type,true
+PRODUCT,SEGMENT,segment,false
+PRODUCT,RANK,rank,false
+PRODUCT,ACTIVE,active,false
+LOCATION,REGION,Region,true
+LOCATION,COUNTRY,Country,true
+LOCATION,SEGMENT,segment,false
+LOCATION,RANK,rank,false
+LOCATION,ACTIVE,active,false

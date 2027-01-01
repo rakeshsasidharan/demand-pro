@@ -265,20 +265,32 @@
     {
       "name": "dimensions.csv",
       "rows": 2,
-      "bytes": 44,
-      "sha256": "207006d1ac64b89b0e87e490582200d751c9f4bc12ce536fd3c20b75299d7d46"
+      "bytes": 67,
+      "sha256": "3c27752eaacc651f417191969776a7219daaa94037a8651d053d9fb988f33f01"
     },
     {
-      "name": "levels.csv",
-      "rows": 7,
-      "bytes": 148,
-      "sha256": "05d14b2d09024f41f59907993004416df2217c63d3e1bacf04091bc8ec45ffd7"
+      "name": "attributes.csv",
+      "rows": 11,
+      "bytes": 345,
+      "sha256": "bd82e929d76513ee73fd0ef1df81eb0a093109bd9992d40b79afab63b18d2b71"
     },
     {
-      "name": "members.csv",
-      "rows": 320,
-      "bytes": 25113,
-      "sha256": "6f97b8f0ae743131281477431f6ad875264c68175016c1891f2c79887fe62e48"
+      "name": "attribute_values.csv",
+      "rows": 72,
+      "bytes": 2347,
+      "sha256": "d0fac28326427a4827996939fd929a5045ea661b183219bff3ca8858cd654498"
+    },
+    {
+      "name": "items_product.csv",
+      "rows": 229,
+      "bytes": 14244,
+      "sha256": "642610a49b49df2cdcb9c1cf02589727c3984aee56dc4b91a26afb6d28bdd18d"
+    },
+    {
+      "name": "items_location.csv",
+      "rows": 19,
+      "bytes": 958,
+      "sha256": "b32b3b68c324affa4702ef0acb7aa1d5124700ed7522679257418dc3f48d926a"
     },
     {
       "name": "time_configuration.csv",

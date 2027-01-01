@@ -34,13 +34,17 @@ levels, per-level fan-out and variance, cubes, measures, intersection counts, ti
 
 ## Default fixture
 
-Product (Category › Family › Type › Product) × Location (Region › Country › Site), two years of
+Product × Location, two years of
 weeks (2025 and 2026, 105 ISO weeks, closed through 2025-12-31), and five measures in two cubes:
 
 | Cube    | Dimensions         | Measures                                                |
 | ------- | ------------------ | ------------------------------------------------------- |
 | Demand  | Product × Location | Unconstrained, P50, Consensus (editable), Actual Orders |
 | Pricing | Product            | Avg Selling Price (average, with `last` over time)      |
+
+Product is the main item with the attributes Category, Family and Type (the levels of the
+generated tree) and the free-form `segment`, `rank` and `active`. Location is the main item Site
+with Region, Country and the same three free-form attributes.
 
 Unconstrained is seasonal, trending and noisy with occasional zeros. P50 and Consensus are
 derived from it, and Actual Orders exists only in closed weeks (open weeks are empty, which is
@@ -61,11 +65,14 @@ pnpm --filter @demandpro/datagen fixtures:small
 in 10 CPU families, their components with quantity per server, and two years of weekly demand.
 It is about 2.5 MB and uses the same CSV formats, so the seed loads it like any other fixture.
 
-| Dimension | Levels                        | Members                                         |
-| --------- | ----------------------------- | ----------------------------------------------- |
-| Server    | Family › Vendor › Server type | 10 families, 170 family-vendor pairs, 200 types |
-| Component | Category › Part               | 10 categories, 500 parts                        |
-| Location  | Region › Data center          | 4 regions, 9 data centers                       |
+| Dimension | Main item and attributes                                            | Main items                      |
+| --------- | ------------------------------------------------------------------- | ------------------------------- |
+| Server    | Server type, with Family, Vendor and the catalog's facts (CPU, ...) | 200 server types in 10 families |
+| Component | Part, with Category and the part's facts                            | 500 parts in 10 categories      |
+| Location  | Data center, with Region                                            | 9 data centers in 4 regions     |
+
+A vendor is one value of the Vendor attribute, whichever family its server types are in, so
+`ALTOS-COMPUTING` is one value shared by every Altos Computing server type.
 
 | Cube              | Dimensions           | Measures                                                       |
 | ----------------- | -------------------- | -------------------------------------------------------------- |
@@ -115,7 +122,8 @@ pnpm --filter @demandpro/api db:seed --dir ../../tools/datagen/fixtures/hardware
 ```
 
 The seed only writes into an environment without a model, and it creates the "Demand review"
-worksheet over Server Demand.
+worksheet over Server Demand. It loads the main items files through the `items` import, so the
+seeded model is in the attribute format without a conversion.
 
 ### Sources and terms
 
@@ -138,20 +146,34 @@ The exact columns are in `src/formats.ts`.
 
 | File                       | Columns                                                                                                                                      |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dimensions.csv`           | `code`, `name`                                                                                                                               |
-| `levels.csv`               | `dimension_code`, `depth`, `name`. Depth 0 is the top level, below the system root "All".                                                    |
-| `members.csv`              | `dimension_code`, `code`, `name`, `parent_code`, `depth`, `sort_order`, `attributes`                                                         |
+| `dimensions.csv`           | `code`, `name`, `main_item` (the main item's name, for example `Server Type`)                                                                |
+| `attributes.csv`           | `dimension_code`, `code`, `name`, `worksheet_row` (`true` for an attribute a worksheet groups its rows by)                                   |
+| `attribute_values.csv`     | `dimension_code`, `attribute_code`, `code`, `description`: the value lists of the attributes from levels                                     |
+| `items_<dimension>.csv`    | The main items file of tech spec §5: `code`, `name`, then one column per attribute code, in the order of `attributes.csv`                    |
 | `time_configuration.csv`   | `type`, `week_start_day`, `horizon_start_year`, `horizon_end_year`, `fiscal_year_start_month`, `fiscal_year_start_weekday`, `closed_through` |
 | `scenarios.csv`            | `code`, `name`, `is_default`                                                                                                                 |
 | `cubes.csv`                | `code`, `name`, `dimension_codes` (pipe separated, in cube order)                                                                            |
 | `measures.csv`             | `cube_code`, `code`, `name`, `display_order`, `aggregation`, `editable`, `spread_fallback`, `validation`, `number_format`                    |
-| `intersections_<cube>.csv` | One column per cube dimension (named by its code) holding leaf member codes                                                                  |
+| `intersections_<cube>.csv` | One column per cube dimension (named by its code) holding main item codes                                                                    |
 | `values_<cube>.csv`        | `scenario_code`, `measure_code`, one column per cube dimension, then one column per week code                                                |
 | `manifest.json`            | Resolved configuration, counts, and row count, size and SHA-256 of every file                                                                |
 
-- `members.csv`: an empty `parent_code` is a child of the dimension's system root "All", which is
-  never listed. `attributes` is a JSON object of scalar values, or empty. Parents are listed before
-  their children.
+- `items_<dimension>.csv`: one row per main item, in display order. Each column after `name` holds
+  value codes of one attribute; an empty cell is the blank value `-`. The generator cuts it from
+  the dimension's tree: every leaf is a main item, every level above the deepest is an attribute
+  whose values are the names of the ancestors at that level (as codes: upper case, runs of other
+  characters become `-`, so "Altos Computing" is `ALTOS-COMPUTING`), and every free-form attribute
+  of the leaves is an attribute too, its cells the values as text. A free-form key whose code a
+  level attribute already has is left out. The `items` import reads the file as it is (tech spec
+  §5) and gives a new value the code as its description.
+- `attribute_values.csv`: the value lists of the attributes cut from levels, in the order of their
+  first main item. A value's description is the name of the level member it came from ("Altos
+  Computing" for `ALTOS-COMPUTING`). The seed imports each list as the attribute value file
+  (`code,description`, tech spec §5). The free-form attributes have no rows: the text of a value
+  is its code and its description.
+- `attributes.csv`: the attributes of each dimension with their display names, so the seed can
+  create them with the names the levels had (`Category`, not `CATEGORY`) before it imports the
+  items.
 - `measures.csv`: `aggregation`, `validation` and `number_format` are JSON shaped like the domain
   types (`packages/domain`). Aggregation overrides name dimensions by **code**, and `TIME` is the
   time dimension.
@@ -162,9 +184,9 @@ The exact columns are in `src/formats.ts`.
 
 ## Validation
 
-`validateFixture` applies the checks of tech spec §5 step 2 to a fixture: orphan parents, cycles,
-level/depth consistency, intersections that point to non-leaf or unknown members, unknown codes
-anywhere, duplicate rows, measures checked against their cube with the domain's own schema, and
+`validateFixture` applies the checks of tech spec §5 step 2 to a fixture: main items files whose
+columns are the dimension's attributes, duplicate main item codes, attribute codes, intersections
+that point to unknown main items, unknown codes anywhere, duplicate rows, measures checked against their cube with the domain's own schema, and
 value cells against each measure's validation and decimals. It streams the value files, so the 50k
 fixture validates in about 3 s. The importer (#13) is expected to apply the same rules and should
 be tested against `fixtures/small`.

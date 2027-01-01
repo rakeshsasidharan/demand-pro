@@ -2,7 +2,7 @@ import { generateTimeMembers } from '@demandpro/calendar';
 import {
   AggregationSchema,
   createMeasureDefinitionSchema,
-  MAX_DIMENSION_LEVELS,
+  MAX_ATTRIBUTES_PER_DIMENSION,
   MeasureValidationSchema,
   NumberFormatSchema,
   SpreadFallbackSchema,
@@ -145,6 +145,9 @@ async function readTable(
   return { header, rows };
 }
 
+/** Codes that cannot head an attribute column of a main items file. */
+const ITEM_RESERVED = new Set(['code', 'name', '@main']);
+
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const INTEGER = /^\d+$/;
 
@@ -159,21 +162,10 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
   }
 }
 
-interface Level {
-  readonly depth: number;
-  readonly name: string;
-}
-interface MemberInfo {
-  readonly depth: number;
-  readonly parent: string;
-  readonly line: number;
-  isLeaf: boolean;
-}
-
 /**
- * Checks a fixture against the rules the importer applies (tech spec §5): orphan parents,
- * cycles, level and depth consistency, intersections that point to non-leaf or unknown
- * members, and unknown codes anywhere. Value files are streamed, so a 50k fixture needs no
+ * Checks a fixture against the rules the importer applies (tech spec §5): main items files whose
+ * columns are the dimension's attributes, duplicate codes, intersections that point to unknown
+ * main items, and unknown codes anywhere. Value files are streamed, so a 50k fixture needs no
  * more memory than its intersections.
  */
 export async function validateFixture(
@@ -183,18 +175,18 @@ export async function validateFixture(
   const out = new Collector(options.maxIssues ?? 100);
   const stats = { dimensions: 0, members: 0, intersections: 0, valueRows: 0 };
 
-  // --- Dimensions and levels --------------------------------------------------------------
+  // --- Dimensions, attributes and main items -------------------------------------------------
   const dimensionTable = await readTable(reader, FILES.dimensions, HEADERS.dimensions, out);
-  const levelTable = await readTable(reader, FILES.levels, HEADERS.levels, out);
-  const memberTable = await readTable(reader, FILES.members, HEADERS.members, out);
+  const attributeTable = await readTable(reader, FILES.attributes, HEADERS.attributes, out);
+  const valueTable = await readTable(reader, FILES.attributeValues, HEADERS.attributeValues, out);
   const timeTable = await readTable(reader, FILES.time, HEADERS.time, out);
   const scenarioTable = await readTable(reader, FILES.scenarios, HEADERS.scenarios, out);
   const cubeTable = await readTable(reader, FILES.cubes, HEADERS.cubes, out);
   const measureTable = await readTable(reader, FILES.measures, HEADERS.measures, out);
   if (
     !dimensionTable ||
-    !levelTable ||
-    !memberTable ||
+    !attributeTable ||
+    !valueTable ||
     !timeTable ||
     !scenarioTable ||
     !cubeTable ||
@@ -205,9 +197,9 @@ export async function validateFixture(
 
   const dimensions = new Set<string>();
   for (const { line, fields } of dimensionTable.rows) {
-    const [code = '', name = ''] = fields;
-    if (code === '' || name === '') {
-      out.add(FILES.dimensions, line, 'code and name are required');
+    const [code = '', name = '', mainItem = ''] = fields;
+    if (code === '' || name === '' || mainItem === '') {
+      out.add(FILES.dimensions, line, 'code, name and main_item are required');
     } else if (code === TIME_DIMENSION_CODE) {
       out.add(
         FILES.dimensions,
@@ -221,124 +213,80 @@ export async function validateFixture(
   }
   stats.dimensions = dimensions.size;
 
-  const levels = new Map<string, Level[]>();
-  for (const { line, fields } of levelTable.rows) {
-    const [dimension = '', depth = '', name = ''] = fields;
+  const attributes = new Map<string, string[]>();
+  for (const { line, fields } of attributeTable.rows) {
+    const [dimension = '', code = '', name = '', worksheetRow = ''] = fields;
     if (!dimensions.has(dimension)) {
-      out.add(FILES.levels, line, `unknown dimension "${dimension}"`);
+      out.add(FILES.attributes, line, `unknown dimension "${dimension}"`);
       continue;
     }
-    if (!INTEGER.test(depth) || name === '') {
-      out.add(FILES.levels, line, 'depth must be a whole number and name is required');
+    if (code === '' || name === '' || !['true', 'false'].includes(worksheetRow)) {
+      out.add(FILES.attributes, line, 'code, name and worksheet_row (true or false) are required');
       continue;
     }
-    const list = levels.get(dimension) ?? [];
-    list.push({ depth: Number(depth), name });
-    levels.set(dimension, list);
+    if (ITEM_RESERVED.has(code)) {
+      out.add(FILES.attributes, line, `"${code}" cannot be an attribute code`);
+      continue;
+    }
+    const list = attributes.get(dimension) ?? [];
+    if (list.includes(code)) {
+      out.add(FILES.attributes, line, `duplicate attribute code "${code}" in ${dimension}`);
+      continue;
+    }
+    list.push(code);
+    attributes.set(dimension, list);
   }
-  for (const dimension of dimensions) {
-    const list = levels.get(dimension) ?? [];
-    if (list.length < 1 || list.length > MAX_DIMENSION_LEVELS) {
+  for (const [dimension, list] of attributes) {
+    if (list.length > MAX_ATTRIBUTES_PER_DIMENSION) {
       out.add(
-        FILES.levels,
+        FILES.attributes,
         0,
-        `dimension "${dimension}" must have between 1 and ${MAX_DIMENSION_LEVELS} levels`,
+        `dimension "${dimension}" has ${list.length} attributes: at most ${MAX_ATTRIBUTES_PER_DIMENSION}`,
       );
-    }
-    if (list.some((level, index) => level.depth !== index)) {
-      out.add(FILES.levels, 0, `levels of "${dimension}" must have depths 0, 1, 2, ... in order`);
     }
   }
 
-  // --- Members --------------------------------------------------------------------------------
-  const members = new Map<string, Map<string, MemberInfo>>();
+  const listed = new Set<string>();
+  for (const { line, fields } of valueTable.rows) {
+    const [dimension = '', attribute = '', code = '', description = ''] = fields;
+    if (attributes.get(dimension)?.includes(attribute) !== true) {
+      out.add(FILES.attributeValues, line, `unknown attribute "${attribute}" in ${dimension}`);
+    } else if (code === '' || code === '-' || description === '') {
+      out.add(
+        FILES.attributeValues,
+        line,
+        'code and description are required, and "-" is the blank value of every list',
+      );
+    } else if (listed.has(`${dimension}|${attribute}|${code}`)) {
+      out.add(
+        FILES.attributeValues,
+        line,
+        `duplicate value code "${code}" in ${dimension} ${attribute}`,
+      );
+    }
+    listed.add(`${dimension}|${attribute}|${code}`);
+  }
+
+  // The main item codes of each dimension: every main item is a leaf, so intersections use all.
+  const members = new Map<string, Set<string>>();
   for (const dimension of dimensions) {
-    members.set(dimension, new Map());
-  }
-  for (const { line, fields } of memberTable.rows) {
-    const [
-      dimension = '',
-      code = '',
-      name = '',
-      parent = '',
-      depth = '',
-      sortOrder = '',
-      attributes = '',
-    ] = fields;
-    const dimensionMembers = members.get(dimension);
-    if (dimensionMembers === undefined) {
-      out.add(FILES.members, line, `unknown dimension "${dimension}"`);
+    const file = FILES.items(dimension);
+    const codes = new Set<string>();
+    members.set(dimension, codes);
+    const expectedHeader = ['code', 'name', ...(attributes.get(dimension) ?? [])];
+    const table = await readTable(reader, file, expectedHeader, out);
+    if (table === undefined) {
       continue;
     }
-    if (code === '' || name === '' || code === 'ALL') {
-      out.add(FILES.members, line, 'code and name are required, and "ALL" is the system root');
-      continue;
-    }
-    if (dimensionMembers.has(code)) {
-      out.add(FILES.members, line, `duplicate member code "${code}" in ${dimension}`);
-      continue;
-    }
-    if (!INTEGER.test(depth) || Number(depth) >= (levels.get(dimension)?.length ?? 0)) {
-      out.add(FILES.members, line, `depth "${depth}" is not a level of ${dimension}`);
-      continue;
-    }
-    if (!/^-?\d+$/.test(sortOrder)) {
-      out.add(FILES.members, line, 'sort_order must be a whole number');
-    }
-    if (attributes !== '') {
-      const parsed = parseJsonObject(attributes);
-      const scalar =
-        parsed !== undefined &&
-        Object.values(parsed).every(
-          (value) => value === null || ['string', 'number', 'boolean'].includes(typeof value),
-        );
-      if (!scalar) {
-        out.add(FILES.members, line, 'attributes must be a JSON object of scalar values');
-      }
-    }
-    dimensionMembers.set(code, { depth: Number(depth), parent, line, isLeaf: true });
-    stats.members += 1;
-  }
-  for (const [dimension, dimensionMembers] of members) {
-    for (const [code, info] of dimensionMembers) {
-      if (info.parent === '') {
-        if (info.depth !== 0) {
-          out.add(
-            FILES.members,
-            info.line,
-            `"${code}" is a child of the root but has depth ${info.depth}`,
-          );
-        }
-        continue;
-      }
-      const parent = dimensionMembers.get(info.parent);
-      if (parent === undefined) {
-        out.add(
-          FILES.members,
-          info.line,
-          `orphan: parent "${info.parent}" of "${code}" does not exist in ${dimension}`,
-        );
-        continue;
-      }
-      parent.isLeaf = false;
-      if (info.depth !== parent.depth + 1) {
-        out.add(
-          FILES.members,
-          info.line,
-          `"${code}" has depth ${info.depth} but its parent "${info.parent}" has depth ${parent.depth}`,
-        );
-      }
-    }
-    // Cycles: depth must grow along every parent link, so a cycle shows as a failed walk.
-    for (const [code, info] of dimensionMembers) {
-      let steps = 0;
-      let cursor: MemberInfo | undefined = info;
-      while (cursor !== undefined && cursor.parent !== '' && steps <= dimensionMembers.size) {
-        cursor = dimensionMembers.get(cursor.parent);
-        steps += 1;
-      }
-      if (steps > dimensionMembers.size) {
-        out.add(FILES.members, info.line, `cycle: "${code}" is its own ancestor`);
+    for (const { line, fields } of table.rows) {
+      const [code = '', name = ''] = fields;
+      if (code === '' || name === '') {
+        out.add(file, line, 'code and name are required');
+      } else if (codes.has(code)) {
+        out.add(file, line, `duplicate main item code "${code}" in ${dimension}`);
+      } else {
+        codes.add(code);
+        stats.members += 1;
       }
     }
   }
@@ -517,12 +465,8 @@ export async function validateFixture(
         let valid = true;
         fields.forEach((code, position) => {
           const dimension = cubeDimensions[position] ?? '';
-          const member = members.get(dimension)?.get(code);
-          if (member === undefined) {
-            out.add(intersectionFile, line, `unknown member "${code}" in ${dimension}`);
-            valid = false;
-          } else if (!member.isLeaf) {
-            out.add(intersectionFile, line, `member "${code}" of ${dimension} is not a leaf`);
+          if (members.get(dimension)?.has(code) !== true) {
+            out.add(intersectionFile, line, `unknown main item "${code}" in ${dimension}`);
             valid = false;
           }
         });

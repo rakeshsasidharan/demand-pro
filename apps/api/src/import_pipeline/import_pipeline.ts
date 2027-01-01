@@ -15,8 +15,14 @@ import { IssueLog } from '../import/report';
 import { ModelError } from '../model/errors';
 import type { Mutated } from '../model/service_types';
 import type { DocumentChange } from '../model_document/document_change';
+import type { AttributeModelChangeService } from '../model_document/attribute_change_service';
 import { isAttributeDocument } from '../model_document/attribute_document';
 import type { HeadDocuments, LoadedModel } from '../model_document/loaded_model';
+import {
+  attributeCubeDimensionCodes,
+  planAttributeIntersectionsImport,
+  requireAttributeCube,
+} from './attribute_intersections';
 import {
   cubeDimensionCodes,
   ImportRejectedError,
@@ -61,6 +67,11 @@ export interface ImportPipelineOptions {
    * the attribute format too (tech spec §4.6); without it only the tree model is read.
    */
   readonly documents?: Pick<HeadDocuments, 'current'>;
+  /**
+   * The changes of the attribute model. With `documents`, an intersections file imports into a
+   * model in the attribute format too, by main item codes; without it, that import is refused.
+   */
+  readonly attributeModel?: Pick<AttributeModelChangeService, 'run'>;
   /** Where interleaved files are split (`/tmp` on Lambda). Default: the system temp directory. */
   readonly spillDirectory?: string;
   /** Byte ranges one scenario may have before it is split to disk. Default 64 (design §15.3). */
@@ -235,6 +246,17 @@ export class ImportPipeline {
       return finish({});
     }
     try {
+      const head = await this.options.documents?.current();
+      if (head !== undefined && isAttributeDocument(head.document)) {
+        return await this.importAttributeIntersections(
+          head.document,
+          cubeCode,
+          source,
+          log,
+          finish,
+          request,
+        );
+      }
       const model = await this.options.models.current();
       const { cube } = requireCube(model, cubeCode);
       const rows = await readIntersectionRows(source, cubeDimensionCodes(model, cube), log);
@@ -247,6 +269,43 @@ export class ImportPipeline {
       );
     } catch (error) {
       if (error instanceof ImportError) {
+        log.add({ file: '', row: 0, reason: error.message });
+        return finish({});
+      }
+      throw error;
+    }
+  }
+
+  /** The intersections of a model in the attribute format: one model change, by main item codes. */
+  private async importAttributeIntersections(
+    head: Parameters<typeof requireAttributeCube>[0],
+    cubeCode: string,
+    source: CsvSource,
+    log: IssueLog,
+    finish: (stats: Record<string, number>) => ImportReport,
+    request: ImportRequest,
+  ): Promise<ImportReport> {
+    const { attributeModel } = this.options;
+    if (attributeModel === undefined) {
+      throw new ImportError('this environment does not import intersections into attribute models');
+    }
+    const { cube } = requireAttributeCube(head, cubeCode);
+    const rows = await readIntersectionRows(source, attributeCubeDimensionCodes(head, cube), log);
+    if (log.hasIssues) {
+      return finish({ rows: rows.length });
+    }
+    const input = { cubeCode, rows, file: source.name };
+    try {
+      const applied = await attributeModel.run(request.user ?? 'import', (document) =>
+        planAttributeIntersectionsImport(document, input, log.cap),
+      );
+      return finish(applied.data);
+    } catch (error) {
+      if (error instanceof ImportRejectedError) {
+        log.addCounted(error.issues.total, error.issues.issues);
+        return finish({ rows: rows.length });
+      }
+      if (error instanceof ModelError) {
         log.add({ file: '', row: 0, reason: error.message });
         return finish({});
       }

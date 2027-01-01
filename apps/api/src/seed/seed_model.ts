@@ -1,16 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import { convertToAttributeModel } from '../model_document/convert_attributes_service';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDocumentServices, type DocumentStores } from '../document_app';
-import { ModelCache } from '../model_document/loaded_model';
 import { textSource } from '../import';
+import { csvRow, parseCsvLine } from '../import/csv';
 import { ImportPipeline } from '../import_pipeline/import_pipeline';
 import { textValuesSource } from '../import_pipeline/values_source';
-import { encodeDocument, modelDocumentKey } from '../model_document/document';
-import { modelDocumentFromCsv } from './csv_model';
+import type { AttributeModelChangeService } from '../model_document/attribute_change_service';
+import {
+  ATTRIBUTE_MODEL_POLICY,
+  decodeAnyDocument,
+  encodeAttributeDocument,
+  type StandardAttributeDimension,
+} from '../model_document/attribute_document';
+import { modelDocumentKey } from '../model_document/document';
+import { importItemsFile } from '../model_document/items_importer';
+import { validateAttributeDocument } from '../model_document/validate_attribute_document';
+import { attributeDocumentFromCsv } from './csv_model';
 
 export interface SeedSummary {
   /** False when the environment already has a model: nothing was written. */
@@ -36,15 +44,7 @@ export interface SeedOptions {
    * nobody is editing: the switch fails if the model changes while the seed runs.
    */
   readonly replace?: boolean;
-  /**
-   * Convert the seeded model to attribute dimensions once it is loaded (tech spec §4.6), so the
-   * seeded environment is in the attribute format. Off by default until the API reads that
-   * format everywhere (#228 and the issues after it).
-   */
-  readonly attributes?: boolean;
 }
-
-const SEED_WORKSHEET = 'Demand review';
 
 function fail(what: string, issues: ReadonlyArray<{ file: string; row: number; reason: string }>) {
   const first = issues[0];
@@ -54,12 +54,61 @@ function fail(what: string, issues: ReadonlyArray<{ file: string; row: number; r
 }
 
 /**
- * Writes the demo model into an empty environment (design §19.2): the model document of a
- * datagen fixture (time, dimensions, cubes, measures, scenarios), then its levels, members,
- * intersections and values through the same import pipeline the admin pages use, and a
- * worksheet over the demand cube. Locally the stores are in memory; in dev they are the table
- * and the data bucket. It does nothing when the environment already has a model, so it is safe
- * to run again, unless `replace` asks it to put the fixture in as a new model version.
+ * The descriptions of the attributes cut from levels: `attribute_values.csv` holds the value
+ * lists of every attribute, and each list is imported as the attribute value file of tech spec §5
+ * (`code,description`). Without the file, a value is described by its code.
+ */
+async function importValueLists(
+  service: AttributeModelChangeService,
+  user: string,
+  directory: string,
+): Promise<void> {
+  const file = 'attribute_values.csv';
+  if (!existsSync(join(directory, file))) {
+    return;
+  }
+  const lists = new Map<string, { dimension: string; attribute: string; lines: string[] }>();
+  const [, ...lines] = (await readFile(join(directory, file), 'utf8')).split('\n');
+  for (const line of lines.filter((text) => text.trim() !== '')) {
+    const [dimension = '', attribute = '', code = '', description = ''] = parseCsvLine(line);
+    const key = `${dimension}|${attribute}`;
+    const list = lists.get(key) ?? { dimension, attribute, lines: [] };
+    list.lines.push(csvRow([code, description]));
+    lists.set(key, list);
+  }
+  const { document } = await service.current();
+  for (const list of lists.values()) {
+    const dimension = document.dimensions.find(
+      (candidate): candidate is StandardAttributeDimension =>
+        candidate.kind === 'standard' && candidate.code === list.dimension,
+    );
+    const attribute = dimension?.attributes.find((candidate) => candidate.code === list.attribute);
+    if (dimension === undefined || attribute === undefined) {
+      throw new Error(
+        `${file}: attribute ${list.attribute} of dimension ${list.dimension} does not exist`,
+      );
+    }
+    const { data } = await service.importAttributeValues(
+      user,
+      dimension.id,
+      attribute.id,
+      `code,description\n${list.lines.join('\n')}\n`,
+      file,
+    );
+    if (data.issues.length > 0) {
+      throw fail(`${list.dimension} ${list.attribute} values`, data.issues);
+    }
+  }
+}
+
+/**
+ * Writes the demo model into an empty environment (design §19.2) in the attribute format (tech
+ * spec §4.6): the model document of a datagen fixture (time, dimensions and their attributes,
+ * cubes, measures, scenarios, and a worksheet over the first cube), then each dimension's main
+ * items file, the intersections and the values through the same import pipeline the admin pages
+ * use. Locally the stores are in memory; in dev they are the table and the data bucket. It does
+ * nothing when the environment already has a model, so it is safe to run again, unless `replace`
+ * asks it to put the fixture in as a new model version.
  */
 export async function seedDemoModel(
   stores: DocumentStores,
@@ -70,19 +119,21 @@ export async function seedDemoModel(
     return { seeded: false, scenarios: 0, intersections: 0, values: 0 };
   }
   const replaced = head.modelKey;
+  const stored = replaced === undefined ? undefined : await stores.blobs.get(replaced);
+  if (replaced !== undefined && stored === undefined) {
+    throw new Error(`the model document ${replaced} is missing`);
+  }
   const previous =
-    replaced === undefined
+    replaced === undefined || stored === undefined
       ? undefined
-      : (await new ModelCache(stores.blobs).get(head.version, replaced)).document;
+      : await decodeAnyDocument(replaced, stored, ATTRIBUTE_MODEL_POLICY);
   const user = options.user ?? 'seed';
   const directory = options.directory;
   const version = head.version + 1;
-  const document = {
-    ...modelDocumentFromCsv(directory, previous?.nextId),
-    modelVersion: version,
-  };
+  const document = { ...attributeDocumentFromCsv(directory, previous), modelVersion: version };
+  validateAttributeDocument(document);
   const modelKey = modelDocumentKey(`seed-${randomUUID()}`);
-  await stores.blobs.putIfAbsent(modelKey, await encodeDocument(document));
+  await stores.blobs.putIfAbsent(modelKey, await encodeAttributeDocument(document));
   const switched = await stores.log.switchModel({
     expectedHead: head.version,
     nextHead: { version, modelKey },
@@ -111,22 +162,30 @@ export async function seedDemoModel(
     models: services.models,
     scenarios: services.scenarios,
     machine: services.machine,
+    documents: services.attributeModels.documents,
+    attributeModel: services.attributeModels,
     spillDirectory: options.spillDirectory ?? tmpdir(),
   });
   const text = (file: string): Promise<string> => readFile(join(directory, file), 'utf8');
   let jobs = 0;
   const request = () => ({ jobId: `seed-${randomUUID()}-${String((jobs += 1))}`, user });
 
-  const members = await pipeline.importMembers(
-    {
-      levels: textSource('levels.csv', await text('levels.csv')),
-      members: textSource('members.csv', await text('members.csv')),
-    },
-    request(),
-  );
-  if (members.issues.length > 0) {
-    throw fail('members', members.issues);
+  for (const dimension of document.dimensions) {
+    if (dimension.kind !== 'standard') {
+      continue;
+    }
+    const file = `items_${dimension.code.toLowerCase()}.csv`;
+    const report = await importItemsFile(
+      services.attributeModels,
+      user,
+      dimension.code,
+      textSource(file, await text(file)),
+    );
+    if (report.issues.length > 0) {
+      throw fail(`${dimension.code} main items`, report.issues);
+    }
   }
+  await importValueLists(services.attributeModels, user, directory);
   let intersections = 0;
   let values = 0;
   for (const cube of document.cubes) {
@@ -153,40 +212,6 @@ export async function seedDemoModel(
       }
       values += report.stats['cellsCreated'] ?? 0;
     }
-  }
-
-  // A worksheet over the first cube, with its measures and the whole horizon.
-  const model = await new ModelCache(stores.blobs).get(
-    (await stores.log.modelHead()).version,
-    (await stores.log.modelHead()).modelKey as string,
-  );
-  const first = model.document.cubes[0];
-  if (first !== undefined) {
-    const time = model.document.dimensions.find((dimension) => dimension.kind === 'time');
-    const weeks = time?.members.ids.filter((_, at) => {
-      const id = time.members.ids[at] as string;
-      return !time.members.parentIds.includes(id);
-    });
-    await services.models.createWorksheet(user, {
-      name: SEED_WORKSHEET,
-      rowDimensionIds: [...first.dimensionIds],
-      slicerDimensionIds: [],
-      measureIds: model.document.measures
-        .filter((measure) => measure.cubeId === first.id)
-        .sort((a, b) => a.displayOrder - b.displayOrder)
-        .map((measure) => measure.id),
-      horizon: {
-        startPeriodId: weeks?.[0] as string,
-        endPeriodId: weeks?.[(weeks?.length ?? 1) - 1] as string,
-      },
-      defaultView: {
-        rowDepths: Object.fromEntries(first.dimensionIds.map((id) => [id, 1])),
-        timeDepth: 2,
-      },
-    });
-  }
-  if (options.attributes === true) {
-    await convertToAttributeModel(user, stores);
   }
   return {
     seeded: true,

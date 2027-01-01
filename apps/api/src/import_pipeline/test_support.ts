@@ -25,8 +25,17 @@ export const FIXTURE_DIRECTORY = fileURLToPath(
   new URL('../../../../tools/datagen/fixtures/small/', import.meta.url),
 );
 
+/**
+ * The datagen fixture writes the attribute format: a main items file per dimension. The tests of
+ * the tree model's members import (`levels.csv`, `members.csv`) read the tree files of the same
+ * fixture from here, a frozen copy that goes with the tree format (#260).
+ */
+const TREE_FIXTURE_DIRECTORY = fileURLToPath(new URL('./tree_fixture/', import.meta.url));
+const TREE_FILES = new Set(['levels.csv', 'members.csv']);
+
 export function fixtureText(file: string): string {
-  return readFileSync(join(FIXTURE_DIRECTORY, file), 'utf8');
+  const directory = TREE_FILES.has(file) ? TREE_FIXTURE_DIRECTORY : FIXTURE_DIRECTORY;
+  return readFileSync(join(directory, file), 'utf8');
 }
 
 /** The model document of the datagen fixture: see `modelDocumentFromCsv`. */

@@ -51,8 +51,6 @@ if (process.env['DEMANDPRO_SEED'] !== 'off') {
     directory:
       process.env['DEMANDPRO_SEED_DIR'] ??
       fileURLToPath(new URL('../../../tools/datagen/fixtures/small/', import.meta.url)),
-    // The worksheet page reads attribute-format models only (#232).
-    attributes: true,
   });
   console.log(
     summary.seeded
@@ -80,6 +78,7 @@ const app = buildApp(
             scenarios: services.scenarios,
             machine: services.machine,
             documents: services.attributeModels.documents,
+            attributeModel: services.attributeModels,
           }),
           attributeModel: services.attributeModels,
           store: importStore,
