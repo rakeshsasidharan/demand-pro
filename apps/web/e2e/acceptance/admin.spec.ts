@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './support/acceptance';
-import { seededFixture } from './support/fixture';
+import { seededFixture, type FixtureMember, type SeededFixture } from './support/fixture';
 import {
   cell,
   expectValue,
@@ -12,25 +12,51 @@ import {
 } from './support/worksheet';
 
 /**
- * An administrator builds a model from nothing through the admin pages: a dimension with its
- * members, a cube over it with intersections, a measure and a worksheet with a slicer. A
- * planner then plans in that worksheet. Every step goes through the real API.
+ * An administrator builds a model from nothing through the attribute admin pages: a Channel
+ * dimension with its main items and a Group attribute from a main items file, a cube over Product,
+ * Location and Channel with intersections, a measure and a worksheet whose rows group by
+ * attributes of all three dimensions. A planner then plans in that worksheet: rows expanded,
+ * partly collapsed and fully collapsed, an edit on one channel's row, and the roll-ups above it.
+ * Every step goes through the real API.
  */
 
 const WORKSHEET = 'Channel planning';
 const MEASURE = 'Channel plan';
-const CSV_HEADER = 'dimension_code,code,name,parent_code,depth,sort_order,attributes';
+const CUBE = 'Channel demand';
+
+/** The channels: code, name and the code of the group attribute value each one has. */
+const CHANNELS = [
+  { code: 'WEB', name: 'Web store', group: 'DIRECT' },
+  { code: 'STORES', name: 'Retail stores', group: 'DIRECT' },
+  { code: 'MARKET', name: 'Marketplace', group: 'PARTNER' },
+] as const;
 
 function csv(name: string, lines: readonly string[]) {
   return { name, mimeType: 'text/csv', buffer: Buffer.from(`${lines.join('\n')}\n`) };
 }
 
-/** Chooses the option of a native select whose text starts with `prefix`. */
-async function selectStartingWith(select: Locator, prefix: string): Promise<void> {
-  const option = select.locator('option').filter({ hasText: new RegExp(`^${prefix}`) });
-  const value = await option.first().getAttribute('value');
-  if (value === null) throw new Error(`No option starting with ${prefix}`);
-  await select.selectOption(value);
+/** The products and sites the cube holds: two of each, in different categories and regions. */
+interface Scope {
+  readonly products: readonly [FixtureMember, FixtureMember];
+  readonly sites: readonly [FixtureMember, FixtureMember];
+}
+
+function scopeOf(fixture: SeededFixture): Scope {
+  const categories = fixture.level('PRODUCT', 0);
+  const regions = fixture.level('LOCATION', 0);
+  const firstLeaf = (dimension: string, top: FixtureMember | undefined): FixtureMember => {
+    let member = top;
+    while (member !== undefined) {
+      const [child] = fixture.children(dimension, member.code);
+      if (child === undefined) return member;
+      member = child;
+    }
+    throw new Error(`The fixture has no ${dimension} member`);
+  };
+  return {
+    products: [firstLeaf('PRODUCT', categories[0]), firstLeaf('PRODUCT', categories[1])],
+    sites: [firstLeaf('LOCATION', regions[0]), firstLeaf('LOCATION', regions[1])],
+  };
 }
 
 async function createChannelDimension(page: Page): Promise<void> {
@@ -38,65 +64,67 @@ async function createChannelDimension(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'New dimension' }).click();
   const dialog = page.getByRole('dialog', { name: 'New dimension' });
   await dialog.getByRole('textbox', { name: 'Code' }).fill('CHANNEL');
-  await dialog.getByRole('textbox', { name: 'Name' }).fill('Channel');
-  await dialog.getByRole('textbox', { name: 'Level 1' }).fill('Group');
-  await dialog.getByRole('button', { name: 'Add level' }).click();
-  await dialog.getByRole('textbox', { name: 'Level 2' }).fill('Channel');
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Channel');
+  await dialog.getByRole('textbox', { name: 'Main item name' }).fill('Channel');
   await dialog.getByRole('button', { name: 'Create dimension' }).click();
   await expect(page.getByRole('heading', { name: 'Channel', level: 1 })).toBeVisible();
-  await expect(page.getByText('2 levels · 0 members')).toBeVisible();
+  await expect(page.getByText('0 attributes · 0 main items')).toBeVisible();
 
-  // The group through the member editor…
-  await page.getByRole('tab', { name: 'Members' }).click();
-  await page.getByRole('button', { name: 'Add member' }).first().click();
-  const member = page.getByRole('dialog', { name: 'New Group' });
-  await member.getByRole('textbox', { name: 'Member code' }).fill('DIRECT');
-  await member.getByRole('textbox', { name: 'Member name' }).fill('Direct');
-  await member.getByRole('button', { name: 'Create member' }).click();
-  await expect(member).toBeHidden();
-  await expect(page.getByText('2 levels · 1 member')).toBeVisible();
-
-  // …and its channels from a CSV file.
+  // The channels and their group, from a main items file: the file adds the Group attribute.
   await page.getByRole('tab', { name: 'Import' }).click();
   await page
-    .getByLabel('Members CSV file')
+    .getByLabel('Main items CSV file')
     .setInputFiles(
       csv('channels.csv', [
-        CSV_HEADER,
-        'CHANNEL,WEB,Web store,DIRECT,1,1,',
-        'CHANNEL,STORES,Retail stores,DIRECT,1,2,',
+        'code,name,GROUP',
+        ...CHANNELS.map((channel) => `${channel.code},${channel.name},${channel.group}`),
       ]),
     );
   await page.getByRole('button', { name: 'Upload and import' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Import completed' })).toBeVisible();
-  await expect(page.getByText(/Members created: 2/)).toBeVisible();
-  await expect(page.getByText('2 levels · 3 members')).toBeVisible();
+  await expect(page.getByText('1 attribute · 3 main items')).toBeVisible();
 }
 
-async function createCube(page: Page, products: readonly string[]): Promise<void> {
+/** Ticks one member in a picker of the Add intersections dialog, by its code. */
+async function pick(dialog: Locator, dimension: string, code: string): Promise<void> {
+  await dialog.getByRole('searchbox', { name: `Search ${dimension}` }).fill(code);
+  await dialog.getByRole('checkbox', { name: new RegExp(`${code}$`) }).check();
+}
+
+async function createCube(page: Page, scope: Scope): Promise<void> {
   await page.goto('/admin/cubes');
   await page.getByRole('button', { name: 'New cube' }).click();
   const dialog = page.getByRole('dialog', { name: 'New cube' });
   await dialog.getByRole('textbox', { name: 'Cube code' }).fill('CHANNEL_DEMAND');
-  await dialog.getByRole('textbox', { name: 'Cube name' }).fill('Channel demand');
+  await dialog.getByRole('textbox', { name: 'Cube name' }).fill(CUBE);
   await dialog.getByRole('checkbox', { name: 'Product' }).check();
+  await dialog.getByRole('checkbox', { name: 'Location' }).check();
   await dialog.getByRole('checkbox', { name: 'Channel' }).check();
   await dialog.getByRole('button', { name: 'Create cube' }).click();
-  await expect(page.getByRole('heading', { name: 'Channel demand', level: 1 })).toBeVisible();
-  await expect(page.getByText('Product × Channel × Time')).toBeVisible();
+  await expect(page.getByRole('heading', { name: CUBE, level: 1 })).toBeVisible();
+  await expect(page.getByText('Product × Location × Channel × Time')).toBeVisible();
 
-  const rows = products.flatMap((product) => [`${product},WEB`, `${product},STORES`]);
-  await page
-    .getByLabel('Intersections CSV file')
-    .setInputFiles(csv('intersections.csv', ['PRODUCT,CHANNEL', ...rows]));
-  await page.getByRole('button', { name: 'Upload and import' }).first().click();
-  await expect(page.getByText(`${String(rows.length)} intersections`)).toBeVisible();
+  // Every product in every site and channel: the intersections the cube can hold values for.
+  await page.getByRole('button', { name: 'Add intersections' }).first().click();
+  const picker = page.getByRole('dialog', { name: 'Add intersections' });
+  for (const product of scope.products) await pick(picker, 'Product', product.code);
+  for (const site of scope.sites) await pick(picker, 'Location', site.code);
+  for (const channel of CHANNELS) await pick(picker, 'Channel', channel.code);
+  const combinations = scope.products.length * scope.sites.length * CHANNELS.length;
+  await expect(picker.getByRole('status', { name: 'Combination count' })).toContainText(
+    `${String(combinations)} combinations`,
+  );
+  await picker.getByRole('button', { name: 'Review and generate' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Create intersections' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Intersections added' })).toContainText(
+    `Created ${String(combinations)} intersections`,
+  );
 }
 
 async function createMeasure(page: Page): Promise<void> {
   await page.goto('/admin/measures/new');
   const form = page.getByRole('form', { name: 'Measure definition' });
-  await form.getByRole('combobox', { name: 'Cube' }).selectOption({ label: 'Channel demand' });
+  await form.getByRole('combobox', { name: 'Cube' }).selectOption({ label: CUBE });
   await form.getByRole('textbox', { name: 'Measure code' }).fill('CHANNEL_PLAN');
   await form.getByRole('textbox', { name: 'Measure name' }).fill(MEASURE);
   await expect(form.getByRole('combobox', { name: 'Default rule' })).toHaveValue('sum');
@@ -107,87 +135,139 @@ async function createMeasure(page: Page): Promise<void> {
   await expect(page.getByRole('link', { name: MEASURE, exact: true })).toBeVisible();
 }
 
+/** Adds a row attribute from the Rows card: the attribute is found by its dimension and name. */
+async function addRow(page: Page, dimension: string, attribute: string): Promise<void> {
+  await page.getByRole('button', { name: 'Add row attribute' }).click();
+  const list = page.getByRole('dialog').or(page.locator('[cmdk-root]'));
+  await list.getByPlaceholder('Search attributes').fill(`${dimension} ${attribute}`);
+  await list
+    .getByRole('option', { name: new RegExp(`^${attribute}`) })
+    .first()
+    .click();
+}
+
 async function createWorksheet(page: Page): Promise<void> {
   await page.goto('/admin/worksheets/new');
   const form = page.getByRole('form', { name: 'Worksheet definition' });
   await form.getByRole('textbox', { name: 'Worksheet name' }).fill(WORKSHEET);
-  await form
-    .getByRole('group', { name: /^Row dimensions/ })
-    .getByRole('checkbox', { name: 'Product' })
-    .check();
-  await form
-    .getByRole('group', { name: /^Slicers/ })
-    .getByRole('checkbox', { name: 'Channel' })
-    .check();
   await form.getByRole('checkbox', { name: MEASURE }).check();
+  // Rows group by an attribute of each of the three dimensions, outermost first.
+  await addRow(page, 'Product', 'Category');
+  await addRow(page, 'Location', 'Region');
+  await addRow(page, 'Channel', 'GROUP');
+  await addRow(page, 'Channel', 'Channel');
+  const rows = page.getByRole('list', { name: 'Row attributes, outermost first' });
+  await expect(rows.getByRole('listitem')).toHaveCount(4);
   await form.getByRole('combobox', { name: 'Pick periods by' }).selectOption({ label: 'Month' });
-  await selectStartingWith(form.getByRole('combobox', { name: 'First period' }), 'Jan 2026');
-  await selectStartingWith(form.getByRole('combobox', { name: 'Last period' }), 'Jun 2026');
+  const first = form.getByRole('combobox', { name: 'First period' });
+  const last = form.getByRole('combobox', { name: 'Last period' });
+  await first.selectOption({ label: await optionLabel(first, 'Jan 2026') });
+  await last.selectOption({ label: await optionLabel(last, 'Jun 2026') });
   await page.getByRole('button', { name: 'Save worksheet' }).click();
   await expect(page).toHaveURL(/\/admin\/worksheets(\/\d+)?$/);
   await page.goto('/admin/worksheets');
   await expect(page.getByRole('link', { name: WORKSHEET, exact: true })).toBeVisible();
 }
 
-test('an admin builds a dimension, cube, measure and worksheet, and a planner plans in it', async ({
+/** The full text of the option of a native select that starts with `prefix`. */
+async function optionLabel(select: Locator, prefix: string): Promise<string> {
+  const labels = await select.locator('option').allTextContents();
+  const found = labels.find((label) => label.startsWith(prefix));
+  if (found === undefined) throw new Error(`No option starting with ${prefix}`);
+  return found;
+}
+
+/** The attribute of the group of a channel, as its value shows in a row (its code). */
+const GROUP_OF = Object.fromEntries(CHANNELS.map((channel) => [channel.name, channel.group]));
+
+test.describe.configure({ mode: 'serial' });
+
+test('an admin builds a dimension, cube, measure and worksheet on attribute dimensions', async ({
   page,
 }, testInfo) => {
-  // The seed is in the attribute format (#232), and these steps drive the tree-format admin
-  // pages and a slicer, which D28 removes. This flow moves to the attribute admin pages of #233
-  // in #262.
-  test.fixme(true, 'Moves to the attribute admin pages in #262');
   test.slow();
-  const products = seededFixture(testInfo).level('PRODUCT', 3).slice(0, 2);
-  const [product] = products;
-  if (product === undefined) throw new Error('The fixture has no products');
-
+  const scope = scopeOf(seededFixture(testInfo));
   await createChannelDimension(page);
-  await createCube(
-    page,
-    products.map((p) => p.code),
-  );
+  await createCube(page, scope);
   await createMeasure(page);
   await createWorksheet(page);
+});
 
-  // A planner opens it: rows are products, the channel is a slicer, the horizon is H1 2026.
+test('a planner groups rows by Product, Location and Channel and plans one channel', async ({
+  page,
+}, testInfo) => {
+  test.slow();
+  const fixture = seededFixture(testInfo);
+  const scope = scopeOf(fixture);
+  const [product, otherProduct] = scope.products;
+  const [site] = scope.sites;
+  const category = fixture.ancestors('PRODUCT', product.code)[0]?.name ?? '';
+  const otherCategory = fixture.ancestors('PRODUCT', otherProduct.code)[0]?.name ?? '';
+  const region = fixture.ancestors('LOCATION', site.code)[0]?.name ?? '';
+  const [web, stores] = CHANNELS;
+  const plan = (path: readonly string[], period: string) => cell(page, MEASURE, path, period);
+  const channelPath = (channel: (typeof CHANNELS)[number]) => [
+    category,
+    region,
+    GROUP_OF[channel.name] ?? '',
+    channel.name,
+  ];
+
   await openWorksheet(page, WORKSHEET);
-  const slicer = page.getByRole('combobox', { name: 'Channel', exact: true });
-  await expect(slicer).toHaveText(/^All/);
-  await setDepth(page, 'Row', 'Product');
   await setDepth(page, 'Time', 'Month');
-  const plan = (member: string, period: string) => cell(page, MEASURE, [member], period);
-  const january = await reveal(plan(product.name, 'Jan 2026'));
-  expect(await valueOf(january)).toBeNull();
+  // Expanded: a row for every channel of every group of every region of every category.
+  await setDepth(page, 'Row', 'Channel');
+  for (const channel of CHANNELS) {
+    const january = await reveal(plan(channelPath(channel), 'Jan 2026'));
+    expect(await valueOf(january)).toBeNull();
+  }
 
-  // Plan for one channel: the new measure has no values yet, so the month spreads equally.
-  await slicer.click();
-  await page.getByRole('option', { name: /^Web store/ }).click();
-  await expect(slicer).toHaveText(/Web store/);
-  const webJanuary = await reveal(plan(product.name, 'Jan 2026'));
-  await webJanuary.click();
-  await page.keyboard.press('Enter');
-  await page.keyboard.type('400');
-  await page.keyboard.press('Enter');
-  const confirmation = page.getByRole('dialog').filter({ hasText: 'Spread' });
-  await expect(confirmation).toContainText(/Spread 400 across [\d,]+ leaf cells/);
-  await confirmation.getByRole('button', { name: 'Apply' }).click();
-  await expectValue(plan(product.name, 'Jan 2026'), 400);
+  // Plan for one channel: the measure has no values yet, so the month spreads equally.
+  const edit = async (channel: (typeof CHANNELS)[number], value: number) => {
+    const target = await reveal(plan(channelPath(channel), 'Jan 2026'));
+    await target.click();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(String(value));
+    await page.keyboard.press('Enter');
+    const confirmation = page.getByRole('dialog').filter({ hasText: 'Spread' });
+    await expect(confirmation).toContainText(
+      new RegExp(`Spread ${String(value)} across [\\d,]+ leaf cells`),
+    );
+    await confirmation.getByRole('button', { name: 'Apply' }).click();
+    await expectValue(plan(channelPath(channel), 'Jan 2026'), value);
+  };
+  await edit(web, 400);
+  await edit(stores, 100);
 
-  // A slicer change shows the other channel's numbers, and All adds them up.
-  await slicer.click();
-  await page.getByRole('option', { name: /^Retail stores/ }).click();
-  await expect(slicer).toHaveText(/Retail stores/);
-  expect(await valueOf(await reveal(plan(product.name, 'Jan 2026')))).toBeNull();
-  await slicer.click();
-  await page.getByRole('option', { name: /^All/ }).click();
-  await expectValue(await reveal(plan(product.name, 'Jan 2026')), 400);
+  // The group row above them adds the two channels up; the other group has no plan.
+  await setDepth(page, 'Row', 'GROUP');
+  const direct = [category, region, web.group];
+  await expectValue(await reveal(plan(direct, 'Jan 2026')), 500);
+  expect(await valueOf(await reveal(plan([category, region, 'PARTNER'], 'Jan 2026')))).toBeNull();
 
-  // The plan is stored: a fresh load of the web channel shows it.
+  // Partly collapsed: one category folds back over its regions and keeps its total.
+  await setDepth(page, 'Row', 'Channel');
+  await (
+    await reveal(page.getByRole('button', { name: `Collapse ${otherCategory}`, exact: true }))
+  ).click();
+  await expect(
+    grid(page).getByRole('rowheader', {
+      name: new RegExp(`^${otherCategory}, Product Category, collapsed`),
+    }),
+  ).toBeVisible();
+  await expectValue(await reveal(plan(channelPath(web), 'Jan 2026')), 400);
+
+  // Fully collapsed: the category and the All row carry the same 500.
+  await setDepth(page, 'Row', 'Category');
+  await expectValue(await reveal(plan([category], 'Jan 2026')), 500);
+  await setDepth(page, 'Row', 'All');
+  await expectValue(plan(['All'], 'Jan 2026'), 500);
+
+  // The plan is stored: a fresh load shows it.
   await page.reload();
   await expect(grid(page)).toBeVisible();
-  await slicer.click();
-  await page.getByRole('option', { name: /^Web store/ }).click();
-  await setDepth(page, 'Row', 'Product');
   await setDepth(page, 'Time', 'Month');
-  await expectValue(await reveal(plan(product.name, 'Jan 2026')), 400);
+  await setDepth(page, 'Row', 'Channel');
+  await expectValue(await reveal(plan(channelPath(web), 'Jan 2026')), 400);
+  await expectValue(await reveal(plan(channelPath(stores), 'Jan 2026')), 100);
 });

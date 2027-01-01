@@ -82,6 +82,19 @@ const numberFormat = {
   nullDisplay: '—',
 };
 
+/**
+ * Six more Product attributes for the ten-attribute worksheet: each item's value is its position
+ * modulo the number of values, so the groups nest without forming a tree.
+ */
+const EXTRA_ATTRIBUTES = [
+  { id: 'a-family', code: 'FAMILY', name: 'Family', values: 4 },
+  { id: 'a-line', code: 'LINE', name: 'Line', values: 6 },
+  { id: 'a-brand', code: 'BRAND', name: 'Brand', values: 8 },
+  { id: 'a-segment', code: 'SEGMENT', name: 'Segment', values: 5 },
+  { id: 'a-pack', code: 'PACK', name: 'Pack', values: 3 },
+  { id: 'a-tier', code: 'TIER', name: 'Tier', values: 2 },
+] as const;
+
 export const LARGE_MODEL = {
   format: 2,
   modelVersion: 1,
@@ -95,6 +108,12 @@ export const LARGE_MODEL = {
       mainItem: { attributeId: 'a-item', name: 'Item' },
       attributes: [
         { id: 'a-category', dimensionId: 'product', code: 'CATEGORY', name: 'Category' },
+        ...EXTRA_ATTRIBUTES.map((attribute) => ({
+          id: attribute.id,
+          dimensionId: 'product',
+          code: attribute.code,
+          name: attribute.name,
+        })),
       ],
     },
     {
@@ -122,6 +141,7 @@ export const LARGE_MODEL = {
       name: 'Regional demand',
       dimensionIds: ['product', 'location', 'channel'],
     },
+    { id: 'wide', code: 'WIDE', name: 'Wide demand', dimensionIds: ['product', 'location'] },
   ],
   measures: [
     {
@@ -145,6 +165,28 @@ export const LARGE_MODEL = {
       editable: false,
       spreadFallback: 'equal',
       numberFormat: { ...numberFormat, decimals: 2, prefix: '$' },
+    },
+    {
+      id: 'w-units',
+      code: 'W-UNITS',
+      name: 'Wide units',
+      cubeId: 'wide',
+      displayOrder: 4,
+      aggregation: { default: 'sum' },
+      editable: true,
+      spreadFallback: 'equal',
+      numberFormat,
+    },
+    {
+      id: 'w-forecast',
+      code: 'W-FORECAST',
+      name: 'Wide forecast',
+      cubeId: 'wide',
+      displayOrder: 5,
+      aggregation: { default: 'sum' },
+      editable: true,
+      spreadFallback: 'equal',
+      numberFormat,
     },
     {
       id: 'r-units',
@@ -190,6 +232,21 @@ export const LARGE_MEMBERS: Record<string, unknown> = {
           sortOrder: categoryIds.map((_id, c) => c),
         },
       },
+      ...EXTRA_ATTRIBUTES.map((attribute) => {
+        const ids = Array.from({ length: attribute.values }, (_v, v) => `${attribute.id}-${v + 1}`);
+        return {
+          id: attribute.id,
+          code: attribute.code,
+          name: attribute.name,
+          valueIndex: int32Base64(items.map((_item, at) => at % attribute.values)),
+          values: {
+            ids,
+            codes: ids.map((id) => id.toUpperCase()),
+            descriptions: ids.map((_id, v) => `${attribute.name} ${v + 1}`),
+            sortOrder: ids.map((_id, v) => v),
+          },
+        };
+      }),
     ],
   },
   time: { modelVersion: 1, dimensionId: 'time', members: compact(timeRows) },
@@ -327,5 +384,47 @@ export const REGIONAL_INTERSECTIONS = {
     stride: 3,
     count: regionalPositions.length / 3,
     data: int32Base64(regionalPositions),
+  },
+};
+
+/**
+ * A worksheet at the budgets' shape (tech spec §12): ten row attributes from two dimensions, eight
+ * of Product (Category, six more, then the item) and two of Location (Region, Site), over 2,000
+ * items at 4 sites, so fully expanded it has tens of thousands of rows.
+ */
+export const TEN_ATTRIBUTE_WORKSHEET = {
+  id: '33',
+  name: 'Ten attribute plan',
+  rows: [
+    { dimensionId: 'product', attributeId: 'a-category' },
+    ...EXTRA_ATTRIBUTES.map((attribute) => ({
+      dimensionId: 'product',
+      attributeId: attribute.id,
+    })),
+    { dimensionId: 'product', attributeId: 'a-item' },
+    { dimensionId: 'location', attributeId: 'a-region' },
+    { dimensionId: 'location', attributeId: 'a-site' },
+  ],
+  measureIds: ['w-units', 'w-forecast'],
+  horizon: { startPeriodId: 'q-2024-1', endPeriodId: 'q-2027-4' },
+  defaultView: { rowDepth: 2, timeDepth: 1 },
+  hideNonDimensionedMeasures: false,
+};
+
+const widePositions: number[] = [];
+for (let item = 0; item < leaves; item += 1) {
+  for (let site = 0; site < SITES.length; site += 1) {
+    widePositions.push(item, site);
+  }
+}
+
+export const WIDE_INTERSECTIONS = {
+  modelVersion: 1,
+  cubeId: 'wide',
+  dimensionIds: ['product', 'location'],
+  intersections: {
+    stride: 2,
+    count: widePositions.length / 2,
+    data: int32Base64(widePositions),
   },
 };

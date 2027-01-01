@@ -725,7 +725,7 @@ describe('cube detail on the attribute model', () => {
     );
     const { calls } = renderApp({
       route: '/admin/cubes/6',
-      routes: { ...READS_CUBE, 'POST /api/admin/cubes/6/intersections::generate': generate },
+      routes: { ...READS_CUBE, 'POST /api/admin/cubes/6/intersections:generate': generate },
     });
     const add = await screen.findByRole('button', { name: 'Add intersections' });
     await waitFor(() => expect(add).toBeEnabled());
@@ -738,7 +738,7 @@ describe('cube detail on the attribute model', () => {
     const confirm = await screen.findByRole('alertdialog');
     await user.click(within(confirm).getByRole('button', { name: 'Create intersections' }));
     await waitFor(() => expect(generate).toHaveBeenCalled());
-    const [selection] = bodyOf(calls, 'POST /api/admin/cubes/6/intersections::generate')
+    const [selection] = bodyOf(calls, 'POST /api/admin/cubes/6/intersections:generate')
       .selections as string[][];
     expect([...(selection ?? [])].sort()).toEqual(['101', '102', '103']);
   });

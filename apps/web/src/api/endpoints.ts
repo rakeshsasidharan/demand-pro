@@ -255,7 +255,7 @@ export function createEndpoints(client: ApiClient) {
       /** `POST /admin/cubes/:id/intersections:generate` (§8.1). */
       generateIntersections: (id: string, body: GenerateIntersections) =>
         client.postJson(
-          `/api/admin/cubes/${encodeURIComponent(id)}/intersections::generate`,
+          `/api/admin/cubes/${encodeURIComponent(id)}/intersections:generate`,
           body,
           GenerateResultSchema,
         ),

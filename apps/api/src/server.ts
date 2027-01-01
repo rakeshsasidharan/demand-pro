@@ -9,6 +9,7 @@ import { LocalDiskObjectStore } from './import_jobs/object_store';
 import { ImportJobRunner } from './import_pipeline/import_job_runner';
 import { ImportPipeline } from './import_pipeline/import_pipeline';
 import { createDocumentServices } from './document_app';
+import { LocalAuditProjection } from './local_projection';
 import { localStoresConfig, openLocalStores } from './local_stores';
 import { seedDemoModel } from './seed/seed_model';
 
@@ -88,6 +89,18 @@ const app = buildApp(
     },
   },
 );
+
+// There is no table stream here to feed the audit projection of design §5.6, so the server
+// projects the edits it commits itself: the history of a cell answers as it does in AWS.
+const projection = new LocalAuditProjection({
+  log: stores.log,
+  blobs: stores.blobs,
+  audit: stores.audit,
+  documents: services.attributeModels.documents,
+  onError: (error) => app.log.error(error, 'the local audit projection failed'),
+});
+await projection.start();
+app.addHook('onClose', () => projection.stop());
 
 // Local development signs in a fixed dev user (AUTH_MODE=dev, refused in production). The same
 // auth handler the Lambda runs serves /auth/*, and Vite proxies /api and /auth here.
