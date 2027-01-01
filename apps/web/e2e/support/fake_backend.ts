@@ -4,6 +4,8 @@ import {
   LARGE_MEMBERS,
   LARGE_MODEL,
   LARGE_WORKSHEET,
+  TEN_ATTRIBUTE_WORKSHEET,
+  WIDE_INTERSECTIONS,
   REGIONAL_INTERSECTIONS,
   THREE_DIMENSION_WORKSHEET,
   TWO_DIMENSION_WORKSHEET,
@@ -116,6 +118,9 @@ export function respond(request: FakeRequest, scenario: Scenario, body?: unknown
   if (method === 'GET' && pathname === '/api/worksheets/30') {
     return ok(LARGE_WORKSHEET);
   }
+  if (method === 'GET' && pathname === '/api/worksheets/33') {
+    return ok(TEN_ATTRIBUTE_WORKSHEET);
+  }
   if (method === 'GET' && pathname === '/api/worksheets/31') {
     return ok(TWO_DIMENSION_WORKSHEET);
   }
@@ -131,6 +136,9 @@ export function respond(request: FakeRequest, scenario: Scenario, body?: unknown
   }
   if (method === 'GET' && pathname === '/api/cubes/demand/intersections') {
     return ok(LARGE_INTERSECTIONS);
+  }
+  if (method === 'GET' && pathname === '/api/cubes/wide/intersections') {
+    return ok(WIDE_INTERSECTIONS);
   }
   if (method === 'GET' && pathname === '/api/cubes/regional/intersections') {
     return ok(REGIONAL_INTERSECTIONS);

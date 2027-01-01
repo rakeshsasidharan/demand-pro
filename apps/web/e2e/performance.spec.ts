@@ -4,13 +4,14 @@ import { expect, openShell, setSidebarCookie, test } from './support/test';
 
 /**
  * Client performance budgets of tech spec §12, measured in Chromium against the production
- * build and the large fake worksheet (about 4,000 rows × 16 quarters × 2 measures): load to
+ * build and the large fake worksheet (10 row attributes from 2 dimensions, about 30,000 rows fully
+ * expanded × 16 quarters × 2 measures): load to
  * interactive, expand/collapse to repaint, and the longest task while scrolling. Results go to
  * bench-results/ for `pnpm --filter @demandpro/bench report`. Run with `pnpm e2e:bench`; the
  * per-PR e2e run skips them, because timings on shared runners are too noisy to gate a merge.
  */
 const enabled = process.env['DEMANDPRO_BENCH'] === '1';
-const GRID = '/worksheets/30';
+const GRID = '/worksheets/33';
 const SAMPLES = 7;
 
 test.skip(!enabled, 'Performance budgets only run with DEMANDPRO_BENCH=1 (the nightly job).');
@@ -28,7 +29,8 @@ function median(samples: number[]): number {
   return sorted[Math.floor(sorted.length / 2)] as number;
 }
 
-const NOTE = 'large fake worksheet (about 4,000 rows × 16 quarters × 2 measures)';
+const NOTE =
+  'large fake worksheet (10 row attributes from 2 dimensions, 2,000 items at 4 sites, about 30,000 rows fully expanded × 16 quarters × 2 measures)';
 
 test('loads to interactive within the budget', async ({ page }) => {
   await setSidebarCookie(page, false);

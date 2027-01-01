@@ -1594,11 +1594,14 @@ grouping (#225).
 | Scrolling | No long task > 50 ms in a 10 s trace |
 | Lambda cold start, including model document, base load and catch-up, at scale target | ≤ 5 s |
 | First request after idle | ≤ 5 s, as for any cold start. About 2 s is expected: Lambda init (about 0.6 s), the model document (about 25 ms to fetch, a few ms to load) and one scenario's base (about 1.5 s at the target), measured in SP §18.2. Nothing pauses, so nothing resumes. The "Loading" screen covers the wait. |
-| Model change, edits held while it runs | 0.2–0.3 s expected for a typical admin change (SP §13.4). A crashed change releases the scenarios after the 30 s freeze lease. |
+| Model change, edits held while it runs | ≤ 0.3 s for a typical admin change (SP §13.4), measured on 50k main items × 10 attributes. A crashed change releases the scenarios after the 30 s freeze lease. |
 
 All other budgets are for **warm** requests.
 
-The results go in `design/benchmark-report.md`.
+The results go in `design/benchmark-report.md`. Every budget is measured on the attribute
+model at this scale (`*.benchmark.test.ts` in `apps/api` and `packages/hierarchy`,
+`apps/web/e2e/performance.spec.ts`); the server figures use the in-memory stores, so
+the S3 and DynamoDB round trips come on top.
 
 ---
 
@@ -1614,9 +1617,9 @@ The results go in `design/benchmark-report.md`.
 | Model document | `validateDocument` and `validateTransition` (every rule of SP §14.1 and §4.3, including one value per attribute, `-` values and fixed codes, with the errors the API returns), the tree-to-attribute conversion (§4.6: merged names, the code rule and its collisions, ragged leaves, free-form attributes, worksheets and depths, `legacyScopes`, values and holds unchanged), the value-count index against a recount of the values, model changes and scenario copy, rebase | Vitest + fast-check |
 | Spread | Edits on grouped rows (any attribute, any depth) spreading only to the main items in the group, proportional, equal fallback, reject fallback, locked leaves (sum vs non-sum), mixed sign, rounding sums exactly, validation, size cap, ordered batches, conflict | Vitest + fast-check |
 | Component | Toolbar, tree cell, formatting, states, edit popover, admin forms, controller with fake adapter | Vitest + RTL |
-| API integration | Every endpoint on the **in-memory stores**. Aggregates are checked against a brute-force sum over the leaf values. Spreads commit exactly. D16 blocks. Import of the main items file (new values and attributes, `-` for blanks, D29 moves). History on grouped rows with the whole edit and the row's share (D30). Model-version flow. | Vitest |
+| API integration | Every endpoint on the **in-memory stores**. Aggregates are checked against a brute-force sum over the leaf values. Spreads commit exactly. D16 blocks. Import of the main items file (new values and attributes, `-` for blanks, D29 moves). History on grouped rows with the whole edit and the row's share (D30). Model-version flow. The conversion of a tree model (§4.6): every former category row (`legacyScopes`) and every edited leaf answer the same on row paths. | Vitest |
 | Store contract | One suite per interface (`LogStore`, the audit and job stores, `BlobStore`) runs against the in-memory implementation, which is the model in the property tests, and against the DynamoDB adapter on DynamoDB Local. The same suite ties the memory stores to the real ones. | Vitest + Testcontainers |
-| E2E | PS Scenarios A–E with the generic model, rows grouped by attributes of two and three dimensions (expanded, partly collapsed and fully collapsed), aggregate edit with spread and roll-up refresh on a grouped row, paste, filter banner, search reveal, admin creates a dimension, cube, measure and worksheet and then plans in it, error/retry. The real API runs on DynamoDB Local and local-disk blobs, seeded with a datagen fixture into a table of its own per run, under a production build of the app (`apps/web/e2e/acceptance`). | Playwright |
+| E2E | PS Scenarios A–E with the generic model, rows grouped by attributes of two and three dimensions (expanded, partly collapsed and fully collapsed), aggregate edit with spread and roll-up refresh on a grouped row, paste, filter banner, search reveal, an import that moves a product to another value (D29) moving the totals of both, history of a grouped row through the API, admin creates a dimension with a main items file, a cube, a measure and a worksheet and then plans in it, error/retry. The real API runs on DynamoDB Local and local-disk blobs, seeded with a datagen fixture into a table of its own per run (the audit projection runs in the local server, so history works), under a production build of the app (`apps/web/e2e/acceptance`). | Playwright |
 
 **Docker is needed only for the store contract tests and the E2E acceptance
 suite**, which both use DynamoDB Local. A service test must use the memory

@@ -23,6 +23,11 @@ export interface SeededFixture {
   ancestors(dimension: string, code: string): readonly FixtureMember[];
   /** How many intersections (member combinations that hold values) a cube has. */
   intersections(cube: string): number;
+  /**
+   * A cube's intersections: the dimension codes of its columns and, per intersection, the code of
+   * its leaf member in each of them.
+   */
+  intersectionRows(cube: string): { dimensions: string[]; rows: string[][] };
 }
 
 /** Splits one CSV line (RFC 4180 quoting, no line breaks inside a field). */
@@ -163,6 +168,13 @@ export function seededFixture(testInfo: TestInfo): SeededFixture {
         .split(/\r?\n/)
         .filter((line) => line.trim() !== '');
       return Math.max(0, rows.length - 1);
+    },
+    intersectionRows: (cube) => {
+      const file = join(directory, `intersections_${cube.toLowerCase()}.csv`);
+      const [header = '', ...rows] = readFileSync(file, 'utf8')
+        .split(/\r?\n/)
+        .filter((line) => line.trim() !== '');
+      return { dimensions: header.split(','), rows: rows.map((row) => row.split(',')) };
     },
     level: (dimension, depth) => displayOrder(dimension).filter((m) => m.depth === depth),
     children: (dimension, code) => sorted(dimension, code),

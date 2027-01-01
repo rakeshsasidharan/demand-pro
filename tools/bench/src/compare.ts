@@ -23,8 +23,9 @@ export type Baseline = Readonly<Record<string, number>>;
 export function evaluate(
   results: ReadonlyMap<string, BenchResult>,
   baseline: Baseline = {},
+  budgets: readonly Budget[] = BUDGETS,
 ): Finding[] {
-  return BUDGETS.map((budget): Finding => {
+  return budgets.map((budget): Finding => {
     const result = results.get(budget.id);
     const previous = baseline[budget.id];
     if (result === undefined) {

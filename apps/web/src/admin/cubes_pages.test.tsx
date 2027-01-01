@@ -538,7 +538,7 @@ describe('add intersections', () => {
       json({ data: { combinations: 2, created: 1, alreadyExisting: 1 }, modelVersion: 5 }),
     );
     const { user, dialog, calls } = await open({
-      'POST /api/admin/cubes/5/intersections::generate': generate,
+      'POST /api/admin/cubes/5/intersections:generate': generate,
     });
     await user.click(within(group(dialog, 'Product')).getByLabelText(/Hammer/));
     await user.click(within(group(dialog, 'Product')).getByLabelText(/Saw/));
@@ -552,7 +552,7 @@ describe('add intersections', () => {
     expect(
       await screen.findByText(/Created 1 intersections; 1 already existed/),
     ).toBeInTheDocument();
-    expect(bodyOf(calls, 'POST /api/admin/cubes/5/intersections::generate')).toEqual({
+    expect(bodyOf(calls, 'POST /api/admin/cubes/5/intersections:generate')).toEqual({
       selections: [['12', '13'], ['22']],
     });
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
@@ -603,7 +603,7 @@ describe('add intersections', () => {
 
   it('shows the server message in the confirmation when generation fails', async () => {
     const { user, dialog } = await open({
-      'POST /api/admin/cubes/5/intersections::generate': errorResponse(
+      'POST /api/admin/cubes/5/intersections:generate': errorResponse(
         400,
         'validation_failed',
         'Too many combinations',

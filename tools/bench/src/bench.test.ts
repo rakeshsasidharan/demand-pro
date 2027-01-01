@@ -100,16 +100,28 @@ describe('evaluate', () => {
   });
 
   it('separates not measured from not measurable', () => {
-    const findings = evaluate(new Map());
+    const unmeasurable = {
+      id: 'deployed_only',
+      label: 'A budget that only exists in a deployed environment',
+      limit: 1000,
+      unit: 'ms',
+      source: 'server',
+      notMeasurable: 'Needs a deployed environment.',
+    } as const;
+    const findings = evaluate(new Map(), {}, [...BUDGETS, unmeasurable]);
     expect(findings.find((f) => f.budget.id === 'leaf_edit_p95')?.verdict).toBe('not_measured');
-    expect(findings.find((f) => f.budget.id === 'idle_resume')?.verdict).toBe('not_measurable');
+    expect(findings.find((f) => f.budget.id === 'deployed_only')?.verdict).toBe('not_measurable');
+  });
+
+  it('measures every budget of tech spec section 12 in CI', () => {
+    expect(BUDGETS.filter((budget) => budget.notMeasurable !== undefined)).toEqual([]);
   });
 
   it('fails the job on budget or regression, and on gaps only when all are required', () => {
     const findings = evaluate(at('leaf_edit_p95', 301));
     expect(failures(findings, false).map((f) => f.budget.id)).toEqual(['leaf_edit_p95']);
     const gaps = failures(evaluate(at('leaf_edit_p95', 10)), true).map((f) => f.budget.id);
-    expect(gaps).not.toContain('idle_resume');
+    expect(gaps).toContain('idle_resume');
     expect(gaps).toContain('cold_start');
     expect(failures(evaluate(at('leaf_edit_p95', 10)), false)).toEqual([]);
   });
@@ -120,8 +132,20 @@ describe('renderReport', () => {
     const path = tempFile();
     recordResult('leaf_edit_p95', 80, 'a | b', path);
     recordResult('cold_start', 6000, 'slow', path);
-    const report = renderReport(evaluate(readResults(path), { leaf_edit_p95: 70 }), '2026-12-18');
-    for (const budget of BUDGETS) {
+    const unmeasurable = {
+      id: 'deployed_only',
+      label: 'A budget that only exists in a deployed environment',
+      limit: 1000,
+      unit: 'ms',
+      source: 'server',
+      notMeasurable: 'Needs a deployed environment.',
+    } as const;
+    const budgets = [...BUDGETS, unmeasurable];
+    const report = renderReport(
+      evaluate(readResults(path), { leaf_edit_p95: 70 }, budgets),
+      '2026-12-18',
+    );
+    for (const budget of budgets) {
       expect(report).toContain(budget.label);
     }
     expect(report).toContain('# Benchmark report');
