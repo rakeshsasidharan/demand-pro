@@ -278,8 +278,19 @@ export async function validateFixture(
     if (table === undefined) {
       continue;
     }
+    const columns = attributes.get(dimension) ?? [];
     for (const { line, fields } of table.rows) {
       const [code = '', name = ''] = fields;
+      columns.forEach((attribute, at) => {
+        const cell = (fields[at + 2] ?? '').trim();
+        if (cell !== '' && cell !== '-' && !listed.has(`${dimension}|${attribute}|${cell}`)) {
+          out.add(
+            file,
+            line,
+            `value "${cell}" is not in the list of ${dimension} ${attribute} in ${FILES.attributeValues}`,
+          );
+        }
+      });
       if (code === '' || name === '') {
         out.add(file, line, 'code and name are required');
       } else if (codes.has(code)) {

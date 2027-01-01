@@ -32,6 +32,7 @@ import {
 import { convertToAttributes } from './model_document/convert_attributes';
 import { modelDocumentKey } from './model_document/document';
 import { exportMainItems } from './model_document/items_import';
+import { exportAttributeValues } from './model_document/values_import';
 import { buildDemoDocument } from './model_document/test_support';
 import { seedDemoModel } from './seed/seed_model';
 import { buildAttributeLoadedCube } from './attribute_cube/attribute_state';
@@ -253,6 +254,29 @@ describe('the attribute admin routes in the running API (#244)', () => {
         mainItemName: dimension.mainItem.name,
       });
       expect(created, dimension.code).toMatchObject({ status: 201 });
+      // The main items file adds no value (#264): each attribute and its value list come first.
+      const dimensionPath = `/api/admin/dimensions/${(created.body['data'] as { id: string }).id}`;
+      for (const attribute of dimension.attributes) {
+        const added = await call(e, 'POST', `${dimensionPath}/attributes`, {
+          code: attribute.code,
+          name: attribute.name,
+        });
+        expect(added, attribute.code).toMatchObject({ status: 201 });
+        const attributeId = (
+          added.body['data'] as { attributes: { id: string; code: string }[] }
+        ).attributes.find((candidate) => candidate.code === attribute.code)?.id;
+        const listed = await call(
+          e,
+          'POST',
+          `${dimensionPath}/attributes/${attributeId}/values:import`,
+          {
+            csv: exportAttributeValues(hardware, dimension.id, attribute.id),
+            fileName: `${attribute.code.toLowerCase()}_values.csv`,
+          },
+        );
+        expect(listed, attribute.code).toMatchObject({ status: 200 });
+        expect(listed.body['data'], attribute.code).toMatchObject({ ok: true });
+      }
       const job = await importFile(
         e,
         {
@@ -288,6 +312,29 @@ describe('the attribute admin routes in the running API (#244)', () => {
     }
     const server = files.find(({ dimension }) => dimension.code === 'SERVER');
     expect(server?.file).toContain('ALTOS-COMPUTING');
+  }, 60_000);
+
+  it('fails an items job whose file has a value code not in its list, and changes nothing (#264)', async () => {
+    const document = convertToAttributes(buildDemoDocument()).document;
+    const [product] = standard(document) as [StandardAttributeDimension];
+    const attribute = product.attributes[0] as StandardAttributeDimension['attributes'][number];
+    const e = await start(await attributeStores(document));
+    const head = (await e.stores.log.modelHead()).version;
+    const job = await importFile(
+      e,
+      { type: 'items', fileName: 'items.csv', dimensionCode: product.code },
+      `code,name,${attribute.code}\nP-UNKNOWN,Unknown,NO-SUCH-VALUE\n`,
+    );
+    expect(job.status).toBe('failed');
+    expect(job.report.ok).toBe(false);
+    expect(job.report.issues).toEqual([
+      expect.objectContaining({
+        row: 2,
+        column: attribute.code,
+        reason: `value NO-SUCH-VALUE is not in the list of attribute ${attribute.code}: add it on its value page or import its value file first`,
+      }),
+    ]);
+    expect((await e.stores.log.modelHead()).version).toBe(head);
   }, 60_000);
 
   it('answers every D16 rule on attributes, values and main items over HTTP', async () => {

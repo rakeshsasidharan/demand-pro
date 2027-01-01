@@ -11,7 +11,9 @@ import {
   type AttributeModelDocument,
   type StandardAttributeDimension,
 } from './attribute_document';
-import { createDimension } from './attribute_changes';
+import { createAttribute, createDimension } from './attribute_changes';
+import { csvRow } from '../import/csv';
+import { exportAttributeValues, importAttributeValues } from './values_import';
 import { textSource } from '../import/source';
 import { attributeHarness } from './attribute_test_support';
 import { importItemsFile } from './items_importer';
@@ -29,6 +31,30 @@ function emptyDimensionDocument(): { document: AttributeModelDocument; id: strin
   });
   return { document: created.document, id: created.result.id };
 }
+
+/** The server dimension with its attributes and their value lists, as #264 has an admin make them. */
+function serverWithLists(lists: Record<string, readonly string[]> = SERVER_LISTS): {
+  document: AttributeModelDocument;
+  id: string;
+} {
+  const { document: empty, id } = emptyDimensionDocument();
+  let document = empty;
+  for (const [code, values] of Object.entries(lists)) {
+    const created = createAttribute(document, id, { code, name: code });
+    const attributeId = created.result.attributes.find((a) => a.code === code)!.id;
+    const text = ['code,description', ...values.map((value) => csvRow([value, value]))].join('\n');
+    const imported = importAttributeValues(created.document, id, attributeId, `${text}\n`);
+    if (!imported.report.ok) throw new Error('the value list did not import');
+    document = imported.document;
+  }
+  return { document, id };
+}
+
+const SERVER_LISTS: Record<string, readonly string[]> = {
+  FAMILY: ['TURIN', 'GENOA', 'MILAN', 'X', 'Y'],
+  VENDOR: ['ALTOS-COMPUTING', 'BETA, INC'],
+  CPU: ['EPYC-9555', 'EPYC-7453'],
+};
 
 const dimensionOf = (document: AttributeModelDocument, id: string): StandardAttributeDimension =>
   document.dimensions.find((d) => d.id === id) as StandardAttributeDimension;
@@ -50,33 +76,97 @@ const FILE = [
 ].join('\n');
 
 describe('importMainItems', () => {
-  it('adds main items, and the attributes and values the file names, with blanks as -', () => {
-    const { document, id } = emptyDimensionDocument();
+  it('adds main items whose value codes are all in the lists, with blanks as -', () => {
+    const { document, id } = serverWithLists();
     const { document: next, report } = importMainItems(document, id, FILE);
     expect(report).toMatchObject({
       ok: true,
       type: 'items',
-      stats: { itemsCreated: 3, itemsUpdated: 0, attributesCreated: 3, valuesCreated: 7 },
+      stats: { itemsCreated: 3, itemsUpdated: 0, attributesCreated: 0 },
     });
     expect(() => validateAttributeDocument(next)).not.toThrow();
     const server = dimensionOf(next, id);
-    expect(server.attributes.map((a) => [a.code, a.name])).toEqual([
-      ['FAMILY', 'FAMILY'],
-      ['VENDOR', 'VENDOR'],
-      ['CPU', 'CPU'],
-    ]);
+    expect(server.attributes.map((a) => a.code)).toEqual(['FAMILY', 'VENDOR', 'CPU']);
     expect(valueOf(server, 'TURIN-1S-64C', 'VENDOR')).toBe('ALTOS-COMPUTING');
     expect(valueOf(server, 'GENOA-2S-96C', 'VENDOR')).toBe('ALTOS-COMPUTING');
     expect(valueOf(server, 'GENOA-2S-96C', 'CPU')).toBe('-');
     expect(valueOf(server, 'MILAN-2S', 'VENDOR')).toBe('BETA, INC');
-    // One Altos value shared by both servers, whose description is the code.
+    // The lists are the ones the admin made: the file added no value.
     const vendor = server.attributes.find((a) => a.code === 'VENDOR')!;
-    expect(vendor.values.codes.filter((c) => c === 'ALTOS-COMPUTING')).toHaveLength(1);
-    expect(vendor.values.codes).toContain('-');
+    expect(vendor.values.codes).toEqual(['-', 'ALTOS-COMPUTING', 'BETA, INC']);
+    expect(vendor.values.ids).toEqual(
+      dimensionOf(document, id).attributes.find((a) => a.code === 'VENDOR')!.values.ids,
+    );
+  });
+
+  it('rejects a value code that is not in the list, listing each cell, and imports nothing (#264)', () => {
+    const { document, id } = serverWithLists();
+    const { document: after, report } = importMainItems(
+      document,
+      id,
+      [
+        'code,name,FAMILY,VENDOR,CPU',
+        'A,Alpha,TURIN,ALTOS-COMPUTING,EPYC-9555',
+        'B,Beta,ZEN,NEW-VENDOR,EPYC-9555',
+        'C,Gamma,GENOA,ALTOS-COMPUTING,',
+        'D,Delta,MILAN,ALTOS-COMPUTING,EPYC-9999',
+      ].join('\n'),
+      'servers.csv',
+    );
+    expect(after).toBe(document);
+    expect(report.ok).toBe(false);
+    expect(report.totalIssues).toBe(3);
+    expect(report.issues).toEqual([
+      {
+        file: 'servers.csv',
+        row: 3,
+        column: 'FAMILY',
+        reason:
+          'value ZEN is not in the list of attribute FAMILY: add it on its value page or import its value file first',
+      },
+      {
+        file: 'servers.csv',
+        row: 3,
+        column: 'VENDOR',
+        reason:
+          'value NEW-VENDOR is not in the list of attribute VENDOR: add it on its value page or import its value file first',
+      },
+      {
+        file: 'servers.csv',
+        row: 5,
+        column: 'CPU',
+        reason:
+          'value EPYC-9999 is not in the list of attribute CPU: add it on its value page or import its value file first',
+      },
+    ]);
+  });
+
+  it('imports the same file once the value is added to its list (#264)', () => {
+    const { document, id } = serverWithLists();
+    const text = 'code,name,FAMILY\nA,Alpha,ZEN';
+    expect(importMainItems(document, id, text).report.ok).toBe(false);
+    const family = dimensionOf(document, id).attributes.find((a) => a.code === 'FAMILY')!;
+    const listed = importAttributeValues(document, id, family.id, 'code,description\nZEN,Zen\n');
+    const loaded = importMainItems(listed.document, id, text);
+    expect(loaded.report.ok).toBe(true);
+    expect(valueOf(dimensionOf(loaded.document, id), 'A', 'FAMILY')).toBe('Zen');
+  });
+
+  it('adds an attribute for a new header, whose list has - alone, so its cells must be blank (#264)', () => {
+    const { document, id } = serverWithLists();
+    const blank = importMainItems(document, id, 'code,name,GPU\nA,Alpha,\nB,Beta,-');
+    expect(blank.report).toMatchObject({ ok: true, stats: { attributesCreated: 1 } });
+    const gpu = dimensionOf(blank.document, id).attributes.find((a) => a.code === 'GPU')!;
+    expect(gpu.values.codes).toEqual(['-']);
+    const named = importMainItems(document, id, 'code,name,GPU\nA,Alpha,H100');
+    expect(named.document).toBe(document);
+    expect(named.report.issues).toEqual([
+      expect.objectContaining({ row: 2, column: 'GPU', reason: expect.stringMatching(/H100/) }),
+    ]);
   });
 
   it('updates existing main items for the columns in the file and never deletes', () => {
-    const { document, id } = emptyDimensionDocument();
+    const { document, id } = serverWithLists();
     const first = importMainItems(document, id, FILE).document;
     const second = importMainItems(
       first,
@@ -101,7 +191,7 @@ describe('importMainItems', () => {
   });
 
   it("moves a main item's cells to the new vendor's totals", () => {
-    const { document, id } = emptyDimensionDocument();
+    const { document, id } = serverWithLists();
     const first = importMainItems(document, id, FILE).document;
     const totals = (doc: AttributeModelDocument): Record<string, number> => {
       const server = dimensionOf(doc, id);
@@ -129,18 +219,18 @@ describe('importMainItems', () => {
   });
 
   it('changes nothing when the file changes nothing', () => {
-    const { document, id } = emptyDimensionDocument();
+    const { document, id } = serverWithLists();
     const first = importMainItems(document, id, FILE).document;
     const again = importMainItems(first, id, exportMainItems(first, id));
     expect(again.document).toBe(first);
     expect(again.report).toMatchObject({
       ok: true,
-      stats: { itemsCreated: 0, itemsUpdated: 0, valuesCreated: 0 },
+      stats: { itemsCreated: 0, itemsUpdated: 0 },
     });
   });
 
   it('reports every problem with its file row and changes nothing', () => {
-    const { document, id } = emptyDimensionDocument();
+    const { document, id } = serverWithLists();
     const text = [
       'code,name,FAMILY',
       'A,Alpha,X',
@@ -229,15 +319,30 @@ describe('importMainItems', () => {
     if (!isAttributeDocument(seeded)) throw new Error('not converted');
     const server = seeded.dimensions.find((d) => d.kind === 'standard' && d.code === 'SERVER')!;
     const file = exportMainItems(seeded, server.id);
-    // A new environment: the same model with the SERVER dimension emptied of items and attributes.
+    // A new environment: the SERVER dimension with the attributes and value lists of the seeded one
+    // but no main items, which is what the main items file needs first (#264).
     const fresh = emptyDimensionDocument();
+    for (const attribute of (server as StandardAttributeDimension).attributes) {
+      const created = createAttribute(fresh.document, fresh.id, {
+        code: attribute.code,
+        name: attribute.name,
+      });
+      const target = created.result.attributes.find((a) => a.code === attribute.code)!;
+      const listed = importAttributeValues(
+        created.document,
+        fresh.id,
+        target.id,
+        exportAttributeValues(seeded, server.id, attribute.id),
+      );
+      expect(listed.report.ok).toBe(true);
+      fresh.document = listed.document;
+    }
     const loaded = importMainItems(fresh.document, fresh.id, file, 'server_items.csv');
     expect(loaded.report.ok).toBe(true);
     const reloaded = dimensionOf(loaded.document, fresh.id);
     const original = server as StandardAttributeDimension;
     expect(reloaded.mainItems.codes).toEqual(original.mainItems.codes);
     expect(reloaded.mainItems.names).toEqual(original.mainItems.names);
-    // The file carries value codes, so descriptions of new values are their codes.
     const codeOf = (
       dimension: StandardAttributeDimension,
       row: number,
@@ -263,7 +368,24 @@ describe('importMainItems', () => {
 describe('importItemsFile', () => {
   it('imports a file into the dimension named by its code, through the fenced model change', async () => {
     const harness = await attributeHarness();
-    const source = textSource('products.csv', 'code,name,CATEGORY\nP-NEW,New product,Cat 1');
+    const product = harness.document.dimensions.find(
+      (d) => d.kind === 'standard' && d.code === 'PRODUCT',
+    ) as StandardAttributeDimension;
+    const listed = product.attributes
+      .find((a) => a.code === 'CATEGORY')!
+      .values.codes.find((code) => code !== '-')!;
+    const unknown = await importItemsFile(
+      harness.service,
+      'ada',
+      'PRODUCT',
+      textSource('unknown.csv', 'code,name,CATEGORY\nP-NEW,New product,NOT-A-CATEGORY'),
+    );
+    expect(unknown).toMatchObject({
+      ok: false,
+      issues: [{ file: 'unknown.csv', row: 2, column: 'CATEGORY' }],
+    });
+    expect((await harness.log.modelHead()).version).toBe(1);
+    const source = textSource('products.csv', `code,name,CATEGORY\nP-NEW,New product,${listed}`);
     const report = await importItemsFile(harness.service, 'ada', 'PRODUCT', source);
     expect(report).toMatchObject({ ok: true, stats: { itemsCreated: 1, attributesCreated: 0 } });
     expect((await harness.log.modelHead()).version).toBe(2);

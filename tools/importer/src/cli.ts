@@ -1,6 +1,10 @@
 #!/usr/bin/env -S node --import tsx
 import { storesFromEnvironment } from '@demandpro/api/aws_stores';
-import { AttributeModelChangeService, importItemsFile } from '@demandpro/api/attribute_admin';
+import {
+  AttributeModelChangeService,
+  importAttributeValuesFile,
+  importItemsFile,
+} from '@demandpro/api/attribute_admin';
 import { createDocumentServices } from '@demandpro/api/document_app';
 import { scenarioCountSource } from '@demandpro/api/cube';
 import { ImportPipeline } from '@demandpro/api/import_pipeline';
@@ -44,6 +48,15 @@ try {
     importMembers: (files, request) => pipeline.importMembers(files, request),
     importItems: (dimension, source, request) =>
       importItemsFile(attributes, request.user ?? 'importer', dimension, source, request.maxIssues),
+    importAttributeValues: (dimension, attribute, source, request) =>
+      importAttributeValuesFile(
+        attributes,
+        request.user ?? 'importer',
+        dimension,
+        attribute,
+        source,
+        request.maxIssues,
+      ),
     importIntersections: (cube, source, request) =>
       pipeline.importIntersections(cube, source, request),
     importValues: (cube, source, request) => pipeline.importValues(cube, source, request),

@@ -46,9 +46,9 @@
     },
     {
       "name": "attribute_values.csv",
-      "rows": 59,
-      "bytes": 2418,
-      "sha256": "fae1c4b7e2a4c2840a09ab057ffec9b85be00362fee7272fe2c75c7aa036898c"
+      "rows": 1193,
+      "bytes": 73659,
+      "sha256": "294e7b3ded7e66a69efbfbfd242fa819d8afd1e028835f504c4e93d635c5fe60"
     },
     {
       "name": "items_server.csv",

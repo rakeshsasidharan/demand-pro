@@ -30,6 +30,15 @@ describe('parseCommand', () => {
       dimension: 'SERVER',
       file: 'items.csv',
     });
+    expect(
+      parseCommand(['attribute-values', '--dimension', 'SERVER', '--attribute', 'VENDOR', 'v.csv'])
+        .command,
+    ).toEqual({
+      kind: 'attribute-values',
+      dimension: 'SERVER',
+      attribute: 'VENDOR',
+      file: 'v.csv',
+    });
     expect(parseCommand(['fixture', 'dir']).command).toEqual({ kind: 'fixture', directory: 'dir' });
   });
 
@@ -39,6 +48,9 @@ describe('parseCommand', () => {
     expect(() => parseCommand(['members'])).toThrow('members needs --members');
     expect(() => parseCommand(['values', 'v.csv'])).toThrow('values needs --cube');
     expect(() => parseCommand(['items', 'f.csv'])).toThrow('items needs --dimension');
+    expect(() => parseCommand(['attribute-values', '--dimension', 'D', 'f.csv'])).toThrow(
+      'attribute-values needs --dimension',
+    );
     expect(() => parseCommand(['fixture'])).toThrow('fixture needs a directory');
     expect(() => parseCommand(['fixture', 'd', '--max-issues', '0'])).toThrow(
       'positive whole number',
@@ -102,6 +114,7 @@ describe('execute: fixture', () => {
       service: {
         importMembers: step('members', 'members'),
         importItems: step('items', 'items'),
+        importAttributeValues: step('attributeValues', 'attribute_values'),
         importIntersections: step('intersections', 'intersections'),
         importValues: step('values', 'values'),
         importHolds: step('holds', 'holds'),
@@ -109,12 +122,15 @@ describe('execute: fixture', () => {
     };
   }
 
-  it('imports the main items file of every dimension, then each cube', async () => {
+  it('imports the value lists, then the main items file of every dimension, then each cube', async () => {
     const { calls, service } = recorder();
     const { command, options } = parseCommand(['fixture', DIRECTORY]);
     const result = await execute({ command, options }, service);
     expect(result.ok).toBe(true);
-    expect(calls).toEqual([
+    expect(calls.filter((call) => call.startsWith('attributeValues'))).toEqual(
+      expect.arrayContaining(['attributeValues PRODUCT', 'attributeValues LOCATION']),
+    );
+    expect(calls.slice(calls.findIndex((call) => call.startsWith('items')))).toEqual([
       'items PRODUCT',
       'items LOCATION',
       'intersections DEMAND',
@@ -122,7 +138,8 @@ describe('execute: fixture', () => {
       'intersections PRICING',
       'values PRICING',
     ]);
-    expect(result.output[0]).toMatch(/^items \(PRODUCT\): imported/);
+    expect(result.output[0]).toMatch(/^attribute values \(PRODUCT \w+\): imported/);
+    expect(result.output.filter((line) => line.startsWith('items (PRODUCT)'))).toHaveLength(1);
   });
 
   it('stops at the first import that fails', async () => {
@@ -130,7 +147,10 @@ describe('execute: fixture', () => {
     const { command, options } = parseCommand(['fixture', DIRECTORY]);
     const result = await execute({ command, options }, service);
     expect(result.ok).toBe(false);
-    expect(calls).toEqual(['items PRODUCT', 'items LOCATION']);
-    expect(result.output[1]).toMatch(/^items \(LOCATION\): FAILED/);
+    expect(calls.filter((call) => call.startsWith('items'))).toEqual([
+      'items PRODUCT',
+      'items LOCATION',
+    ]);
+    expect(result.output.at(-1)).toMatch(/^items \(LOCATION\): FAILED/);
   });
 });

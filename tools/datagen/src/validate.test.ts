@@ -62,14 +62,30 @@ describe('validateFixture: model rules', () => {
   });
 
   it('reports attributes of the main items file that attributes.csv does not list', async () => {
+    const without = mutate(fixture, FILES.attributes, (text) =>
+      text
+        .split('\n')
+        .filter((line) => !line.startsWith('PRODUCT,RANK,'))
+        .join('\n'),
+    );
+    const unlisted = mutate(without, FILES.attributeValues, (text) =>
+      text
+        .split('\n')
+        .filter((line) => !line.startsWith('PRODUCT,RANK,'))
+        .join('\n'),
+    );
+    await expectIssue(unlisted, 'header must be');
+  });
+
+  it('reports a main item cell whose value is not in the list of its attribute (#264)', async () => {
     await expectIssue(
-      mutate(fixture, FILES.attributes, (text) =>
+      mutate(fixture, FILES.attributeValues, (text) =>
         text
           .split('\n')
-          .filter((line) => !line.startsWith('PRODUCT,RANK,'))
+          .filter((line) => !line.startsWith('PRODUCT,CATEGORY,CATEGORY-01,'))
           .join('\n'),
       ),
-      'header must be',
+      'value "CATEGORY-01" is not in the list of PRODUCT CATEGORY',
     );
   });
 

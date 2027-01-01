@@ -34,7 +34,10 @@ export interface ItemsAttribute {
   readonly worksheetRow: boolean;
 }
 
-/** A value of an attribute cut from a level: its code and the name it came from. */
+/**
+ * A value of an attribute: its code and description. For an attribute cut from a level the
+ * description is the name it came from; a free-form value is its own code and description.
+ */
 export interface ItemsValue {
   readonly attribute: string;
   readonly code: string;
@@ -47,7 +50,10 @@ export interface ItemsFile {
   readonly attributes: readonly ItemsAttribute[];
   /** `code,name` and then the attribute codes. */
   readonly header: readonly string[];
-  /** The values of the attributes from levels, in the order they first appear. */
+  /**
+   * The value lists of every attribute, in the order the values first appear: the main items file
+   * only names values these lists have (#264).
+   */
   readonly values: readonly ItemsValue[];
   /** One row per main item, in depth-first order. */
   readonly rows: readonly (readonly string[])[];
@@ -97,7 +103,9 @@ class ValueCodes {
  * main item, every level above the deepest is an attribute whose values are the names of the
  * ancestors at that level, and every free-form attribute of the leaves is an attribute too. A
  * free-form key whose code an attribute of the levels already has is left out: it would repeat
- * that attribute. A member with no value for an attribute has a blank cell.
+ * that attribute. A member with no value for an attribute has a blank cell. A free-form value is
+ * its own code (trimmed, as the import reads it) and is listed as a value of its attribute, since
+ * the main items file adds no values.
  */
 export function buildItems(dimension: TreeDimension): ItemsFile {
   const { levels, members } = dimension;
@@ -131,6 +139,7 @@ export function buildItems(dimension: TreeDimension): ItemsFile {
   }
 
   const codes = levelAttributes.map(() => new ValueCodes());
+  const freeFormValues = keys.map(() => new Set<string>());
   const rows = leaves.map((leaf) => {
     const ancestors = new Map<number, string>();
     for (
@@ -147,9 +156,13 @@ export function buildItems(dimension: TreeDimension): ItemsFile {
         const name = ancestors.get(at);
         return name === undefined ? '' : (codes[at] as ValueCodes).of(name);
       }),
-      ...keys.map((key) => {
+      ...keys.map((key, at) => {
         const value = leaf.attributes?.[key];
-        return value === undefined ? '' : String(value);
+        const code = value === undefined ? '' : String(value).trim();
+        if (code !== '') {
+          (freeFormValues[at] as Set<string>).add(code);
+        }
+        return code;
       }),
     ];
   });
@@ -158,13 +171,22 @@ export function buildItems(dimension: TreeDimension): ItemsFile {
   return {
     mainItem: levels[deepest] ?? dimension.name,
     attributes,
-    values: levelAttributes.flatMap((attribute, at) =>
-      [...(codes[at] as ValueCodes).names].map(([name, code]) => ({
-        attribute: attribute.code,
-        code,
-        description: name,
-      })),
-    ),
+    values: [
+      ...levelAttributes.flatMap((attribute, at) =>
+        [...(codes[at] as ValueCodes).names].map(([name, code]) => ({
+          attribute: attribute.code,
+          code,
+          description: name,
+        })),
+      ),
+      ...freeForm.flatMap((attribute, at) =>
+        [...(freeFormValues[at] as Set<string>)].map((code) => ({
+          attribute: attribute.code,
+          code,
+          description: code,
+        })),
+      ),
+    ],
     header: ['code', 'name', ...attributes.map((attribute) => attribute.code)],
     rows,
   };

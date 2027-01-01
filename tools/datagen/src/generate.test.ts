@@ -136,7 +136,7 @@ describe('generateFixture: shape', () => {
     ]);
   });
 
-  it('writes the value lists of the attributes from levels, described by the level member names', async () => {
+  it('writes the value lists of every attribute: level names for levels, the text for free-form values', async () => {
     const sink = await generateInMemory();
     const values = rows(sink, FILES.attributeValues);
     expect(values[0]).toEqual([...HEADERS.attributeValues]);
@@ -145,16 +145,25 @@ describe('generateFixture: shape', () => {
       ['PRODUCT', 'CATEGORY', 'CATEGORY-02', 'Category 02'],
       ['PRODUCT', 'CATEGORY', 'CATEGORY-03', 'Category 03'],
     ]);
-    // Only the attributes from levels have a list; the free-form values describe themselves.
+    // The main items file adds no values (#264): every attribute has a list, and a free-form
+    // value is its own code and description.
     expect(new Set(values.slice(1).map((row) => `${row[0]}.${row[1]}`))).toEqual(
       new Set([
         'PRODUCT.CATEGORY',
         'PRODUCT.FAMILY',
         'PRODUCT.TYPE',
+        'PRODUCT.SEGMENT',
+        'PRODUCT.RANK',
+        'PRODUCT.ACTIVE',
         'LOCATION.REGION',
         'LOCATION.COUNTRY',
+        'LOCATION.SEGMENT',
+        'LOCATION.RANK',
+        'LOCATION.ACTIVE',
       ]),
     );
+    const active = values.filter((row) => row[0] === 'PRODUCT' && row[1] === 'ACTIVE');
+    expect(active.every((row) => row[2] === row[3])).toBe(true);
   });
 
   it('writes a main items file per dimension: one row per leaf, the values of its ancestors', async () => {

@@ -122,7 +122,7 @@ pnpm --filter @demandpro/api db:seed --dir ../../tools/datagen/fixtures/hardware
 ```
 
 The seed only writes into an environment without a model, and it creates the "Demand review"
-worksheet over Server Demand. It loads the main items files through the `items` import, so the
+worksheet over Server Demand. It loads the value lists, then the main items files through the `items` import, so the
 seeded model is in the attribute format without a conversion.
 
 ### Sources and terms
@@ -148,7 +148,7 @@ The exact columns are in `src/formats.ts`.
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dimensions.csv`           | `code`, `name`, `main_item` (the main item's name, for example `Server Type`)                                                                |
 | `attributes.csv`           | `dimension_code`, `code`, `name`, `worksheet_row` (`true` for an attribute a worksheet groups its rows by)                                   |
-| `attribute_values.csv`     | `dimension_code`, `attribute_code`, `code`, `description`: the value lists of the attributes from levels                                     |
+| `attribute_values.csv`     | `dimension_code`, `attribute_code`, `code`, `description`: the value lists of every attribute                                                |
 | `items_<dimension>.csv`    | The main items file of tech spec §5: `code`, `name`, then one column per attribute code, in the order of `attributes.csv`                    |
 | `time_configuration.csv`   | `type`, `week_start_day`, `horizon_start_year`, `horizon_end_year`, `fiscal_year_start_month`, `fiscal_year_start_weekday`, `closed_through` |
 | `scenarios.csv`            | `code`, `name`, `is_default`                                                                                                                 |
@@ -165,12 +165,13 @@ The exact columns are in `src/formats.ts`.
   characters become `-`, so "Altos Computing" is `ALTOS-COMPUTING`), and every free-form attribute
   of the leaves is an attribute too, its cells the values as text. A free-form key whose code a
   level attribute already has is left out. The `items` import reads the file as it is (tech spec
-  §5) and gives a new value the code as its description.
-- `attribute_values.csv`: the value lists of the attributes cut from levels, in the order of their
-  first main item. A value's description is the name of the level member it came from ("Altos
-  Computing" for `ALTOS-COMPUTING`). The seed imports each list as the attribute value file
-  (`code,description`, tech spec §5). The free-form attributes have no rows: the text of a value
-  is its code and its description.
+  §5) and rejects a value code its attribute's list does not have (#264), so the lists in
+  `attribute_values.csv` come first.
+- `attribute_values.csv`: the value lists of every attribute, in the order of their first main
+  item. A value of an attribute cut from a level is described by the name of the level member it
+  came from ("Altos Computing" for `ALTOS-COMPUTING`); a free-form value is its own code and
+  description. The seed imports each list as the attribute value file (`code,description`, tech
+  spec §5) before the main items files.
 - `attributes.csv`: the attributes of each dimension with their display names, so the seed can
   create them with the names the levels had (`Category`, not `CATEGORY`) before it imports the
   items.
@@ -185,7 +186,7 @@ The exact columns are in `src/formats.ts`.
 ## Validation
 
 `validateFixture` applies the checks of tech spec §5 step 2 to a fixture: main items files whose
-columns are the dimension's attributes, duplicate main item codes, attribute codes, intersections
+columns are the dimension's attributes, cells whose value is not in the attribute's list, duplicate main item codes, attribute codes, intersections
 that point to unknown main items, unknown codes anywhere, duplicate rows, measures checked against their cube with the domain's own schema, and
 value cells against each measure's validation and decimals. It streams the value files, so the 50k
 fixture validates in about 3 s. The importer (#13) is expected to apply the same rules and should
