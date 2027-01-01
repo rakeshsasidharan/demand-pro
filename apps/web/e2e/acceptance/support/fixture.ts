@@ -14,7 +14,7 @@ export interface FixtureMember {
 
 /** The members of the seeded fixture, so a spec knows what the grid must show. */
 export interface SeededFixture {
-  readonly size: '1k' | '50k';
+  readonly size: '1k' | '10k' | '50k';
   /** The members of one dimension at one depth, in display order. */
   level(dimension: string, depth: number): readonly FixtureMember[];
   /** The children of a member, in display order. */
@@ -133,7 +133,7 @@ export function seededFixture(testInfo: TestInfo): SeededFixture {
   const metadata = testInfo.config.metadata as { fixture?: string; seedDirectory?: string };
   const directory = metadata.seedDirectory;
   const size = metadata.fixture;
-  if (directory === undefined || (size !== '1k' && size !== '50k')) {
+  if (directory === undefined || (size !== '1k' && size !== '10k' && size !== '50k')) {
     throw new Error('The acceptance config must name the fixture and its directory');
   }
   const known = cache.get(directory);

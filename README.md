@@ -192,18 +192,18 @@ pnpm db:up                 # DynamoDB Local on 127.0.0.1:8001
 pnpm e2e:acceptance        # the 1k fixture, as every pull request runs it
 ```
 
-| Variable                        | Default                 | What it does                                                 |
-| ------------------------------- | ----------------------- | ------------------------------------------------------------ |
-| `DEMANDPRO_DYNAMODB_URL`        | `http://127.0.0.1:8001` | DynamoDB Local                                               |
-| `DEMANDPRO_ACCEPTANCE_FIXTURE`  | `1k`                    | `1k` (the committed fixture) or `50k`                        |
-| `DEMANDPRO_ACCEPTANCE_SEED_DIR` |                         | The 50k fixture: `datagen generate --preset 50k --out <dir>` |
+| Variable                        | Default                 | What it does                                                        |
+| ------------------------------- | ----------------------- | ------------------------------------------------------------------- |
+| `DEMANDPRO_DYNAMODB_URL`        | `http://127.0.0.1:8001` | DynamoDB Local                                                      |
+| `DEMANDPRO_ACCEPTANCE_FIXTURE`  | `1k`                    | `1k` (the committed fixture), `10k` or `50k`                        |
+| `DEMANDPRO_ACCEPTANCE_SEED_DIR` |                         | The 10k or 50k fixture: `datagen generate --preset 10k --out <dir>` |
 
-Scenario E (scale) runs only on the 50k fixture, which the **Nightly acceptance** workflow
-generates and runs. The suite runs one test at a time and **never retries**: a job that fails and
+The **Nightly acceptance** workflow generates and runs the 10k and the 50k fixture; Scenario E
+(scale) runs only on the 50k one. The suite runs one test at a time and **never retries**: a job that fails and
 then passes when re-run on the same commit is a flake. Each CI run writes a summary of its failures
 and measurements (`flake_report.ts summary`), and the nightly workflow writes the flake history of
 the `Acceptance` job on main over 14 days (`flake_report.ts history`). Results, HTML report and
-traces are uploaded as the `acceptance-1k` and `acceptance-50k` artifacts.
+traces are uploaded as the `acceptance-1k`, `acceptance-10k` and `acceptance-50k` artifacts.
 
 ## Storage
 

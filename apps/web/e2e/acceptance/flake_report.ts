@@ -1,7 +1,7 @@
 /**
  * The acceptance suite's flake reports (issue #35), for CI.
  *
- *   tsx e2e/acceptance/flake_report.ts summary [--report <results.json>] [--fixture 1k|50k]
+ *   tsx e2e/acceptance/flake_report.ts summary [--report <results.json>] [--fixture 1k|10k|50k]
  *   tsx e2e/acceptance/flake_report.ts history [--days 14] [--workflow ci.yml] [--job Acceptance]
  *
  * `summary` reads Playwright's JSON report. `history` reads the GitHub API (GITHUB_TOKEN with

@@ -1640,8 +1640,9 @@ statement grants `dynamodb:Scan` or `dynamodb:*`.
 
 CI runs typecheck, lint (zero warnings), unit, component, integration (with a
 DynamoDB Local service container for the contract tests), and E2E on the 1k
-fixture for every PR. The 50k E2E (with Scenario E) and the benchmarks run
-nightly. The E2E suite never retries a test, so a flaky test shows as a job
+fixture for every PR. The 10k E2E, the 50k E2E (with Scenario E) and the benchmarks run
+nightly. The specs choose their rows from the fixture (its first categories, regions and
+products with the values they need), never by fixed names, so the same specs pass on every size. The E2E suite never retries a test, so a flaky test shows as a job
 that fails and then passes when re-run on the same commit. Each run writes a
 summary of its failures and measurements, and the nightly job writes the flake
 history of the acceptance job on main over 14 days
