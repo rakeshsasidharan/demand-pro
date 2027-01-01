@@ -1,7 +1,8 @@
 name: Nightly acceptance
 
-# The end-to-end acceptance suite (#35) on the 50k fixture, including PS §13.3 Scenario E
-# (scale), which the 1k run on every pull request skips. It also writes the flake history: how
+# The end-to-end acceptance suite (#35) on the 10k fixture (#267) and on the 50k fixture, the
+# latter including PS §13.3 Scenario E (scale). The 1k run on every pull request skips both the
+# larger fixtures and Scenario E. The workflow also writes the flake history: how
 # often the acceptance job on main failed over the last 14 days, and how often only a re-run
 # made it pass.
 
@@ -21,9 +22,14 @@ concurrency:
 
 jobs:
   acceptance:
-    name: Acceptance (50k fixture)
+    name: Acceptance (${{ matrix.fixture }} fixture)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      # A failure on one size says nothing about the other, so both always run.
+      fail-fast: false
+      matrix:
+        fixture: ['10k', '50k']
     services:
       dynamodb:
         image: amazon/dynamodb-local:3.1.0
@@ -31,7 +37,7 @@ jobs:
           - 8001:8000
     env:
       DEMANDPRO_DYNAMODB_URL: http://127.0.0.1:8001
-      DEMANDPRO_ACCEPTANCE_FIXTURE: 50k
+      DEMANDPRO_ACCEPTANCE_FIXTURE: ${{ matrix.fixture }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -51,22 +57,22 @@ jobs:
       - name: Install Chromium and its system libraries
         run: pnpm --filter @demandpro/web exec playwright install --with-deps chromium
 
-      # Deterministic: the same seed always writes the same 50,000 intersections.
-      - name: Generate the 50k fixture
-        run: pnpm --filter @demandpro/datagen generate --preset 50k --out "$RUNNER_TEMP/fixture-50k"
+      # Deterministic: the same seed always writes the same intersections.
+      - name: Generate the ${{ matrix.fixture }} fixture
+        run: pnpm --filter @demandpro/datagen generate --preset "$DEMANDPRO_ACCEPTANCE_FIXTURE" --out "$RUNNER_TEMP/fixture"
 
       - name: Acceptance suite
-        run: DEMANDPRO_ACCEPTANCE_SEED_DIR="$RUNNER_TEMP/fixture-50k" pnpm e2e:acceptance
+        run: DEMANDPRO_ACCEPTANCE_SEED_DIR="$RUNNER_TEMP/fixture" pnpm e2e:acceptance
 
       - name: Summarise the run
         if: always() && hashFiles('apps/web/test-results/acceptance/results.json') != ''
-        run: pnpm --filter @demandpro/api exec tsx "$GITHUB_WORKSPACE/apps/web/e2e/acceptance/flake_report.ts" summary --fixture 50k --report "$GITHUB_WORKSPACE/apps/web/test-results/acceptance/results.json"
+        run: pnpm --filter @demandpro/api exec tsx "$GITHUB_WORKSPACE/apps/web/e2e/acceptance/flake_report.ts" summary --fixture "$DEMANDPRO_ACCEPTANCE_FIXTURE" --report "$GITHUB_WORKSPACE/apps/web/test-results/acceptance/results.json"
 
       - name: Upload the results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: acceptance-50k
+          name: acceptance-${{ matrix.fixture }}
           path: |
             apps/web/test-results/acceptance/
             apps/web/playwright-report/acceptance/

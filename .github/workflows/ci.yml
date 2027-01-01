@@ -147,7 +147,7 @@ jobs:
           retention-days: 7
 
   # The end-to-end acceptance suite (#35) on the committed 1k fixture: the real API on DynamoDB
-  # Local and local-disk blobs, under a production build of the app. The 50k fixture runs
+  # Local and local-disk blobs, under a production build of the app. The 10k and 50k fixtures run
   # nightly (nightly-acceptance.yml). The job name starts with "Acceptance": the flake history
   # finds the job by that prefix.
   acceptance:

@@ -12,9 +12,9 @@ import { fileURLToPath } from 'node:url';
  *
  * - `DEMANDPRO_DYNAMODB_URL`: DynamoDB Local (default `http://127.0.0.1:8001`, as `pnpm db:up`
  *   starts it; CI runs it as a service on port 8000).
- * - `DEMANDPRO_ACCEPTANCE_FIXTURE`: `1k` (default, the committed fixture, every PR) or `50k`
- *   (nightly), which also needs `DEMANDPRO_ACCEPTANCE_SEED_DIR`, the directory
- *   `datagen generate --preset 50k` wrote.
+ * - `DEMANDPRO_ACCEPTANCE_FIXTURE`: `1k` (default, the committed fixture, every PR), `10k` or
+ *   `50k` (both nightly). The last two also need `DEMANDPRO_ACCEPTANCE_SEED_DIR`, the directory
+ *   `datagen generate --preset 10k` or `--preset 50k` wrote.
  *
  * The tests edit the seeded data and one of them changes the model, so they run one at a time,
  * in file order, and never retry: a retry would hide a flaky test, and the suite tracks flakes
@@ -27,8 +27,8 @@ const API_ORIGIN = `http://127.0.0.1:${String(API_PORT)}`;
 const WEB_ORIGIN = `http://127.0.0.1:${String(WEB_PORT)}`;
 
 const fixture = process.env['DEMANDPRO_ACCEPTANCE_FIXTURE'] ?? '1k';
-if (fixture !== '1k' && fixture !== '50k') {
-  throw new Error(`DEMANDPRO_ACCEPTANCE_FIXTURE must be 1k or 50k, not "${fixture}"`);
+if (fixture !== '1k' && fixture !== '10k' && fixture !== '50k') {
+  throw new Error(`DEMANDPRO_ACCEPTANCE_FIXTURE must be 1k, 10k or 50k, not "${fixture}"`);
 }
 const seedDirectory =
   fixture === '1k'
@@ -36,8 +36,8 @@ const seedDirectory =
     : process.env['DEMANDPRO_ACCEPTANCE_SEED_DIR'];
 if (seedDirectory === undefined || seedDirectory === '') {
   throw new Error(
-    'The 50k run needs DEMANDPRO_ACCEPTANCE_SEED_DIR: generate it with ' +
-      '`datagen generate --preset 50k --out <dir>` first.',
+    `The ${fixture} run needs DEMANDPRO_ACCEPTANCE_SEED_DIR: generate it with ` +
+      `\`datagen generate --preset ${fixture} --out <dir>\` first.`,
   );
 }
 
@@ -54,9 +54,9 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   forbidOnly: isCi,
-  // Seeding the 50k fixture and drawing its worksheet take longer than the 1k defaults allow.
-  timeout: fixture === '50k' ? 180_000 : 60_000,
-  expect: { timeout: fixture === '50k' ? 30_000 : 10_000 },
+  // Seeding a large fixture and drawing its worksheet take longer than the 1k defaults allow.
+  timeout: fixture === '50k' ? 180_000 : fixture === '10k' ? 240_000 : 60_000,
+  expect: { timeout: fixture === '50k' ? 30_000 : fixture === '10k' ? 20_000 : 10_000 },
   reporter: [
     [isCi ? 'github' : 'list'],
     ['html', { open: 'never', outputFolder: 'playwright-report/acceptance' }],
@@ -85,7 +85,7 @@ export default defineConfig({
       cwd: fileURLToPath(new URL('../api/', import.meta.url)),
       url: `${API_ORIGIN}/api/health`,
       reuseExistingServer: false,
-      timeout: fixture === '50k' ? 900_000 : 120_000,
+      timeout: fixture === '50k' ? 900_000 : fixture === '10k' ? 300_000 : 120_000,
       stdout: 'pipe',
       env: {
         PORT: String(API_PORT),

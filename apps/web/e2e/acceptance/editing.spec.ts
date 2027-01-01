@@ -108,7 +108,10 @@ test.describe('planning edits', () => {
 
     // Two rows: Consensus (editable) and, below it, Actual Orders (read-only).
     const anchor = await reveal(consensus(page, path, 'Q1 2026'));
+    // Values arrive after the rows: a cell pasted into before its value is in is not yet editable.
+    await valueOf(anchor);
     await anchor.click();
+    await expect(anchor).toBeFocused();
     await page.evaluate(() => navigator.clipboard.writeText('600000\t610000\n1\t2'));
     await page.keyboard.press('ControlOrMeta+V');
     await expect(page.getByText('2 applied, 2 skipped, 0 rejected')).toBeVisible();

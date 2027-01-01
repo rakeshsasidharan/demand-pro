@@ -27,8 +27,14 @@ export function cell(
   return grid(page).getByRole('gridcell', { name: new RegExp(pattern) });
 }
 
-/** How many viewport-sized steps {@link reveal} takes before it gives up. */
-const MAX_REVEAL_STEPS = 400;
+/**
+ * How many viewport-sized steps {@link reveal} takes before it gives up: enough to scroll the
+ * grid's whole height of a fixture with tens of thousands of rows, a step at a time.
+ */
+const MAX_REVEAL_STEPS = 4_000;
+
+/** How many steps in a row may leave the grid where it was before {@link reveal} gives up. */
+const MAX_STALLED_STEPS = 5;
 
 /**
  * Scrolls the grid from the top until a row the virtualiser has not drawn yet is in the DOM,
@@ -41,6 +47,13 @@ export async function reveal(target: Locator): Promise<Locator> {
   const page = target.page();
   const scroller = page.getByRole('grid', { name: 'Worksheet' });
   await scroller.evaluate((element) => element.scrollTo({ top: 0 }));
+  // Steps in a row that did not move the grid: while rows are still being laid out it may not
+  // scroll yet, so the end of the grid counts only once it has stood still a few times.
+  let stalled = 0;
+  // The grid may still be settling from an earlier scroll (a search scrolls it to its result)
+  // and leave the row above the point the first pass reached, so the second pass starts again
+  // from the top.
+  let pass = 1;
   for (let step = 0; step < MAX_REVEAL_STEPS; step += 1) {
     if ((await target.count()) > 0) {
       try {
@@ -51,14 +64,22 @@ export async function reveal(target: Locator): Promise<Locator> {
         continue;
       }
     }
-    const moved = await scroller.evaluate((element) => {
+    // One round trip per step: scroll, then let the virtualiser draw the rows it scrolled to.
+    const moved = await scroller.evaluate(async (element) => {
       const before = element.scrollTop;
       element.scrollBy({ top: element.clientHeight * 0.75 });
+      await new Promise((done) => requestAnimationFrame(done));
       return element.scrollTop > before;
     });
-    // Let the virtualiser draw the rows it has scrolled to.
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
-    if (!moved && (await target.count()) === 0) break;
+    stalled = moved ? 0 : stalled + 1;
+    if (stalled >= MAX_STALLED_STEPS && (await target.count()) === 0) {
+      if (pass >= 2) break;
+      pass += 1;
+      stalled = 0;
+      await scroller.evaluate((element) => element.scrollTo({ top: 0 }));
+      continue;
+    }
+    if (!moved) await page.waitForTimeout(100);
   }
   throw new Error(`The grid has no row matching ${target.toString()}`);
 }
