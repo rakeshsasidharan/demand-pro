@@ -552,13 +552,14 @@ Consequences:
 
 A model written in the tree format is converted once, by the model change
 `convert-attributes`. The release that adds attribute dimensions reads both
-formats (the two-step release of §15.2). Its deploy runs the conversion on every
-deploy, after the API is live, for dev and then prod (#275); the change is a
-no-op when the head is already in the attribute format. The deploy role may
-read and write only the log table's `MODEL` and `SCN#*` partitions and the
-`models/` prefix of the data bucket for this (§15.9), and a denied or failed
-conversion fails the deploy step. Seeds and datagen write the attribute format
-directly.
+formats (the two-step release of §15.2). The conversion is a one-off: the
+owner runs it by hand (`convert:attributes`, README) with their own AWS
+credentials, once per environment after the API is live, dev first and prod
+after checking dev (#275). The deploy does not run it, so the deploy role keeps
+no access to the log table or the data bucket (§15.9). The change is a no-op
+when the head is already in the attribute format. Once every environment is
+converted, the converter and the tree format reader are removed (#295). Seeds
+and datagen write the attribute format directly.
 
 For each standard dimension:
 
@@ -2128,12 +2129,6 @@ added over the project:
   its `prod` GitHub Environment.
 - The role can deploy only `DemandPro-*` stacks, through the CDK bootstrap
   roles.
-- The role converts each environment's model to attribute dimensions on every
-  deploy (§4.6, #275). It may read (`GetItem`, `BatchGetItem`, `Query`) and write
-  (`PutItem`, `UpdateItem`, `ConditionCheckItem`) `demandpro-*-log` only for the
-  leading keys `MODEL` and `SCN#*`, and `GetObject`/`PutObject` on the `models/`
-  prefix of `demandpro-*-data-<account>`. No `Scan`, no `dynamodb:*`. The owner
-  redeploys `DemandPro-DeployAccess` before merging a change to this grant.
 - **Diff role:** `demandpro-github-diff`, also created by
   `DeployAccessStack`. It is read-only and trusted only for this
   repository's `pull_request` subject. It is limited to the CDK bootstrap
