@@ -1,4 +1,9 @@
-import type { CopyScenario, CreateScenario, UpdateScenario } from '@demandpro/domain';
+import {
+  isBaselineScenario,
+  type CopyScenario,
+  type CreateScenario,
+  type UpdateScenario,
+} from '@demandpro/domain';
 import { ModelConstraintError, NotFoundError } from '../model/errors';
 import type { CopyScenarioResult, ScenarioView } from '../model/service_types';
 import { allocateIds, type DocumentScenario, type ModelDocument } from './document';
@@ -124,6 +129,50 @@ export function updatedScenarios(
 }
 
 /**
+ * The scenario list without `id`. The default and the baseline scenario cannot be deleted (#223):
+ * `409 model_constraint`, blocking kind `default_scenario` or `baseline_scenario`. The model
+ * change freezes every scenario first, so no edit lands while the scenario goes; its log and
+ * blobs stay where they are, unreachable from the model, and its id is never issued again.
+ */
+export function deletedScenarios(
+  scenarios: readonly DocumentScenario[],
+  id: string,
+): { scenarios: DocumentScenario[]; change: ChangeEntry } {
+  const scenario = scenarios[scenarioIndex(scenarios, id)] as DocumentScenario;
+  const reason = scenario.isDefault
+    ? {
+        kind: 'default_scenario',
+        why: 'the default scenario: make another scenario the default first',
+      }
+    : isBaselineScenario(scenario)
+      ? { kind: 'baseline_scenario', why: 'the baseline scenario' }
+      : undefined;
+  if (reason !== undefined) {
+    throw new ModelConstraintError(
+      `Scenario ${scenario.code} is ${reason.why} and cannot be deleted`,
+      [
+        {
+          kind: reason.kind,
+          id,
+          code: scenario.code,
+          count: 1,
+          description: `scenario ${scenario.code} is ${reason.why}`,
+        },
+      ],
+    );
+  }
+  return {
+    scenarios: scenarios.filter((candidate) => candidate.id !== id),
+    change: {
+      entity: 'scenario',
+      entityId: id,
+      action: 'delete',
+      summary: { code: scenario.code, name: scenario.name },
+    },
+  };
+}
+
+/**
  * A copy of `sourceId` created under `id`: never the default. Its result and change record are
  * completed once the copy knows how many values and holds it carried (D23).
  */
@@ -222,5 +271,15 @@ export function copyScenario(
     document: withScenarios(allocated.document, [...model.document.scenarios, copy.scenario]),
     change: copy.change,
     newScenario: copy.newScenario,
+  };
+}
+
+/** Deletes a scenario that is neither the default nor the baseline (#223). */
+export function deleteScenario(model: LoadedModel, id: string): DocumentChange<null> {
+  const deleted = deletedScenarios(model.document.scenarios, id);
+  return {
+    result: null,
+    document: withScenarios(model.document, deleted.scenarios),
+    change: deleted.change,
   };
 }

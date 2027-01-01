@@ -11,6 +11,7 @@ import {
   DbIdSchema,
   DeleteMemberQuerySchema,
   GenerateIntersectionsSchema,
+  isBaselineScenario,
   UpdateAttributeMeasureSchema,
   UpdateAttributeWorksheetSchema,
   UpdateCubeSchema,
@@ -206,5 +207,11 @@ describe('admin contracts', () => {
     expect(UpdateScenarioSchema.safeParse({ isDefault: false }).success).toBe(false);
     expect(UpdateScenarioSchema.safeParse({ status: 'deleted' }).success).toBe(false);
     expect(CopyScenarioSchema.safeParse({ code: 'C' }).success).toBe(false);
+  });
+
+  it('knows the baseline scenario by its code, whatever the letter case (#223)', () => {
+    expect(isBaselineScenario({ code: 'baseline' })).toBe(true);
+    expect(isBaselineScenario({ code: ' Baseline ' })).toBe(true);
+    expect(isBaselineScenario({ code: 'upside' })).toBe(false);
   });
 });

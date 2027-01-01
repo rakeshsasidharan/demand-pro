@@ -416,7 +416,7 @@ describe('scenarios', () => {
     expect(within(old).queryByText('Default')).not.toBeInTheDocument();
   });
 
-  it('offers the right verbs per scenario, with Archive last', async () => {
+  it('offers the right verbs per scenario, with Delete last', async () => {
     const user = userEvent.setup();
     renderApp({ route: '/admin/scenarios', routes: READS });
     const verbs = async (row: string) => {
@@ -427,13 +427,14 @@ describe('scenarios', () => {
       await user.keyboard('{Escape}');
       return items;
     };
-    expect(await verbs('Upside')).toEqual(['Rename', 'Copy', 'Make default', 'Archive']);
+    expect(await verbs('Upside')).toEqual(['Rename', 'Copy', 'Make default', 'Archive', 'Delete']);
     expect(await verbs('Baseline')).toEqual([
       'Rename',
       'Copy',
       'Archive (the default cannot be archived)',
+      'Delete (the default scenario cannot be deleted)',
     ]);
-    expect(await verbs('Old plan')).toEqual(['Rename', 'Copy', 'Restore']);
+    expect(await verbs('Old plan')).toEqual(['Rename', 'Copy', 'Restore', 'Delete']);
   });
 
   it('creates a scenario in a dialog, with a toast', async () => {
@@ -560,6 +561,68 @@ describe('scenarios', () => {
     await waitFor(() => expect(called(calls, 'PATCH /api/admin/scenarios/2')).toBe(true));
     expect(bodyOf(calls, 'PATCH /api/admin/scenarios/2')).toEqual({ status: 'archived' });
     expect(await screen.findByText('Scenario Upside archived')).toBeInTheDocument();
+  });
+
+  it('deletes only after a confirmation that says what happens', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp({
+      route: '/admin/scenarios',
+      routes: {
+        ...READS,
+        'DELETE /api/admin/scenarios/2': json({ data: null, modelVersion: 5 }),
+      },
+    });
+    await choose(user, 'Upside', 'Delete');
+    const dialog = await screen.findByRole('alertdialog', { name: 'Delete scenario Upside?' });
+    expect(dialog).toHaveTextContent('cannot be undone');
+    expect(called(calls, 'DELETE /api/admin/scenarios/2')).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: 'Delete scenario' }));
+    await waitFor(() => expect(called(calls, 'DELETE /api/admin/scenarios/2')).toBe(true));
+    expect(await screen.findByText('Scenario Upside deleted')).toBeInTheDocument();
+  });
+
+  it('disables Delete for the default scenario and explains why', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/admin/scenarios', routes: READS });
+    await user.click(await screen.findByRole('button', { name: 'Actions for Baseline' }));
+    const item = await screen.findByRole('menuitem', {
+      name: 'Delete (the default scenario cannot be deleted)',
+    });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('disables Delete for the baseline scenario when it is not the default', async () => {
+    const user = userEvent.setup();
+    const swapped = [
+      { id: '1', code: 'baseline', name: 'Baseline', isDefault: false, status: 'active' },
+      { id: '2', code: 'upside', name: 'Upside', isDefault: true, status: 'active' },
+    ];
+    renderApp({
+      route: '/admin/scenarios',
+      routes: { ...READS, 'GET /api/model': json({ ...MODEL, scenarios: swapped }) },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Actions for Baseline' }));
+    const item = await screen.findByRole('menuitem', {
+      name: 'Delete (the baseline scenario cannot be deleted)',
+    });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps the dialog open and shows the refusal when the server blocks a delete', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/scenarios',
+      routes: {
+        ...READS,
+        'DELETE /api/admin/scenarios/2': BLOCKED('scenario upside is the default'),
+      },
+    });
+    await choose(user, 'Upside', 'Delete');
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete scenario' }));
+    expect(await within(dialog).findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
+      'is the default',
+    );
   });
 
   it('does not archive when the confirmation is cancelled, and returns focus', async () => {
