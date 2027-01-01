@@ -1,10 +1,10 @@
 import type { Page } from '@playwright/test';
 
 /**
- * Representative data for the measure, worksheet and scenario admin pages (#119): a cube per
- * measure family, measures with overrides, weights and custom formats, and names and codes long
- * enough that they must truncate. The fake backend serves the worksheet model; these pages get
- * this one on top of it.
+ * Representative data for the measure, worksheet and scenario admin pages (#119) on an
+ * attribute-format model (tech spec D27): a cube per measure family, measures with overrides,
+ * weights and custom formats, and names and codes long enough that they must truncate. The fake
+ * backend serves the worksheet model; these pages get this one on top of it.
  */
 
 export const LONG_MEASURE_NAME =
@@ -20,31 +20,24 @@ export const LONG_SCENARIO_CODE = 'DOWNSIDE_DELAYED_LAUNCH_SUPPLIER_OUTAGE_AND_R
 
 const FORMAT = { decimals: 0, thousandsSeparator: true, negativeStyle: 'minus', nullDisplay: '—' };
 
-const standard = (id: string, code: string, name: string, levels: string[]) => ({
+/** A standard dimension: its main item has the id `${id}0`, its attribute `${id}1`. */
+const standard = (id: string, code: string, name: string, mainItem: string, attribute: string) => ({
   id,
   code,
   name,
   kind: 'standard',
-  levels: levels.map((level, depth) => ({ id: `${id}-${depth}`, name: level, depth })),
+  mainItem: { attributeId: `${id}0`, name: mainItem },
+  attributes: [{ id: `${id}1`, dimensionId: id, code: attribute.toUpperCase(), name: attribute }],
 });
 
 export const MODEL = {
+  format: 2,
   modelVersion: 4,
   dimensions: [
-    standard('1', 'PRODUCT', 'Product', ['Category', 'Subcategory', 'Item']),
-    standard('2', 'LOCATION', 'Location', ['Region', 'Country', 'Store']),
-    standard('3', 'SEGMENT', LONG_DIMENSION_NAME, ['Group', 'Segment']),
-    {
-      id: '9',
-      code: 'TIME',
-      name: 'Time',
-      kind: 'time',
-      levels: ['Year', 'Quarter', 'Month', 'Week'].map((name, depth) => ({
-        id: `9-${depth}`,
-        name,
-        depth,
-      })),
-    },
+    standard('1', 'PRODUCT', 'Product', 'Item', 'Category'),
+    standard('2', 'LOCATION', 'Location', 'Store', 'Region'),
+    standard('3', 'SEGMENT', LONG_DIMENSION_NAME, 'Segment', 'Group'),
+    { id: '9', code: 'TIME', name: 'Time', kind: 'time' },
   ],
   cubes: [
     { id: '5', code: 'SALES', name: 'Sales', dimensionIds: ['1', '2', '3'] },
@@ -87,7 +80,6 @@ export const MODEL = {
         ],
       },
       editable: true,
-      editableLevels: { '1': ['1-2'] },
       spreadFallback: 'reject',
       validation: { min: 0, integer: true },
       numberFormat: { ...FORMAT, suffix: ' pcs', negativeStyle: 'parentheses' },
@@ -104,7 +96,12 @@ export const MODEL = {
       numberFormat: { ...FORMAT, decimals: 1, suffix: '%' },
     },
   ],
-  timeConfiguration: null,
+  timeConfiguration: {
+    type: 'gregorian_iso',
+    weekStartDay: 1,
+    horizonStartYear: 2026,
+    horizonEndYear: 2027,
+  },
   scenarios: [
     { id: '1', code: 'baseline', name: 'Baseline', isDefault: true, status: 'active' },
     { id: '2', code: 'upside', name: 'Upside', isDefault: false, status: 'active' },
@@ -123,21 +120,26 @@ export const WORKSHEETS = [
   {
     id: '7',
     name: 'Demand review',
-    rowDimensionIds: ['1', '2'],
-    slicerDimensionIds: ['3'],
+    rows: [
+      { dimensionId: '1', attributeId: '10' },
+      { dimensionId: '2', attributeId: '20' },
+    ],
     measureIds: ['70', '72'],
     horizon: { startPeriodId: '103', endPeriodId: '104' },
-    defaultView: { rowDepths: { '1': 2, '2': 1 }, timeDepth: 3 },
+    defaultView: { rowDepth: 1, timeDepth: 3 },
     hideNonDimensionedMeasures: false,
   },
   {
     id: '8',
     name: LONG_WORKSHEET_NAME,
-    rowDimensionIds: ['1', '3', '2'],
-    slicerDimensionIds: [],
+    rows: [
+      { dimensionId: '1', attributeId: '10' },
+      { dimensionId: '3', attributeId: '30' },
+      { dimensionId: '2', attributeId: '20' },
+    ],
     measureIds: ['70', '71', '73'],
     horizon: { startPeriodId: '101', endPeriodId: '102' },
-    defaultView: { rowDepths: { '1': 3, '3': 2, '2': 3 }, timeDepth: 2 },
+    defaultView: { rowDepth: 3, timeDepth: 2 },
     hideNonDimensionedMeasures: true,
   },
 ];
@@ -162,34 +164,10 @@ const TIME_MEMBERS = {
 };
 
 /** Serves the model, worksheets and time members above, over the fake backend's own answers. */
-export async function useModelAdmin(
-  page: Page,
-  overrides: { model?: unknown; worksheets?: unknown } = {},
-): Promise<void> {
+export async function useModelAdmin(page: Page): Promise<void> {
   // Routes added later are tried first, so these win over the fake backend's.
-  await page.route('**/api/model', (route) => route.fulfill({ json: overrides.model ?? MODEL }));
+  await page.route('**/api/model', (route) => route.fulfill({ json: MODEL }));
   await page.route('**/api/aggregators', (route) => route.fulfill({ json: { aggregators: [] } }));
-  await page.route('**/api/worksheets', (route) =>
-    route.fulfill({ json: overrides.worksheets ?? WORKSHEETS }),
-  );
+  await page.route('**/api/worksheets', (route) => route.fulfill({ json: WORKSHEETS }));
   await page.route('**/api/dimensions/9/members', (route) => route.fulfill({ json: TIME_MEMBERS }));
 }
-
-/**
- * The same model with the long dimension and measure names cut to one line. A name that wraps
- * onto a second line moves everything below it when the runner's fonts differ a little, so the
- * long-form screenshot uses this one; truncation is checked separately with the long names.
- */
-export const SHORT_NAMES_WORKSHEETS = WORKSHEETS.map((worksheet) =>
-  worksheet.id === '8' ? { ...worksheet, name: 'Weekly supply review' } : worksheet,
-);
-
-export const SHORT_NAMES_MODEL = {
-  ...MODEL,
-  dimensions: MODEL.dimensions.map((dimension) =>
-    dimension.id === '3' ? { ...dimension, name: 'Customer segment' } : dimension,
-  ),
-  measures: MODEL.measures.map((measure) =>
-    measure.id === '73' ? { ...measure, name: 'Adjusted forecast demand' } : measure,
-  ),
-};

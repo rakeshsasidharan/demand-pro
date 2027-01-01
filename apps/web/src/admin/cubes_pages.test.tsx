@@ -4,17 +4,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { encodeIntersections } from '@demandpro/domain';
 import { ADMIN, errorResponse, json, renderApp } from '../test_utils';
 
-const dimension = (id: string, name: string, kind = 'standard') => ({
+const dimension = (id: string, name: string, kind: 'standard' | 'time' = 'standard') => ({
   id,
   code: name.toUpperCase(),
   name,
   kind,
-  levels:
-    kind === 'time'
-      ? [0, 1, 2, 3].map((depth) => ({ id: `${id}${depth}`, name: `L${depth}`, depth }))
-      : [{ id: `${id}1`, name: 'Item', depth: 0 }],
+  ...(kind === 'time' ? {} : { mainItem: { attributeId: `${id}0`, name: 'Item' }, attributes: [] }),
 });
 const MODEL = {
+  format: 2,
   modelVersion: 4,
   dimensions: [
     dimension('1', 'Product'),
@@ -23,21 +21,23 @@ const MODEL = {
   ],
   cubes: [{ id: '5', code: 'SALES', name: 'Sales', dimensionIds: ['1', '2'] }],
   measures: [],
-  timeConfiguration: null,
+  timeConfiguration: {
+    type: 'gregorian_iso',
+    weekStartDay: 1,
+    horizonStartYear: 2026,
+    horizonEndYear: 2027,
+  },
   scenarios: [],
 };
+/** The main items of a dimension: ids run on from `${dimensionId}2`, so the first is `12`. */
 const members = (dimensionId: string, names: string[]) => ({
-  modelVersion: 4,
   dimensionId,
-  members: {
-    ids: ['1', ...names.map((_, i) => String(i + 2))].map((id) => `${dimensionId}${id}`),
-    codes: ['ALL', ...names.map((n) => n.toUpperCase())],
-    names: ['All', ...names],
-    parentIndex: [-1, ...names.map(() => 0)],
-    levelIndex: [0, ...names.map(() => 1)],
-    sortOrder: [0, ...names.map((_, i) => i)],
-    isLeaf: [false, ...names.map(() => true)],
-  },
+  mainItem: { attributeId: `${dimensionId}0`, name: 'Item' },
+  ids: names.map((_, i) => `${dimensionId}${i + 2}`),
+  codes: names.map((n) => n.toUpperCase()),
+  names,
+  sortOrder: names.map((_, i) => i),
+  attributes: [],
 });
 const intersections = (count: number) => ({
   modelVersion: 4,

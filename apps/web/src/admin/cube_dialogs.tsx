@@ -9,7 +9,7 @@ import { useEndpoints } from '../api/api_context';
 import { ConfirmDialog } from '../components/confirm_dialog';
 import { RowActions } from '../components/row_actions';
 import { blockingData, MutationError } from './blocking_errors';
-import { plural, returnFocusTo } from './dimension_dialogs';
+import { plural, returnFocusTo } from './dialog_helpers';
 import { useAdminMutation } from './use_admin_mutation';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';

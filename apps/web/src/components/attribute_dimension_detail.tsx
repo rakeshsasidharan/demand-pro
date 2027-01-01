@@ -9,7 +9,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useEndpoints } from '../api/api_context';
 import { useAttributeMembers } from '../admin/admin_model';
-import { plural } from '../admin/dimension_dialogs';
+import { plural } from '../admin/dialog_helpers';
 import { ImportPanel } from '../admin/import_panel';
 import { decodeMainItems, mainItemsSampleCsv } from '../admin/main_items';
 import { MissingObject } from '../admin/missing_object';

@@ -42,10 +42,18 @@ describe('cell edits', () => {
     const request = {
       scenarioId: 's1',
       worksheetId: 'w1',
-      edits: [{ members: { d: 'm' }, measureId: 'x', periodId: 'p', value: 5, expectedValue: 4 }],
+      edits: [
+        {
+          path: [{ attributeId: 'a', valueId: 'b' }],
+          measureId: 'x',
+          periodId: 'p',
+          value: 5,
+          expectedValue: 4,
+        },
+      ],
       dryRun: true,
     };
-    expect(await endpoints.cellsEdit(request)).toEqual(result);
+    expect(await endpoints.attribute.cellsEdit(request)).toEqual(result);
     const call = calls.find((entry) => entry.key === 'PATCH /api/cells');
     expect(JSON.parse(String(call?.init.body))).toEqual(request);
   });
@@ -53,10 +61,10 @@ describe('cell edits', () => {
   it('rejects an answer that does not match the contract', async () => {
     const { endpoints } = endpointsFor({ 'PATCH /api/cells': json({ applied: 'no' }) });
     await expect(
-      endpoints.cellsEdit({
+      endpoints.attribute.cellsEdit({
         scenarioId: 's1',
         worksheetId: 'w1',
-        edits: [{ members: {}, measureId: 'x', periodId: 'p', value: 1, expectedValue: null }],
+        edits: [{ path: [], measureId: 'x', periodId: 'p', value: 1, expectedValue: null }],
       }),
     ).rejects.toBeDefined();
   });

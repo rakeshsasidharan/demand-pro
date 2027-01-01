@@ -1,13 +1,14 @@
 import { createAggregatorRegistry, type AggregatorRegistry } from '@demandpro/aggregation';
-import { isAttributeModelResponse, type UpdateMeasure } from '@demandpro/domain';
+import { isAttributeModelResponse } from '@demandpro/domain';
 import { useQuery } from '@tanstack/react-query';
 import { GripVerticalIcon, InfoIcon } from 'lucide-react';
 import { useId, useState } from 'react';
-import { Controller, useForm, useWatch, type Control } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { useNavigate, useParams } from 'react-router';
 import { useEndpoints } from '../api/api_context';
 import { CodeBadge } from '../components/code_badge';
 import { ErrorPage } from '../components/error_page';
+import { NotConverted } from '../components/not_converted';
 import { FormFooter } from '../components/form_footer';
 import { PageContainer } from '../components/page_container';
 import { PageHeader } from '../components/page_header';
@@ -16,14 +17,7 @@ import { RowActions } from '../components/row_actions';
 import { formatMeasureValue } from '../format/number_format';
 import { MutationError } from './blocking_errors';
 import { DeleteMeasureDialog } from './delete_dialogs';
-import {
-  CheckboxField,
-  CheckboxOption,
-  FormSection,
-  SelectField,
-  SwitchField,
-  TextField,
-} from './form_fields';
+import { CheckboxField, FormSection, SelectField, SwitchField, TextField } from './form_fields';
 import {
   RULES,
   checkDraft,
@@ -34,7 +28,6 @@ import {
   registryFromServer,
   timeDimensionOf,
   type MeasureContext,
-  type MeasureDimension,
   type MeasureDraft,
 } from './measure_rules';
 import { MissingObject } from './missing_object';
@@ -96,8 +89,16 @@ export function MeasureFormPage() {
       </PageContainer>
     );
   }
+  const model = query.data;
+  if (!isAttributeModelResponse(model)) {
+    return (
+      <PageContainer width="narrow">
+        <NotConverted title="This measure cannot open yet" opens="Measures" />
+      </PageContainer>
+    );
+  }
   const measure =
-    measureId === undefined ? undefined : query.data.measures.find((m) => m.id === measureId);
+    measureId === undefined ? undefined : model.measures.find((m) => m.id === measureId);
   if (measureId !== undefined && measure === undefined) {
     return (
       <MissingObject
@@ -112,17 +113,14 @@ export function MeasureFormPage() {
       key={measure?.id ?? 'new'}
       measureId={measureId}
       initial={
-        measure === undefined
-          ? emptyDraft(query.data.cubes[0]?.id ?? '')
-          : draftFromMeasure(measure)
+        measure === undefined ? emptyDraft(model.cubes[0]?.id ?? '') : draftFromMeasure(measure)
       }
       context={{
-        cubes: query.data.cubes,
-        dimensions: query.data.dimensions,
-        measures: query.data.measures,
+        cubes: model.cubes,
+        dimensions: model.dimensions,
+        measures: model.measures,
         editingId: measureId,
         registry: registryFromServer(aggregators.data),
-        attributeFormat: isAttributeModelResponse(query.data),
       }}
     />
   );
@@ -151,32 +149,15 @@ function MeasureForm({
     }
   };
   const done = (): void => void navigate('/admin/measures');
-  const attributeFormat = context.attributeFormat === true;
-  /** On the attribute model the body has no editable levels (D28). */
-  function saveAttributeMeasure(body: NonNullable<ReturnType<typeof checkDraft>['payload']>) {
-    const { editableLevels: _levels, ...rest } = body;
-    void _levels;
-    return measureId === undefined
-      ? endpoints.admin.createAttributeMeasure(rest)
-      : endpoints.admin.updateAttributeMeasure(measureId, {
-          ...rest,
-          validation: Object.keys(rest.validation ?? {}).length === 0 ? null : rest.validation,
-        });
-  }
-
   const save = useAdminMutation(
     (body: NonNullable<ReturnType<typeof checkDraft>['payload']>) =>
-      attributeFormat
-        ? saveAttributeMeasure(body)
-        : measureId === undefined
-          ? endpoints.admin.createMeasure(body)
-          : endpoints.admin.updateMeasure(measureId, {
-              ...body,
-              // Clearing a restriction must be said explicitly on update.
-              editableLevels:
-                Object.keys(body.editableLevels ?? {}).length === 0 ? null : body.editableLevels,
-              validation: Object.keys(body.validation ?? {}).length === 0 ? null : body.validation,
-            } as UpdateMeasure),
+      measureId === undefined
+        ? endpoints.admin.createAttributeMeasure(body)
+        : endpoints.admin.updateAttributeMeasure(measureId, {
+            ...body,
+            // Clearing the validation must be said explicitly on update.
+            validation: Object.keys(body.validation ?? {}).length === 0 ? null : body.validation,
+          }),
     { onSuccess: done },
   );
 
@@ -289,7 +270,6 @@ function MeasureForm({
                       overrides: [],
                       order: undefined,
                       weightMeasureId: '',
-                      editableLevels: {},
                     })
                   }
                 >
@@ -541,11 +521,7 @@ function MeasureForm({
 
         <FormSection
           title="Editing"
-          description={
-            attributeFormat
-              ? 'Whether planners can change values. An editable measure is editable at every grouping.'
-              : 'Whether planners can change values, and where.'
-          }
+          description="Whether planners can change values. An editable measure is editable at every grouping."
         >
           <SwitchField
             control={form.control}
@@ -582,14 +558,6 @@ function MeasureForm({
                   </FieldSet>
                 )}
               />
-              {attributeFormat ? null : (
-                <EditableLevels
-                  control={form.control}
-                  dimensions={dimensionIds
-                    .map((dimensionId) => context.dimensions.find((d) => d.id === dimensionId))
-                    .filter((d): d is MeasureDimension => d !== undefined)}
-                />
-              )}
             </>
           ) : null}
         </FormSection>
@@ -716,53 +684,5 @@ function MeasureForm({
         />
       )}
     </PageContainer>
-  );
-}
-
-function EditableLevels({
-  control,
-  dimensions,
-}: {
-  control: Control<MeasureDraft>;
-  dimensions: readonly MeasureDimension[];
-}) {
-  return (
-    <Controller
-      name="editableLevels"
-      control={control}
-      render={({ field }) => {
-        const value = field.value;
-        return (
-          <FieldSet className="min-w-0 gap-3">
-            <FieldLegend variant="label" className="mb-0">
-              Levels where editing is allowed (none ticked means every level)
-            </FieldLegend>
-            {dimensions.map((dimension) => (
-              <FieldSet key={dimension.id} className="min-w-0 gap-2">
-                <FieldLegend variant="label" className="mb-0 font-normal text-muted-foreground">
-                  {dimension.name}
-                </FieldLegend>
-                {(dimension.levels ?? []).map((level) => (
-                  <CheckboxOption
-                    key={level.id}
-                    label={level.name}
-                    checked={value[dimension.id]?.includes(level.id) ?? false}
-                    onCheckedChange={(checked) => {
-                      const current = value[dimension.id] ?? [];
-                      field.onChange({
-                        ...value,
-                        [dimension.id]: checked
-                          ? [...current, level.id]
-                          : current.filter((levelId) => levelId !== level.id),
-                      });
-                    }}
-                  />
-                ))}
-              </FieldSet>
-            ))}
-          </FieldSet>
-        );
-      }}
-    />
   );
 }

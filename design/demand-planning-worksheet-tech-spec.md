@@ -18,8 +18,9 @@
 > and a worksheet groups its rows by any attributes in any order (D27–D31).
 > The sections on the model, import, aggregation, spreading, the API,
 > projection and the web app describe that design. It is built by the Phase 11
-> issues (§16); until they land, the code still runs the tree model these
-> sections replace.
+> issues (§16). The web app has no tree pages any more (#260): a tree model
+> that is not converted yet shows a "cannot open yet" notice until an
+> administrator converts it (§4.6).
 
 ---
 
@@ -1100,7 +1101,9 @@ row and slicer dimensions, and `intersections:generate` takes main item ids, one
 list per cube dimension (D17). A route of only one format answers `409` on a
 model in the other: `model_not_converted` for an attribute route on a tree
 model, and `model_converted` for a tree route (levels and member reorder) once
-the model is converted.
+the model is converted. The web app calls only the attribute routes (and the
+read routes, to tell the two formats apart); the tree routes have no caller
+left and go with the tree import path in a follow-up to #260.
 
 ### 8.2 Compact payloads
 

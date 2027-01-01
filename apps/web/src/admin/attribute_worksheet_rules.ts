@@ -7,7 +7,17 @@ import {
   type CreateAttributeWorksheet,
   type WorksheetRow,
 } from '@demandpro/domain';
-import { TIME_LEVEL_NAMES, type Period } from './worksheet_rules';
+
+export const TIME_LEVEL_NAMES = ['Year', 'Quarter', 'Month', 'Week'] as const;
+
+/** A period of the time dimension as the horizon pickers show it. */
+export interface Period {
+  id: string;
+  name: string;
+  levelIndex: number;
+  startDate: string;
+  endDate: string;
+}
 
 /**
  * The worksheet form on the attribute model (tech spec D28, UI spec §10.10): row attributes in

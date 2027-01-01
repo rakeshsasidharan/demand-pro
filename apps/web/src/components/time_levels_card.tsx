@@ -1,6 +1,6 @@
 import type { CompactMembers } from '@demandpro/domain';
-import { TIME_LEVEL_NAMES } from '../admin/worksheet_rules';
-import { plural } from '../admin/dimension_dialogs';
+import { TIME_LEVEL_NAMES } from '../admin/attribute_worksheet_rules';
+import { plural } from '../admin/dialog_helpers';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Item,

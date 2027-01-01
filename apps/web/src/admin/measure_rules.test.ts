@@ -1,5 +1,5 @@
 import { createAggregatorRegistry, defineAggregator } from '@demandpro/aggregation';
-import type { Dimension, MeasureDefinition, ReadCube } from '@demandpro/domain';
+import type { AttributeMeasure, ReadCube } from '@demandpro/domain';
 import { describe, expect, it } from 'vitest';
 import {
   checkDraft,
@@ -8,22 +8,15 @@ import {
   draftToPayload,
   emptyDraft,
   type MeasureContext,
+  type MeasureDimension,
   type MeasureDraft,
 } from './measure_rules';
 
-const dim = (id: string, name: string, kind: 'standard' | 'time' = 'standard'): Dimension => ({
-  id,
-  code: name.toUpperCase(),
-  name,
-  kind,
-  levels:
-    kind === 'time'
-      ? [0, 1, 2, 3].map((depth) => ({ id: `${id}${depth}`, name: `T${depth}`, depth }))
-      : [
-          { id: `${id}1`, name: 'Group', depth: 0 },
-          { id: `${id}2`, name: 'Item', depth: 1 },
-        ],
-});
+const dim = (
+  id: string,
+  name: string,
+  kind: 'standard' | 'time' = 'standard',
+): MeasureDimension => ({ id, name, kind });
 const DIMENSIONS = [dim('1', 'Product'), dim('2', 'Location'), dim('9', 'Time', 'time')];
 const CUBE: ReadCube = { id: '5', code: 'SALES', name: 'Sales', dimensionIds: ['1', '2'] };
 const NUMBER_FORMAT = {
@@ -32,7 +25,7 @@ const NUMBER_FORMAT = {
   negativeStyle: 'minus' as const,
   nullDisplay: '—',
 };
-const MEASURE: MeasureDefinition = {
+const MEASURE: AttributeMeasure = {
   id: '70',
   code: 'UNITS',
   name: 'Units',
@@ -105,7 +98,7 @@ describe('checkDraft', () => {
   });
 
   it('rejects a weight measure that would loop back to the measure being edited', () => {
-    const weighted: MeasureDefinition = {
+    const weighted: AttributeMeasure = {
       ...MEASURE,
       id: '71',
       code: 'PRICE',
@@ -178,14 +171,6 @@ describe('checkDraft', () => {
     expect(checkDraft(draft({ decimals: '9' }), context()).problems.length).toBeGreaterThan(0);
     expect(checkDraft(draft({ name: ' ' }), context()).problems.length).toBeGreaterThan(0);
   });
-
-  it('rejects editable levels that do not belong to the dimension', () => {
-    const bad = checkDraft(draft({ editableLevels: { '1': ['22'] } }), context());
-    expect(bad.problems.join(' ')).toMatch(/does not belong/);
-    const good = checkDraft(draft({ editableLevels: { '1': ['12'] } }), context());
-    expect(good.problems).toEqual([]);
-    expect(good.payload?.editableLevels).toEqual({ '1': ['12'] });
-  });
 });
 
 describe('draftToPayload', () => {
@@ -200,22 +185,14 @@ describe('draftToPayload', () => {
     expect(payload.numberFormat).not.toHaveProperty('prefix');
   });
 
-  it('clears the editable levels of a read-only measure', () => {
-    const payload = draftToPayload(draft({ editable: false, editableLevels: { '1': ['11'] } })) as {
-      editableLevels: unknown;
-    };
-    expect(payload.editableLevels).toEqual({});
-  });
-
   it('round-trips an existing measure', () => {
-    const full: MeasureDefinition = {
+    const full: AttributeMeasure = {
       ...MEASURE,
       aggregation: {
         default: 'sum',
         overrides: [{ dimensionId: '9', rule: 'last' }],
         order: ['9', '1', '2'],
       },
-      editableLevels: { '1': ['12'] },
       validation: { min: 0, max: 10, integer: true },
       numberFormat: { ...NUMBER_FORMAT, prefix: '$', decimals: 2 },
     };
@@ -223,38 +200,20 @@ describe('draftToPayload', () => {
     expect(result.problems).toEqual([]);
     expect(result.payload).toMatchObject({
       aggregation: full.aggregation,
-      editableLevels: full.editableLevels,
       validation: full.validation,
       numberFormat: full.numberFormat,
     });
   });
 });
 
-describe('the attribute format (D27)', () => {
-  const attributeContext = (): MeasureContext =>
-    context({
-      attributeFormat: true,
-      dimensions: [
-        { id: '1', name: 'Product', kind: 'standard' },
-        { id: '2', name: 'Location', kind: 'standard' },
-        { id: '9', name: 'Time', kind: 'time' },
-      ],
-    });
-
+describe('the attribute model (D27, D28)', () => {
   it('sends no editable levels', () => {
-    const payload = draftToPayload(draft({ editableLevels: { '1': ['12'] } }), true);
-    expect(payload).not.toHaveProperty('editableLevels');
-  });
-
-  it('accepts a measure without checking levels the dimensions no longer have', () => {
-    const result = checkDraft(draft({ editableLevels: { '1': ['22'] } }), attributeContext());
-    expect(result.problems).toEqual([]);
-    expect(result.payload).not.toHaveProperty('editableLevels');
-    expect(result.payload).toMatchObject({ code: 'REV', name: 'Revenue', cubeId: '5' });
+    expect(draftToPayload(draft())).not.toHaveProperty('editableLevels');
+    expect(checkDraft(draft(), context()).payload).not.toHaveProperty('editableLevels');
   });
 
   it('still reports the other problems', () => {
-    expect(checkDraft(draft({ name: ' ' }), attributeContext()).problems.length).toBeGreaterThan(0);
+    expect(checkDraft(draft({ name: ' ' }), context()).problems.length).toBeGreaterThan(0);
   });
 });
 

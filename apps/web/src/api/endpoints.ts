@@ -9,34 +9,18 @@ import {
   type AttributeCellEditRequest,
   type AttributeCellQuery,
   CellEditResultSchema,
-  CellQueryResultSchema,
   HealthResponseSchema,
-  IntersectionsResponseSchema,
   MembersResponseSchema,
-  ModelResponseSchema,
   SessionUserSchema,
   VersionsSchema,
   WorksheetSchema,
-  type CellEditRequest,
-  type CellQuery,
   type CreateCube,
   type CopyScenario,
-  type CreateDimension,
   type CreateScenario,
-  type CreateWorksheet,
   type UpdateScenario,
-  type UpdateWorksheet,
-  type CreateMeasure,
-  type UpdateMeasure,
   type GenerateIntersections,
   type UpdateCube,
-  type CreateLevel,
-  type CreateMember,
-  type ReorderLevels,
-  type ReorderMembers,
   type TimeConfiguration,
-  type UpdateDimension,
-  type UpdateMember,
   type CreateAttribute,
   type CreateAttributeDimension,
   type CreateAttributeMeasure,
@@ -79,10 +63,11 @@ const ValuesImportedSchema = z.object({
   modelVersion: z.number().int(),
 });
 
-const WorksheetListSchema = z.array(WorksheetSchema);
-
 /** `GET /worksheets` in either format: tree worksheets, or attribute worksheets with `rows`. */
-const AnyWorksheetListSchema = z.union([WorksheetListSchema, AttributeWorksheetsResponseSchema]);
+const AnyWorksheetListSchema = z.union([
+  z.array(WorksheetSchema),
+  AttributeWorksheetsResponseSchema,
+]);
 
 /** A worksheet in either model format: `rowDimensionIds` on the tree model, `rows` on the attribute one. */
 const AnyWorksheetSchema = z.union([WorksheetSchema, AttributeWorksheetSchema]);
@@ -123,21 +108,10 @@ export function createEndpoints(client: ApiClient) {
     /** `POST /auth/logout`: clears the session cookies. */
     signOut: () => client.post('/auth/logout'),
     session: (signal?: AbortSignal) => client.get('/api/me', SessionUserSchema, signal),
-    worksheets: (signal?: AbortSignal) =>
-      client.get('/api/worksheets', WorksheetListSchema, signal),
-    worksheet: (id: string, signal?: AbortSignal) =>
-      client.get(`/api/worksheets/${encodeURIComponent(id)}`, WorksheetSchema, signal),
-    /** `POST /cells/query` (§8.3). */
-    cellsQuery: (query: CellQuery) =>
-      client.postJson('/api/cells/query', query, CellQueryResultSchema),
-    /** `PATCH /cells` (§8.4): an ordered edit batch, or its dry run. */
-    cellsEdit: (request: CellEditRequest) =>
-      client.sendJson('PATCH', '/api/cells', request, CellEditResultSchema),
-    /** `GET /model` (§8.1): dimensions, cubes, measures, time configuration and scenarios. */
-    model: (signal?: AbortSignal) => client.get('/api/model', ModelResponseSchema, signal),
     /**
-     * `GET /model` (§8.1) in the format of the head model: the tree payload, or the attribute
-     * payload with `format: 2` (D27). The admin pages read this one and branch on the format.
+     * `GET /model` (§8.1) in the format of the head model: the tree payload of a model that is
+     * not converted yet (§4.6), or the attribute payload with `format: 2` (D27). Pages branch on
+     * the format and ask for the conversion when it is a tree.
      */
     anyModel: (signal?: AbortSignal) => client.get('/api/model', AnyModelResponseSchema, signal),
     /** `GET /worksheets` in the format of the head model. */
@@ -153,18 +127,11 @@ export function createEndpoints(client: ApiClient) {
     /** `GET /aggregators`: the custom aggregators registered on the server, with their flags. */
     aggregators: async (signal?: AbortSignal) =>
       (await client.get('/api/aggregators', AggregatorsResponseSchema, signal)).aggregators,
-    /** `GET /dimensions/:id/members` (§8.2). */
+    /** `GET /dimensions/:id/members` of the time dimension, which keeps its tree (§8.2, D3). */
     members: (dimensionId: string, signal?: AbortSignal) =>
       client.get(
         `/api/dimensions/${encodeURIComponent(dimensionId)}/members`,
         MembersResponseSchema,
-        signal,
-      ),
-    /** `GET /cubes/:id/intersections` (§8.2); the payload carries the intersection count. */
-    intersections: (cubeId: string, signal?: AbortSignal) =>
-      client.get(
-        `/api/cubes/${encodeURIComponent(cubeId)}/intersections`,
-        IntersectionsResponseSchema,
         signal,
       ),
     /** `GET /worksheets/:id` in the format of the head model. */
@@ -194,15 +161,6 @@ export function createEndpoints(client: ApiClient) {
         client.sendJson('PATCH', '/api/cells', request, CellEditResultSchema),
     },
     admin: {
-      createWorksheet: (body: CreateWorksheet) =>
-        client.postJson('/api/admin/worksheets', body, MutatedSchema),
-      updateWorksheet: (id: string, body: UpdateWorksheet) =>
-        client.sendJson(
-          'PATCH',
-          `/api/admin/worksheets/${encodeURIComponent(id)}`,
-          body,
-          MutatedSchema,
-        ),
       deleteWorksheet: (id: string) =>
         client.sendJson(
           'DELETE',
@@ -223,15 +181,6 @@ export function createEndpoints(client: ApiClient) {
       copyScenario: (id: string, body: CopyScenario) =>
         client.postJson(
           `/api/admin/scenarios/${encodeURIComponent(id)}::copy`,
-          body,
-          MutatedSchema,
-        ),
-      createMeasure: (body: CreateMeasure) =>
-        client.postJson('/api/admin/measures', body, MutatedSchema),
-      updateMeasure: (id: string, body: UpdateMeasure) =>
-        client.sendJson(
-          'PATCH',
-          `/api/admin/measures/${encodeURIComponent(id)}`,
           body,
           MutatedSchema,
         ),
@@ -262,72 +211,11 @@ export function createEndpoints(client: ApiClient) {
       /** `PUT /admin/time-configuration` (§8.1): configuration, horizon and closed-through date. */
       updateTimeConfiguration: (config: TimeConfiguration) =>
         client.sendJson('PUT', '/api/admin/time-configuration', config, MutatedSchema),
-      createDimension: (body: CreateDimension) =>
-        client.postJson('/api/admin/dimensions', body, MutatedSchema),
-      updateDimension: (id: string, body: UpdateDimension) =>
-        client.sendJson(
-          'PATCH',
-          `/api/admin/dimensions/${encodeURIComponent(id)}`,
-          body,
-          MutatedSchema,
-        ),
       deleteDimension: (id: string) =>
         client.sendJson(
           'DELETE',
           `/api/admin/dimensions/${encodeURIComponent(id)}`,
           undefined,
-          MutatedSchema,
-        ),
-      addLevel: (dimensionId: string, body: CreateLevel) =>
-        client.postJson(
-          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels`,
-          body,
-          MutatedSchema,
-        ),
-      renameLevel: (dimensionId: string, levelId: string, name: string) =>
-        client.sendJson(
-          'PATCH',
-          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels/${encodeURIComponent(levelId)}`,
-          { name },
-          MutatedSchema,
-        ),
-      reorderLevels: (dimensionId: string, body: ReorderLevels) =>
-        client.postJson(
-          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels:reorder`,
-          body,
-          MutatedSchema,
-        ),
-      deleteLevel: (dimensionId: string, levelId: string) =>
-        client.sendJson(
-          'DELETE',
-          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/levels/${encodeURIComponent(levelId)}`,
-          undefined,
-          MutatedSchema,
-        ),
-      createMember: (dimensionId: string, body: CreateMember) =>
-        client.postJson(
-          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members`,
-          body,
-          MutatedSchema,
-        ),
-      updateMember: (dimensionId: string, memberId: string, body: UpdateMember) =>
-        client.sendJson(
-          'PATCH',
-          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members/${encodeURIComponent(memberId)}`,
-          body,
-          MutatedSchema,
-        ),
-      deleteMember: (dimensionId: string, memberId: string, cascade: boolean) =>
-        client.sendJson(
-          'DELETE',
-          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members/${encodeURIComponent(memberId)}?cascade=${cascade}`,
-          undefined,
-          MutatedSchema,
-        ),
-      reorderMembers: (dimensionId: string, body: ReorderMembers) =>
-        client.postJson(
-          `/api/admin/dimensions/${encodeURIComponent(dimensionId)}/members::reorder`,
-          body,
           MutatedSchema,
         ),
       /** Attribute model (D27): a dimension is created with its main item's name. */

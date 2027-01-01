@@ -16,7 +16,7 @@ import { DataTable, type DataTableColumn } from '../components/data_table';
 import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
 import { MutationError } from './blocking_errors';
-import { returnFocusTo } from './dimension_dialogs';
+import { returnFocusTo } from './dialog_helpers';
 import { previewGeneration } from './generation';
 import { buildMemberTree, type MemberTree } from './member_tree';
 import { MemberPicker } from './member_picker';
@@ -112,10 +112,10 @@ export interface IntersectionsCardProps {
   readonly count: UseQueryResult<IntersectionsResponse>;
   readonly members: MembersState;
   /**
-   * Turns the picked members into the request's lists, one per cube dimension. On the attribute
-   * model the All member is replaced by every main item; by default the picks are sent as they are.
+   * Turns the picked members into the request's lists, one per cube dimension: the All member is
+   * replaced by every main item.
    */
-  readonly toRequest?: (selections: string[][]) => string[][];
+  readonly toRequest: (selections: string[][]) => string[][];
 }
 
 type Step = 'closed' | 'select' | 'confirm';
@@ -131,7 +131,7 @@ export function IntersectionsCard({
   dimensionNames,
   count,
   members,
-  toRequest = (selections) => selections,
+  toRequest,
 }: IntersectionsCardProps) {
   const endpoints = useEndpoints();
   const [step, setStep] = useState<Step>('closed');

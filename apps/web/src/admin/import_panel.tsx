@@ -125,7 +125,7 @@ export function importStage(
 
 /** Uploads a CSV file through the presigned flow (#40) and shows the validation report. */
 export interface ImportPanelProps {
-  type: 'members' | 'items' | 'intersections' | 'holds';
+  type: 'items' | 'intersections' | 'holds';
   /** Required for intersection and holds imports: the cube the rows belong to. */
   cubeCode?: string;
   /** Required for a main items file (`items`): the dimension it fills. */
