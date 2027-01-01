@@ -2,7 +2,6 @@ import {
   CopyScenarioSchema,
   CreateCubeSchema,
   CreateDimensionSchema,
-  CreateLevelSchema,
   CreateMeasureSchema,
   CreateMemberSchema,
   CreateScenarioSchema,
@@ -10,11 +9,8 @@ import {
   DbIdSchema,
   DeleteMemberQuerySchema,
   GenerateIntersectionsSchema,
-  ReorderLevelsSchema,
-  ReorderMembersSchema,
   UpdateCubeSchema,
   UpdateDimensionSchema,
-  UpdateLevelSchema,
   UpdateMeasureSchema,
   UpdateMemberSchema,
   UpdateScenarioSchema,
@@ -50,15 +46,13 @@ export interface AdminRoutesOptions {
    * The attribute model's admin changes (tech spec §4.6, D27). With it, the routes the two
    * models share (dimensions, members, time, cubes, measures, worksheets and scenarios) serve
    * whichever format the head is in, and the attribute-only routes (attributes, the main items
-   * file) are registered too. A tree-only route (levels, member reorder) on an attribute head
-   * answers `409 model_converted`.
+   * file) are registered too.
    */
   attribute?: { readonly service: AttributeModelChangeService };
 }
 
 const IdParams = z.strictObject({ id: DbIdSchema });
 const MemberParams = z.strictObject({ id: DbIdSchema, memberId: DbIdSchema });
-const LevelParams = z.strictObject({ id: DbIdSchema, levelId: DbIdSchema });
 
 /**
  * The admin endpoints of tech spec §8.1 under `/api/admin`. Every body is validated with Zod;
@@ -99,7 +93,7 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
     modelVersion: result.modelVersion,
   });
 
-  // Dimensions and levels
+  // Dimensions
   app.post(
     '/api/admin/dimensions',
     either('POST', '/api/admin/dimensions', async (request, res) => {
@@ -122,25 +116,6 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
       return reply(await service.deleteDimension(getActor(request), id));
     }),
   );
-  app.post('/api/admin/dimensions/:id/levels', async (request, res) => {
-    const { id } = IdParams.parse(request.params);
-    const input = CreateLevelSchema.parse(request.body);
-    return res.code(201).send(reply(await service.addLevel(getActor(request), id, input)));
-  });
-  app.patch('/api/admin/dimensions/:id/levels/:levelId', async (request) => {
-    const { id, levelId } = LevelParams.parse(request.params);
-    const input = UpdateLevelSchema.parse(request.body);
-    return reply(await service.renameLevel(getActor(request), id, levelId, input.name));
-  });
-  app.post('/api/admin/dimensions/:id/levels::reorder', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    const input = ReorderLevelsSchema.parse(request.body);
-    return reply(await service.reorderLevels(getActor(request), id, input));
-  });
-  app.delete('/api/admin/dimensions/:id/levels/:levelId', async (request) => {
-    const { id, levelId } = LevelParams.parse(request.params);
-    return reply(await service.deleteLevel(getActor(request), id, levelId));
-  });
 
   // Members
   app.post(
@@ -151,11 +126,6 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
       return res.code(201).send(reply(await service.createMember(getActor(request), id, input)));
     }),
   );
-  app.post('/api/admin/dimensions/:id/members::reorder', async (request) => {
-    const { id } = IdParams.parse(request.params);
-    const input = ReorderMembersSchema.parse(request.body);
-    return reply(await service.reorderMembers(getActor(request), id, input));
-  });
   app.patch(
     '/api/admin/dimensions/:id/members/:memberId',
     either('PATCH', '/api/admin/dimensions/:id/members/:memberId', async (request) => {

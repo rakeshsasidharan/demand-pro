@@ -3,7 +3,6 @@ import type {
   CopyScenario,
   CreateCube,
   CreateDimension,
-  CreateLevel,
   CreateMeasure,
   CreateMember,
   CreateScenario,
@@ -13,8 +12,6 @@ import type {
   MeasureDefinition,
   Member,
   Scenario,
-  ReorderLevels,
-  ReorderMembers,
   TimeConfiguration,
   UpdateCube,
   UpdateDimension,
@@ -63,23 +60,10 @@ export interface TimeConfigurationResult {
  * document implements it (`ModelChangeService`).
  */
 export interface AdminModelService {
-  // Dimensions and levels
+  // Dimensions
   createDimension(actor: string, input: CreateDimension): Promise<Mutated<Dimension>>;
   updateDimension(actor: string, id: string, input: UpdateDimension): Promise<Mutated<Dimension>>;
   deleteDimension(actor: string, id: string): Promise<Mutated<null>>;
-  addLevel(actor: string, dimensionId: string, input: CreateLevel): Promise<Mutated<Dimension>>;
-  renameLevel(
-    actor: string,
-    dimensionId: string,
-    levelId: string,
-    name: string,
-  ): Promise<Mutated<Dimension>>;
-  deleteLevel(actor: string, dimensionId: string, levelId: string): Promise<Mutated<Dimension>>;
-  reorderLevels(
-    actor: string,
-    dimensionId: string,
-    input: ReorderLevels,
-  ): Promise<Mutated<Dimension>>;
   createMember(actor: string, dimensionId: string, input: CreateMember): Promise<Mutated<Member>>;
   updateMember(
     actor: string,
@@ -87,11 +71,6 @@ export interface AdminModelService {
     memberId: string,
     input: UpdateMember,
   ): Promise<Mutated<Member>>;
-  reorderMembers(
-    actor: string,
-    dimensionId: string,
-    input: ReorderMembers,
-  ): Promise<Mutated<{ memberIds: string[] }>>;
   deleteMember(
     actor: string,
     dimensionId: string,

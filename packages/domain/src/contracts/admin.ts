@@ -62,41 +62,6 @@ export const UpdateDimensionSchema = z
   .refine(atLeastOneField, AT_LEAST_ONE);
 export type UpdateDimension = z.infer<typeof UpdateDimensionSchema>;
 
-export const CreateLevelSchema = z.strictObject({
-  name: NameSchema,
-  /** Zero-based depth. Omit to add the level below the current leaf level. */
-  depth: z
-    .number()
-    .int()
-    .min(0)
-    .max(MAX_DIMENSION_LEVELS - 1)
-    .optional(),
-});
-export type CreateLevel = z.infer<typeof CreateLevelSchema>;
-
-export const UpdateLevelSchema = z.strictObject({ name: NameSchema });
-export type UpdateLevel = z.infer<typeof UpdateLevelSchema>;
-
-export const ReorderLevelsSchema = z
-  .strictObject({
-    /** Every level of the dimension, top to leaf, in the new order. */
-    levelIds: z.array(DbIdSchema).min(1).max(MAX_DIMENSION_LEVELS),
-  })
-  .superRefine((body, ctx) => {
-    const seen = new Set<string>();
-    body.levelIds.forEach((id, index) => {
-      if (seen.has(id)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['levelIds', index],
-          message: `"${id}" is listed more than once`,
-        });
-      }
-      seen.add(id);
-    });
-  });
-export type ReorderLevels = z.infer<typeof ReorderLevelsSchema>;
-
 // --- Members ----------------------------------------------------------------
 
 const MemberAttributesSchema = z.record(z.string().min(1), AttributeValueSchema);
@@ -124,27 +89,6 @@ export const UpdateMemberSchema = z
   })
   .refine(atLeastOneField, AT_LEAST_ONE);
 export type UpdateMember = z.infer<typeof UpdateMemberSchema>;
-
-export const ReorderMembersSchema = z
-  .strictObject({
-    parentId: DbIdSchema,
-    /** Every child of the parent, in the new order. */
-    memberIds: z.array(DbIdSchema).min(1),
-  })
-  .superRefine((body, ctx) => {
-    const seen = new Set<string>();
-    body.memberIds.forEach((id, index) => {
-      if (seen.has(id)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['memberIds', index],
-          message: `"${id}" is listed more than once`,
-        });
-      }
-      seen.add(id);
-    });
-  });
-export type ReorderMembers = z.infer<typeof ReorderMembersSchema>;
 
 export const DeleteMemberQuerySchema = z.strictObject({
   /** Delete the member's descendants too. */

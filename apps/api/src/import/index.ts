@@ -5,7 +5,6 @@ export {
   LAMBDA_BYTES_PER_SECOND,
   LAMBDA_MAX_BYTES,
 } from './limits';
-export { LEVELS_HEADER, MEMBERS_HEADER, type MembersFiles } from './members_files';
 export {
   DEFAULT_MAX_ISSUES,
   ImportError,

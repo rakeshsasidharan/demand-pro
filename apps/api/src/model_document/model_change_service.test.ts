@@ -244,130 +244,6 @@ describe('dimensions', () => {
   });
 });
 
-describe('levels', () => {
-  it('adds a level below the leaf level, renames it and deletes it', async () => {
-    const h = await harness();
-    const product = dimensionByCode(h.document, 'PRODUCT');
-    const added = await h.service.addLevel(ACTOR, product.id, { name: 'Variant' });
-    expect(added.data.levels.map((l) => [l.name, l.depth])).toEqual([
-      ['Category', 0],
-      ['Family', 1],
-      ['Product', 2],
-      ['Variant', 3],
-    ]);
-    const variant = added.data.levels[3]!.id;
-    const renamed = await h.service.renameLevel(ACTOR, product.id, variant, 'SKU');
-    expect(renamed.data.levels[3]).toMatchObject({ id: variant, name: 'SKU' });
-    const deleted = await h.service.deleteLevel(ACTOR, product.id, variant);
-    expect(deleted.data.levels.map((l) => l.name)).toEqual(['Category', 'Family', 'Product']);
-    expect(deleted.modelVersion).toBe(4);
-  });
-
-  it('blocks a level above levels that hold members, and deleting a level with members', async () => {
-    const h = await harness();
-    const product = dimensionByCode(h.document, 'PRODUCT');
-    const above = await failure(h.service.addLevel(ACTOR, product.id, { name: 'Top', depth: 0 }));
-    expect(above.statusCode).toBe(409);
-    const family = levelIdByName(h.document, 'PRODUCT', 'Family');
-    const inUse = await failure(h.service.deleteLevel(ACTOR, product.id, family));
-    expect(inUse.statusCode).toBe(409);
-    expect(inUse.message).toBe('Level Family is still in use');
-  });
-
-  it('refuses to delete the last level', async () => {
-    const h = await harness();
-    const created = await h.service.createDimension(ACTOR, {
-      code: 'ONE',
-      name: 'One',
-      levels: ['Only'],
-    });
-    const only = created.data.levels[0]!.id;
-    const error = await failure(h.service.deleteLevel(ACTOR, created.data.id, only));
-    expect(error.statusCode).toBe(422);
-    expect(error.message).toBe('A dimension needs at least one level');
-  });
-
-  it('reorders levels without members as one change of their depths', async () => {
-    const h = await harness();
-    const created = await h.service.createDimension(ACTOR, {
-      code: 'CHANNEL',
-      name: 'Channel',
-      levels: ['Group', 'Channel', 'Outlet'],
-    });
-    const [group, channel, outlet] = created.data.levels.map((l) => l.id) as [
-      string,
-      string,
-      string,
-    ];
-    const reordered = await h.service.reorderLevels(ACTOR, created.data.id, {
-      levelIds: [outlet, group, channel],
-    });
-    expect(reordered.modelVersion).toBe(3);
-    expect(reordered.data.levels.map((l) => [l.id, l.depth])).toEqual([
-      [outlet, 0],
-      [group, 1],
-      [channel, 2],
-    ]);
-    expect((await h.log.modelHead()).change).toMatchObject({
-      entity: 'dimension',
-      entityId: created.data.id,
-      action: 'update',
-    });
-    const again = await h.service.reorderLevels(ACTOR, created.data.id, {
-      levelIds: [outlet, group, channel],
-    });
-    expect(again.modelVersion).toBe(3);
-  });
-
-  it('blocks reordering levels that hold members with the blocking data of today', async () => {
-    const h = await harness();
-    const product = dimensionByCode(h.document, 'PRODUCT');
-    const [category, family, leaf] = ['Category', 'Family', 'Product'].map((name) =>
-      levelIdByName(h.document, 'PRODUCT', name),
-    ) as [string, string, string];
-    const blobsBefore = h.blobs.keys();
-    const error = await failure(
-      h.service.reorderLevels(ACTOR, product.id, { levelIds: [family, category, leaf] }),
-    );
-    expect(error.statusCode).toBe(409);
-    expect(error.code).toBe('model_constraint');
-    expect(error.message).toBe('Levels that hold members cannot change their depth');
-    expect((error.details as { blocking: unknown[] }).blocking).toEqual([
-      {
-        kind: 'members',
-        id: family,
-        code: 'Family',
-        count: 2,
-        description: 'level Family has 2 members',
-      },
-      {
-        kind: 'members',
-        id: category,
-        code: 'Category',
-        count: 1,
-        description: 'level Category has 1 members',
-      },
-    ]);
-    await expectUntouched(h, blobsBefore);
-  });
-
-  it('refuses a level list that omits, repeats or invents a level, and the time dimension', async () => {
-    const h = await harness();
-    const product = dimensionByCode(h.document, 'PRODUCT');
-    const levels = product.levels.map((l) => l.id);
-    for (const levelIds of [levels.slice(1), [...levels.slice(0, 2), '9999']]) {
-      const error = await failure(h.service.reorderLevels(ACTOR, product.id, { levelIds }));
-      expect(error.statusCode).toBe(422);
-      expect(error.message).toBe('levelIds must list every level of the dimension exactly once');
-    }
-    const time = dimensionByCode(h.document, 'TIME');
-    const generated = await failure(
-      h.service.reorderLevels(ACTOR, time.id, { levelIds: time.levels.map((l) => l.id) }),
-    );
-    expect(generated.statusCode).toBe(422);
-  });
-});
-
 describe('members', () => {
   it('creates a member under the root on the top level, after its siblings', async () => {
     const h = await harness();
@@ -412,9 +288,14 @@ describe('members', () => {
       'Member PRODUCT-2-0 is at the deepest level: add a level below it first',
     );
 
-    await h.service.addLevel(ACTOR, product.id, { name: 'Variant' });
+    // A level below the leaves: the same model, with PRODUCT's leaf members one level higher.
+    const deeper = buildDemoDocument();
+    const deeperProduct = dimensionByCode(deeper, 'PRODUCT');
+    deeperProduct.levels.push({ id: String(deeper.nextId.level), name: 'Variant', depth: 3 });
+    deeper.nextId.level += 1;
+    const g = await harness([], deeper);
     const used = await failure(
-      h.service.createMember(ACTOR, product.id, { code: 'X', name: 'X', parentId: leaf }),
+      g.service.createMember(ACTOR, product.id, { code: 'X', name: 'X', parentId: leaf }),
     );
     expect(used.statusCode).toBe(409);
     expect(used.message).toBe(
@@ -488,43 +369,6 @@ describe('members', () => {
     );
     expect(rootChange.statusCode).toBe(422);
     expect(rootChange.message).toBe('The root member "All" cannot be changed');
-  });
-
-  it('reorders the children of a parent and refuses an incomplete list', async () => {
-    const h = await harness();
-    const product = dimensionByCode(h.document, 'PRODUCT');
-    const category = memberIdByCode(h.document, 'PRODUCT', 'PRODUCT-0-0');
-    const family0 = memberIdByCode(h.document, 'PRODUCT', 'PRODUCT-1-0');
-    const family1 = memberIdByCode(h.document, 'PRODUCT', 'PRODUCT-1-1');
-    const reordered = await h.service.reorderMembers(ACTOR, product.id, {
-      parentId: category,
-      memberIds: [family1, family0],
-    });
-    expect(reordered).toEqual({ data: { memberIds: [family1, family0] }, modelVersion: 2 });
-    const current = await h.service.current();
-    const { members } = dimensionByCode(current.document, 'PRODUCT');
-    expect(members.sortOrders[members.ids.indexOf(family1)]).toBe(1);
-    expect(members.sortOrders[members.ids.indexOf(family0)]).toBe(2);
-    expect((await h.log.modelHead()).change).toEqual({
-      user: ACTOR,
-      entity: 'member',
-      entityId: category,
-      action: 'update',
-      summary: { dimensionId: product.id, reordered: 2, parentId: category },
-    });
-
-    const same = await h.service.reorderMembers(ACTOR, product.id, {
-      parentId: category,
-      memberIds: [family1, family0],
-    });
-    expect(same.modelVersion).toBe(2);
-
-    const error = await failure(
-      h.service.reorderMembers(ACTOR, product.id, { parentId: category, memberIds: [family1] }),
-    );
-    expect(error.statusCode).toBe(422);
-    expect(error.message).toBe('memberIds must list every child of PRODUCT-0-0 exactly once');
-    expect(error.details).toEqual({ missing: [family0], unknown: [] });
   });
 
   it('deletes a leaf without values with its intersections', async () => {

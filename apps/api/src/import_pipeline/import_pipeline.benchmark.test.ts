@@ -7,12 +7,17 @@ import { performance } from 'node:perf_hooks';
 import { describe, expect, it, vi } from 'vitest';
 import { IssueLog } from '../import/report';
 import { LAMBDA_BUDGET_SECONDS } from '../import';
-import type { ModelDocument } from '../model_document/document';
-import { buildDemoDocument, dimensionByCode } from '../model_document/test_support';
+import type {
+  AttributeModelDocument,
+  StandardAttributeDimension,
+  TimeAttributeDimension,
+} from '../model_document/attribute_document';
+import { convertToAttributes } from '../model_document/convert_attributes';
+import { buildDemoDocument } from '../model_document/test_support';
 import { importHarness, nextJobId } from './test_support';
 import { scanValuesFile } from './values_scan';
 import { diskValuesSource } from './values_source';
-import { treeValuesTarget } from './values_target';
+import { attributeValuesTarget } from './values_target';
 
 /**
  * Design §15.3 and §16: a value import of one whole scenario at the scale target (5,000
@@ -32,42 +37,40 @@ const MEASURE_COUNT = 5;
 
 vi.setConfig({ testTimeout: 1_800_000, hookTimeout: 1_800_000 });
 
-function scaleTargetDocument(): ModelDocument {
-  const document = buildDemoDocument({ products: 5000, locations: 10, years: 2 });
-  const cube = document.cubes[0];
-  const template = document.measures[0];
+function scaleTargetDocument(): AttributeModelDocument {
+  const tree = buildDemoDocument({ products: 5000, locations: 10, years: 2 });
+  const cube = tree.cubes[0];
+  const template = tree.measures[0];
   if (cube === undefined || template === undefined) {
     throw new Error('the demo model has no cube or measure');
   }
   // The demo has three measures; the scale target has five.
-  for (let extra = document.measures.length; extra < MEASURE_COUNT; extra += 1) {
-    document.measures.push({
+  for (let extra = tree.measures.length; extra < MEASURE_COUNT; extra += 1) {
+    tree.measures.push({
       ...template,
-      id: String(document.nextId.measure),
+      id: String(tree.nextId.measure),
       code: `EXTRA_${String(extra)}`,
       name: `Extra ${String(extra)}`,
       displayOrder: extra,
     });
-    document.nextId.measure += 1;
+    tree.nextId.measure += 1;
   }
-  return document;
+  // The import reads the attribute format: the tree model's leaves become main items.
+  return convertToAttributes(tree).document;
 }
 
-async function writeValuesFile(path: string, document: ModelDocument): Promise<number> {
-  const products = dimensionByCode(document, 'PRODUCT');
-  const locations = dimensionByCode(document, 'LOCATION');
-  const time = dimensionByCode(document, 'TIME');
-  const parentOf = (members: {
-    ids: string[];
-    parentIds: Array<string | null>;
-    codes: string[];
-  }) => {
-    const parents = new Set(members.parentIds.filter((id): id is string => id !== null));
-    return members.codes.filter((_, row) => !parents.has(members.ids[row] as string));
-  };
-  const weeks = parentOf(time.members).filter((code) => code !== 'ALL');
-  const productCodes = parentOf(products.members);
-  const locationCodes = parentOf(locations.members);
+async function writeValuesFile(path: string, document: AttributeModelDocument): Promise<number> {
+  const standard = (code: string): StandardAttributeDimension =>
+    document.dimensions.find(
+      (dimension): dimension is StandardAttributeDimension =>
+        dimension.kind === 'standard' && dimension.code === code,
+    ) as StandardAttributeDimension;
+  const time = document.dimensions.find(
+    (dimension): dimension is TimeAttributeDimension => dimension.kind === 'time',
+  ) as TimeAttributeDimension;
+  const weeks = time.members.codes.filter((_, row) => time.members.levels[row] === 'week');
+  const productCodes = standard('PRODUCT').mainItems.codes;
+  const locationCodes = standard('LOCATION').mainItems.codes;
   const measures = document.measures.map((measure) => measure.code);
   const stream = createWriteStream(path);
   stream.write(`scenario_code,measure_code,PRODUCT,LOCATION,${weeks.join(',')}\n`);
@@ -124,10 +127,9 @@ describe.skipIf(!enabled)('value import at the scale target', () => {
       );
 
       // Pass 1 on its own: validate every line against the model document and locate the scenario.
-      const model = await harness.models.current();
       const scanStarted = performance.now();
       const scanned = await scanValuesFile(
-        treeValuesTarget(model, 'DEMAND'),
+        attributeValuesTarget(document, 'DEMAND'),
         source,
         new IssueLog(200),
         {

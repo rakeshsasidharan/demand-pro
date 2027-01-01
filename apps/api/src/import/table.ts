@@ -14,13 +14,6 @@ export type RowParser<T> = (fields: string[]) => ParsedRow<T>;
 /** Checks a header; returns a message when it is wrong. */
 export type HeaderCheck = (columns: string[]) => string | undefined;
 
-export function exactHeader(expected: readonly string[]): HeaderCheck {
-  return (columns) =>
-    columns.length === expected.length && columns.every((name, index) => name === expected[index])
-      ? undefined
-      : `expected the columns ${expected.join(', ')}`;
-}
-
 /**
  * Reads the data rows of a CSV file. The header is checked first. Format problems (a wrong
  * field count, bad quoting, a value that is not a number) are recorded in the log with their
@@ -72,13 +65,4 @@ export async function* tableRows<T>(
   if (columns === undefined) {
     log.add({ file: source.name, row: 0, reason: 'the file is empty: a header row is required' });
   }
-}
-
-/** Parses an integer written in plain digits, within [min, max]. */
-export function parseInteger(text: string, min: number, max: number): number | undefined {
-  if (!/^-?\d+$/.test(text)) {
-    return undefined;
-  }
-  const value = Number(text);
-  return Number.isSafeInteger(value) && value >= min && value <= max ? value : undefined;
 }

@@ -3,7 +3,6 @@ import type {
   BlockingData,
   CreateMember,
   Member,
-  ReorderMembers,
   UpdateMember,
 } from '@demandpro/domain';
 import { ModelConstraintError, ModelValidationError, NotFoundError } from '../model/errors';
@@ -251,50 +250,6 @@ export function updateMember(
       entityId: memberId,
       action: 'update',
       summary: { dimensionId, changes },
-    },
-  };
-}
-
-/** Sets the order of all children of one parent. */
-export function reorderMembers(
-  model: LoadedModel,
-  dimensionId: string,
-  input: ReorderMembers,
-): DocumentChange<{ memberIds: string[] }> {
-  const { index, dimension } = editableDimension(model, dimensionId);
-  const parentRow = rowOf(model, index, input.parentId);
-  const { members } = dimension;
-  const children = members.ids
-    .map((id, row) => ({ id, row, sortOrder: members.sortOrders[row] as number }))
-    .filter(({ row }) => members.parentIds[row] === input.parentId)
-    .sort((a, b) => a.sortOrder - b.sortOrder || Number(a.id) - Number(b.id));
-  const existing = new Set(children.map((child) => child.id));
-  const wanted = new Set(input.memberIds);
-  const missing = children.filter((child) => !wanted.has(child.id)).map((child) => child.id);
-  const unknown = input.memberIds.filter((id) => !existing.has(id));
-  if (missing.length > 0 || unknown.length > 0) {
-    throw new ModelValidationError(
-      `memberIds must list every child of ${members.codes[parentRow] as string} exactly once`,
-      { missing, unknown },
-    );
-  }
-  const result = { memberIds: input.memberIds };
-  if (children.every((child, position) => child.id === input.memberIds[position])) {
-    return unchanged(model, result);
-  }
-  const columns = copyColumns(members);
-  const rows = model.dimensions[index]?.rowById as ReadonlyMap<string, number>;
-  input.memberIds.forEach((id, position) => {
-    columns.sortOrders[rows.get(id) as number] = position + 1;
-  });
-  return {
-    result,
-    document: withDimension(model.document, index, { ...dimension, members: columns }),
-    change: {
-      entity: 'member',
-      entityId: input.parentId,
-      action: 'update',
-      summary: { dimensionId, reordered: input.memberIds.length, parentId: input.parentId },
     },
   };
 }

@@ -407,21 +407,19 @@ describe('the attribute admin routes in the running API (#244)', () => {
     expect((await e.stores.log.modelHead()).change?.user).toBe(ADMIN);
   });
 
-  it('answers the tree-only routes with 409 model_converted and serves the time members', async () => {
+  it('has no tree-only routes, serves the time members and refuses a members import', async () => {
     const document = convertToAttributes(buildDemoDocument()).document;
     const e = await start(await attributeStores(document));
     const [product] = standard(document) as [StandardAttributeDimension];
     const levels = await call(e, 'POST', `/api/admin/dimensions/${product.id}/levels`, {
       name: 'Group',
     });
-    expect(levels.status).toBe(409);
-    expect(levels.body.error?.code).toBe('model_converted');
+    expect(levels.status).toBe(404);
     const reorder = await call(e, 'POST', `/api/admin/dimensions/${product.id}/members:reorder`, {
       parentId: product.mainItems.ids[0],
       memberIds: product.mainItems.ids.slice(1, 3),
     });
-    expect(reorder.status).toBe(409);
-    expect(reorder.body.error?.code).toBe('model_converted');
+    expect(reorder.status).toBe(404);
 
     const time = document.dimensions.find((dimension) => dimension.kind === 'time');
     if (time?.kind !== 'time') {
@@ -437,13 +435,13 @@ describe('the attribute admin routes in the running API (#244)', () => {
     expect(body.modelVersion).toBe(1);
     expect(body.members.ids).toEqual(time.members.ids);
 
-    const tree = await importFile(
-      e,
-      { type: 'members', fileName: 'members.csv' },
-      'dimension_code,code,name,parent_code,level\n',
-    );
-    expect(tree.status).toBe('failed');
-    expect(tree.report.issues[0]?.reason).toMatch(/main items file/);
+    const tree = await call(e, 'POST', '/api/admin/imports', {
+      type: 'members',
+      fileName: 'members.csv',
+      sizeBytes: 10,
+    });
+    expect(tree.status).toBe(400);
+    expect(tree.body['message']).toMatch(/type must be one of/);
   });
 
   it('keeps the tree routes on a tree head and refuses main items files there', async () => {

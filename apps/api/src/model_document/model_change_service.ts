@@ -2,7 +2,6 @@ import type {
   CopyScenario,
   CreateCube,
   CreateDimension,
-  CreateLevel,
   CreateMeasure,
   CreateMember,
   CreateScenario,
@@ -11,8 +10,6 @@ import type {
   GenerateIntersections,
   MeasureDefinition,
   Member,
-  ReorderLevels,
-  ReorderMembers,
   TimeConfiguration,
   UpdateCube,
   UpdateDimension,
@@ -110,7 +107,7 @@ export class ModelChangeService implements AdminModelService {
     return treeModelOf(this.options.cache.get(head.version, head.modelKey));
   }
 
-  // Dimensions and levels
+  // Dimensions
   public createDimension(actor: string, input: CreateDimension): Promise<Mutated<Dimension>> {
     return this.run(actor, (model) => dimensions.createDimension(model, input));
   }
@@ -123,35 +120,6 @@ export class ModelChangeService implements AdminModelService {
   }
   public deleteDimension(actor: string, id: string): Promise<Mutated<null>> {
     return this.run(actor, (model) => dimensions.deleteDimension(model, id));
-  }
-  public addLevel(
-    actor: string,
-    dimensionId: string,
-    input: CreateLevel,
-  ): Promise<Mutated<Dimension>> {
-    return this.run(actor, (model) => dimensions.addLevel(model, dimensionId, input));
-  }
-  public renameLevel(
-    actor: string,
-    dimensionId: string,
-    levelId: string,
-    name: string,
-  ): Promise<Mutated<Dimension>> {
-    return this.run(actor, (model) => dimensions.renameLevel(model, dimensionId, levelId, name));
-  }
-  public deleteLevel(
-    actor: string,
-    dimensionId: string,
-    levelId: string,
-  ): Promise<Mutated<Dimension>> {
-    return this.run(actor, (model) => dimensions.deleteLevel(model, dimensionId, levelId));
-  }
-  public reorderLevels(
-    actor: string,
-    dimensionId: string,
-    input: ReorderLevels,
-  ): Promise<Mutated<Dimension>> {
-    return this.run(actor, (model) => dimensions.reorderLevels(model, dimensionId, input));
   }
 
   // Members
@@ -169,13 +137,6 @@ export class ModelChangeService implements AdminModelService {
     input: UpdateMember,
   ): Promise<Mutated<Member>> {
     return this.run(actor, (model) => members.updateMember(model, dimensionId, memberId, input));
-  }
-  public reorderMembers(
-    actor: string,
-    dimensionId: string,
-    input: ReorderMembers,
-  ): Promise<Mutated<{ memberIds: string[] }>> {
-    return this.run(actor, (model) => members.reorderMembers(model, dimensionId, input));
   }
   public deleteMember(
     actor: string,

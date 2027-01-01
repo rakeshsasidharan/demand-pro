@@ -58,19 +58,39 @@ describe('POST /api/admin/imports', () => {
     });
   });
 
-  it('needs no cube for members', async () => {
+  it('needs a dimension, not a cube, for a main items file', async () => {
+    const created = await create({
+      type: 'items',
+      fileName: 'items_product.csv',
+      sizeBytes: 10,
+      dimensionCode: 'PRODUCT',
+    });
+    expect(created.statusCode).toBe(201);
+    const { importId } = created.json<{ importId: string }>();
+    expect(jobs.rows.get(importId)).toMatchObject({
+      type: 'items',
+      params: { dimensionCode: 'PRODUCT' },
+    });
+    const missing = await create({ type: 'items', fileName: 'items_product.csv', sizeBytes: 10 });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json<{ message: string }>().message).toMatch(/need the code of the dimension/);
+  });
+
+  it('no longer takes members files of the tree model', async () => {
     const response = await create({ type: 'members', fileName: 'members.csv', sizeBytes: 10 });
-    expect(response.statusCode).toBe(201);
+    expect(response.statusCode).toBe(400);
+    expect(response.json<{ message: string }>().message).toMatch(/type must be one of/);
+    expect(jobs.rows.size).toBe(0);
   });
 
   it.each([
     [{ fileName: 'a.csv', sizeBytes: 1 }, /type must be one of/],
     [{ type: 'bogus', fileName: 'a.csv', sizeBytes: 1 }, /type must be one of/],
-    [{ type: 'members', fileName: '../a.csv', sizeBytes: 1 }, /fileName must be a .csv/],
-    [{ type: 'members', fileName: 'a.txt', sizeBytes: 1 }, /fileName must be a .csv/],
-    [{ type: 'members', fileName: 'a.csv' }, /sizeBytes must be/],
-    [{ type: 'members', fileName: 'a.csv', sizeBytes: 0 }, /sizeBytes must be/],
-    [{ type: 'members', fileName: 'a.csv', sizeBytes: 1.5 }, /sizeBytes must be/],
+    [{ type: 'values', fileName: '../a.csv', sizeBytes: 1 }, /fileName must be a .csv/],
+    [{ type: 'values', fileName: 'a.txt', sizeBytes: 1 }, /fileName must be a .csv/],
+    [{ type: 'values', fileName: 'a.csv' }, /sizeBytes must be/],
+    [{ type: 'values', fileName: 'a.csv', sizeBytes: 0 }, /sizeBytes must be/],
+    [{ type: 'values', fileName: 'a.csv', sizeBytes: 1.5 }, /sizeBytes must be/],
     [{ type: 'values', fileName: 'a.csv', sizeBytes: 1 }, /need the code of the cube/],
     [{ type: 'holds', fileName: 'a.csv', sizeBytes: 1 }, /need the code of the cube/],
     [
@@ -87,8 +107,9 @@ describe('POST /api/admin/imports', () => {
   it('rejects a file over the limit up front, with split guidance, and creates nothing', async () => {
     const limit = Math.min(MAX_UPLOAD_BYTES, LAMBDA_MAX_BYTES);
     const response = await create({
-      type: 'members',
-      fileName: 'members.csv',
+      type: 'intersections',
+      cubeCode: 'DEMAND',
+      fileName: 'intersections.csv',
       sizeBytes: limit + 1,
     });
     expect(response.statusCode).toBe(413);
@@ -99,13 +120,23 @@ describe('POST /api/admin/imports', () => {
 
   it('accepts a file of exactly the limit', async () => {
     const limit = Math.min(MAX_UPLOAD_BYTES, LAMBDA_MAX_BYTES);
-    const response = await create({ type: 'members', fileName: 'members.csv', sizeBytes: limit });
+    const response = await create({
+      type: 'intersections',
+      cubeCode: 'DEMAND',
+      fileName: 'intersections.csv',
+      sizeBytes: limit,
+    });
     expect(response.statusCode).toBe(201);
   });
 
   it('is refused when the caller is not authorized, before anything is created', async () => {
     allow = false;
-    const response = await create({ type: 'members', fileName: 'm.csv', sizeBytes: 1 });
+    const response = await create({
+      type: 'intersections',
+      cubeCode: 'DEMAND',
+      fileName: 'i.csv',
+      sizeBytes: 1,
+    });
     expect(response.statusCode).toBe(403);
     expect(jobs.rows.size).toBe(0);
   });
@@ -113,23 +144,29 @@ describe('POST /api/admin/imports', () => {
 
 describe('GET /api/admin/imports/:id', () => {
   it('returns the status and the report', async () => {
-    const created = await create({ type: 'members', fileName: 'members.csv', sizeBytes: 5 });
+    const created = await create({
+      type: 'items',
+      fileName: 'items_product.csv',
+      sizeBytes: 5,
+      dimensionCode: 'PRODUCT',
+    });
     const { importId } = created.json<{ importId: string }>();
     const pending = await app.inject({ method: 'GET', url: `/api/admin/imports/${importId}` });
     expect(pending.json()).toMatchObject({
       id: importId,
-      type: 'members',
+      type: 'items',
       status: 'pending',
-      fileName: 'members.csv',
+      fileName: 'items_product.csv',
+      dimensionCode: 'PRODUCT',
       report: null,
       startedAt: null,
       finishedAt: null,
     });
     await jobs.claim(importId);
     await jobs.fail(importId, {
-      type: 'members',
+      type: 'items',
       ok: false,
-      issues: [{ file: 'members.csv', row: 3, reason: 'unknown parent' }],
+      issues: [{ file: 'items_product.csv', row: 3, reason: 'unknown value code' }],
       totalIssues: 1,
       truncated: false,
       stats: {},
@@ -138,7 +175,7 @@ describe('GET /api/admin/imports/:id', () => {
     const failed = await app.inject({ method: 'GET', url: `/api/admin/imports/${importId}` });
     expect(failed.json()).toMatchObject({
       status: 'failed',
-      report: { issues: [{ row: 3, reason: 'unknown parent' }] },
+      report: { issues: [{ row: 3, reason: 'unknown value code' }] },
     });
   });
 

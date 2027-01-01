@@ -27,10 +27,9 @@ import {
   cubeDimensionCodes,
   ImportRejectedError,
   planIntersectionsImport,
-  planMembersImport,
   requireCube,
 } from './document_imports';
-import { readIntersectionRows, readLevelRows, readMemberRows } from './document_rows';
+import { readIntersectionRows } from './document_rows';
 import type { ScenarioProgress } from './job_store';
 import {
   mergeHolds,
@@ -122,8 +121,8 @@ function sizeIssue(files: ReadonlyArray<{ name: string; bytes: number }>): strin
 
 /**
  * The imports on the new stores (design §5.5, §15.3): values become one `base` commit per
- * scenario, members and intersections one model change each. The reports have the shape of the
- * SQL based import's, plus one outcome per scenario for value imports.
+ * scenario, intersections one model change. The reports have the shape of the SQL based
+ * import's, plus one outcome per scenario for value imports.
  */
 export class ImportPipeline {
   public constructor(private readonly options: ImportPipelineOptions) {}
@@ -198,38 +197,6 @@ export class ImportPipeline {
       return attributeValuesTarget(head.document, cubeCode);
     }
     return treeValuesTarget(await this.options.models.current(), cubeCode);
-  }
-
-  public async importMembers(
-    files: { readonly levels?: CsvSource; readonly members: CsvSource },
-    request: ImportRequest,
-  ): Promise<ImportReport> {
-    const started = this.now();
-    const log = new IssueLog(request.maxIssues ?? DEFAULT_MAX_ISSUES);
-    const finish = report('members', log, started, () => this.now());
-    const tooLarge =
-      request.limit === 'lambda'
-        ? sizeIssue([files.members, ...(files.levels === undefined ? [] : [files.levels])])
-        : undefined;
-    if (tooLarge !== undefined) {
-      log.add({ file: files.members.name, row: 0, reason: tooLarge });
-      return finish({});
-    }
-    const levels = files.levels === undefined ? [] : await readLevelRows(files.levels, log);
-    const members = await readMemberRows(files.members, log);
-    const read = { levelRows: levels.length, memberRows: members.length };
-    if (log.hasIssues) {
-      return finish(read);
-    }
-    const input = {
-      levels,
-      members,
-      levelsFile: files.levels?.name ?? 'levels.csv',
-      membersFile: files.members.name,
-    };
-    return this.applyChange(log, read, finish, request, (model) =>
-      planMembersImport(model, input, log.cap),
-    );
   }
 
   public async importIntersections(

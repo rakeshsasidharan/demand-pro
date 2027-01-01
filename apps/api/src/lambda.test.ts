@@ -169,7 +169,12 @@ describe('request metrics (tech spec §15.10)', () => {
 });
 
 describe('admin import endpoints in the api Lambda', () => {
-  const body = JSON.stringify({ type: 'members', fileName: 'm.csv', sizeBytes: 1 });
+  const body = JSON.stringify({
+    type: 'intersections',
+    cubeCode: 'DEMAND',
+    fileName: 'i.csv',
+    sizeBytes: 1,
+  });
 
   it('are not registered without an imports bucket', async () => {
     const previous = process.env['IMPORTS_BUCKET'];

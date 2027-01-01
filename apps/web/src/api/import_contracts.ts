@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** The import types of tech spec §5; `items` is the main items file of an attribute dimension. */
-export const IMPORT_TYPES = ['members', 'items', 'intersections', 'values', 'holds'] as const;
+export const IMPORT_TYPES = ['items', 'intersections', 'values', 'holds'] as const;
 export type ImportType = (typeof IMPORT_TYPES)[number];
 
 /** Body of `POST /admin/imports` (tech spec §8.1). */

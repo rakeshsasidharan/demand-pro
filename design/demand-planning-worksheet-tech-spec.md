@@ -642,9 +642,10 @@ Then:
   as if the import had come after the edit.
 - **Main items file** (D29), one per dimension, import type `items` with the
   dimension's code in the job's `params` (`dimensionCode`). It replaces the
-  `levels` and `members` files of the tree model. On a model already in the
-  attribute format, a `members` job fails and names the `items` type; on a
-  tree model, an `items` job fails until the model is converted:
+  `levels` and `members` files of the tree model, whose import type (`members`)
+  is gone: a job of that type is refused (`400`, #271), and a tree model has no
+  way to add members until it is converted. On a tree model an `items` job
+  fails until the model is converted:
 
   ```csv
   code,name,FAMILY,VENDOR,CPU
@@ -1100,10 +1101,14 @@ attributeId }`, 1 to 10) and `defaultView: { rowDepth, timeDepth }` instead of
 row and slicer dimensions, and `intersections:generate` takes main item ids, one
 list per cube dimension (D17). A route of only one format answers `409` on a
 model in the other: `model_not_converted` for an attribute route on a tree
-model, and `model_converted` for a tree route (levels and member reorder) once
-the model is converted. The web app calls only the attribute routes (and the
-read routes, to tell the two formats apart); the tree routes have no caller
-left and go with the tree import path in a follow-up to #260.
+model. The tree-only routes (adding, renaming, reordering and deleting levels,
+and reordering members) and the `members` import are gone (#271): no client
+calls them, and a request for one answers `404`. A tree model that is not
+converted yet keeps only what its environment still needs until an
+administrator converts it: the routes above that serve both formats, its read
+and cell endpoints, and the intersections, values and holds imports, which read
+leaf members by code. The web app calls only the attribute routes (and the read
+routes, to tell the two formats apart).
 
 ### 8.2 Compact payloads
 
