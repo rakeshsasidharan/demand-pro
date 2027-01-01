@@ -34,7 +34,7 @@ export function cell(
 const MAX_REVEAL_STEPS = 4_000;
 
 /** How many steps in a row may leave the grid where it was before {@link reveal} gives up. */
-const MAX_STALLED_STEPS = 5;
+const MAX_STALLED_STEPS = 20;
 
 /**
  * Scrolls the grid from the top until a row the virtualiser has not drawn yet is in the DOM,
