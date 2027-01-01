@@ -86,6 +86,33 @@ const valueOf = (path: readonly PathStep[], attributeId: string) =>
 
 const step = (attributeId: string, valueId: string): PathStep => ({ attributeId, valueId });
 
+describe('closed periods (D13)', () => {
+  it('collects the periods the server reports as fully closed, and forgets them on clear', async () => {
+    const { cache, fetcher, input } = build();
+    const query = fetcher.cellsQuery.bind(fetcher);
+    fetcher.cellsQuery = async (request) => ({
+      ...(await query(request)),
+      lockedPeriods: request.periodIds.slice(0, 1),
+    });
+    expect(cache.closedPeriodIds.size).toBe(0);
+    await cache.request(input);
+    const first = fetcher.queries[0]?.periodIds[0] as string;
+    expect(cache.closedPeriodIds.has(first)).toBe(true);
+    expect(cache.closedPeriodIds.size).toBeGreaterThan(0);
+    cache.clear();
+    expect(cache.closedPeriodIds.size).toBe(0);
+    await cache.idle();
+    // Fetched again after the clear, so the same periods are reported again.
+    expect(cache.closedPeriodIds.has(first)).toBe(true);
+  });
+
+  it('knows no closed period while the server reports none', async () => {
+    const { cache, input } = build();
+    await cache.request(input);
+    expect(cache.closedPeriodIds.size).toBe(0);
+  });
+});
+
 describe('cell keys', () => {
   it('sorts the path by attribute id, so any order of the same values is one cell', () => {
     const path = [step('vendor', 'altos'), step('family', 'turin'), step('region', 'emea')];

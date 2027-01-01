@@ -90,6 +90,29 @@ test.describe('worksheet cell editing', () => {
     await expect(cell).toBeFocused();
   });
 
+  test('blocks a cell of a closed period up front: lock, tooltip, no editor, no request', async ({
+    page,
+    backend,
+  }) => {
+    await openGrid(page);
+    const header = page.getByRole('columnheader', { name: /Q3 2024.*, closed period$/ }).first();
+    await expect(header).toBeVisible();
+    await expect(header.locator('svg.lucide-lock')).toBeVisible();
+    const closed = page.getByRole('gridcell', {
+      name: /^Units for .*, Q3 2024: [\d,]+, read-only$/,
+    });
+    const cell = closed.first();
+    await expect(cell).toBeVisible();
+    await expect(cell).toHaveAttribute('title', 'Closed period');
+    await expect(cell.locator('svg.lucide-lock')).toBeVisible();
+    await cell.click();
+    await expect(cell).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('55');
+    await expect(page.getByRole('textbox', { name: /^Edit / })).toBeHidden();
+    expect(backend.requests.filter((r) => r.method === 'PATCH')).toHaveLength(0);
+  });
+
   test('marks a read-only cell with a lock glyph, not by colour alone', async ({ page }) => {
     await openGrid(page);
     const readOnly = page.getByRole('gridcell', { name: /read-only$/ }).first();

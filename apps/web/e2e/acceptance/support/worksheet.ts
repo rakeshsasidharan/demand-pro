@@ -150,7 +150,7 @@ export async function periodHeaders(page: Page): Promise<string[]> {
     .getByRole('columnheader')
     .evaluateAll((headers) => headers.map((header) => header.getAttribute('aria-label') ?? ''));
   return names
-    .map((name) => name.replace(/, (?:expanded|collapsed)$/, ''))
+    .map((name) => name.replace(/, (?:expanded|collapsed)(?:, closed period)?$/, ''))
     .filter((name) => name !== '' && name !== 'Rows');
 }
 

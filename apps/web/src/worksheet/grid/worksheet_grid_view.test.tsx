@@ -40,8 +40,13 @@ beforeAll(() => {
 
 const LAPTOPS = [{ attributeId: CATEGORY_ID, valueId: 'c-laptops' }];
 
-function mount(locale?: string) {
-  const cellsQuery = vi.fn((query) => Promise.resolve(answerCells(query)));
+function mount(locale?: string, closedPeriods: readonly string[] = []) {
+  const cellsQuery = vi.fn((query) =>
+    Promise.resolve({
+      ...answerCells(query),
+      lockedPeriods: query.periodIds.filter((id: string) => closedPeriods.includes(id)),
+    }),
+  );
   const runtime = createWorksheetRuntime({
     worksheet: WORKSHEET_FIXTURE,
     model: {
@@ -114,6 +119,22 @@ describe('WorksheetGridView', () => {
       name: /^Units for Laptops, Laptop A, Q1 2026: 100\.00, editable$/,
     });
     expect(leaf.className).not.toContain('bg-cell-aggregate');
+  });
+
+  it('locks the cells and the header of a period the server reports as closed (D13)', async () => {
+    mount(undefined, ['q1']);
+    const closed = await screen.findByRole('gridcell', {
+      name: 'Units for Laptops, Q1 2026: 300.00, read-only',
+    });
+    expect(closed).toHaveAttribute('title', 'Closed period');
+    expect(closed.className).toContain('bg-cell-locked');
+    const open = await screen.findByRole('gridcell', {
+      name: 'Units for Laptops, Q2 2026: 600.00, editable',
+    });
+    expect(open).not.toHaveAttribute('title');
+    expect(screen.getAllByRole('columnheader', { name: /Q1 2026, closed period$/ })).toHaveLength(
+      1,
+    );
   });
 
   it('shows the measure null display for a null value, never zero', async () => {

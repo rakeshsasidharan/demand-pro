@@ -271,6 +271,9 @@ interface CellQueryBody {
   periodIds: string[];
 }
 
+/** The one period the fake backend reports as fully closed (D13): the third quarter of 2024. */
+export const CLOSED_PERIOD_ID = 'q-2024-3';
+
 /** Values depend on the row's place in the query; the price is read-only and has no value in 2027. */
 export function answerLargeCells(query: CellQueryBody) {
   return {
@@ -291,7 +294,7 @@ export function answerLargeCells(query: CellQueryBody) {
           : { editable: true },
       ),
     ),
-    lockedPeriods: [],
+    lockedPeriods: query.periodIds.filter((periodId) => periodId === CLOSED_PERIOD_ID),
     cellFlags: query.rows.map(() => query.measureIds.map(() => query.periodIds.map(() => 0))),
   };
 }

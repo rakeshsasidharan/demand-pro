@@ -1400,11 +1400,18 @@ rows only; aggregates still include every main item in the row's scope (D6).
   scenario version clears that scenario's entries. A new model version
   reloads metadata, then clears the cache.
 - LRU limit of 200k entries.
+- **Closed periods (D13):** the cache also keeps the periods that answers list
+  in `lockedPeriods` (fully closed periods at any level). The grid reads the
+  set to show the lock, and the editor reads it to block edits. The set is
+  cleared with the cache when the model version changes, and is filled again
+  by the refetch.
 
 ### 10.4 Editing
 
 - Any cell the server marks `editable` can be edited. Enter, F2 or a digit
-  starts editing. Escape cancels. Enter or Tab commits.
+  starts editing. Escape cancels. Enter or Tab commits. A cell in a fully
+  closed period (D13, §10.3) is blocked up front: no editor opens and no
+  request is sent. A parent with some open weeks stays editable (D1b).
 - **Aggregate cells** show a confirmation popover before saving, for example:
   "Spread 150 across 26 leaf cells in proportion to current values". The
   leaf count comes from a cheap `dryRun` flag on `PATCH /cells`. Users can
@@ -1415,7 +1422,8 @@ rows only; aggregates still include every main item in the row's scope (D6).
   `conflict` shows the current value and a Retry action.
 - **Copy / paste:** TSV in both directions. Paste builds an ordered edit
   batch (D1e) from the editable target cells and skips the rest. A toast
-  summarizes "N applied, M skipped, K rejected".
+  summarizes "N applied, M skipped, K rejected", and adds "N cells in closed
+  periods were skipped" when the paste met closed periods.
 - **Non-editable cells** show a lock glyph and a tooltip that gives the
   reason (PS §12), so the state is never shown by color alone.
 - **Overrides and holds (D21–D23):** the override marker, hold glyph, reason

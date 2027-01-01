@@ -297,6 +297,9 @@ with Vendor's rule in the Product colour again at the third level.
 - Header bands per time level (TS §10.5), centred labels, a chevron on expandable periods.
 - Collapsed periods show `▸`, expanded show `▾`; the expanded group header spans its children.
 - Closed periods (D13) show a `Lock` icon in the header and `--cell-locked-bg` on their cells.
+  A period counts as closed when the server lists it in `lockedPeriods` of `POST /cells/query`
+  (fully closed periods at any level). A parent with some closed and some open weeks is not
+  listed, so it keeps its normal look and stays editable (D1b).
 
 ### 4.4 Cell states
 
@@ -306,7 +309,7 @@ Each state has a colour and a non-colour signal. States can combine.
 |---|---|---|---|
 | Editable | default | — | "editable" |
 | Read-only measure or level | muted text | `Lock` glyph on hover and focus | the server's reason (TS §8.3 `reason`) |
-| Closed period | `--cell-locked-bg` | `Lock` glyph in header and on hover | "Closed period" |
+| Closed period | `--cell-locked-bg` | `Lock` glyph in header and on the cell | "Closed period" on cells of editable measures (a read-only measure keeps its own reason). The cell is blocked up front: no editor opens and no request is sent. A paste or fill skips these cells and says "N cells in closed periods were skipped". |
 | **Overridden** (D21) | `--cell-override` triangle, top-right corner, 6 px | the triangle shape | "Override: 1,250 (baseline 1,100, +13.6%) · Rakesh · 12 Dec · Promotion" |
 | Partly overridden aggregate | same triangle, outlined, not filled | outlined shape | "Overrides on 4 of 26 cells" |
 | **Held** (D23) | `--cell-hold` pin glyph, top-left corner | `Pin` glyph | "Held: excluded from spreads · Rakesh · 12 Dec" |

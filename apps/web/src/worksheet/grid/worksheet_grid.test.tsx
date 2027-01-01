@@ -212,6 +212,39 @@ describe('WorksheetGrid cells', () => {
     expect(rejected[0]?.className).toContain('border-destructive');
   });
 
+  it('says Closed period on an editable cell of a closed period, and gives it no edit state (D13)', () => {
+    const model = setup().controller.getViewModel();
+    view(model, {
+      cellAt: (_row, column) =>
+        column.periodId === 'q1' ? { ...LOADED, locked: true } : { ...LOADED },
+    });
+    const locked = screen.getAllByRole('gridcell', { name: /, q1: 1,250, read-only$/ });
+    expect(locked[0]).toHaveAttribute('aria-readonly', 'true');
+    expect(locked[0]).toHaveAttribute('title', 'Closed period');
+    expect(locked[0]?.className).toContain('bg-cell-locked');
+    const open = screen.getAllByRole('gridcell', { name: /, q2: 1,250, editable$/ });
+    expect(open[0]).toHaveAttribute('aria-readonly', 'false');
+    expect(open[0]).not.toHaveAttribute('title');
+  });
+
+  it('keeps the reason of a read-only measure on a cell of a closed period', () => {
+    const model = setup().controller.getViewModel();
+    view(model, {
+      cellAt: () => ({ ...LOADED, editable: false, locked: true, reason: 'Calculated' }),
+    });
+    expect(screen.getAllByRole('gridcell')[0]).toHaveAttribute('title', 'Calculated');
+  });
+
+  it('puts a lock and the words closed period on the header of a closed period', () => {
+    const model = setup().controller.getViewModel();
+    view(model, { closedPeriodIds: new Set(['q1']) });
+    const closed = screen.getAllByRole('columnheader', { name: /q1.*, closed period$/i });
+    expect(closed[0]).toHaveAttribute('title', 'Closed period');
+    expect(closed[0]?.querySelector('svg')).not.toBeNull();
+    const headers = screen.getAllByRole('columnheader', { name: /q2/i });
+    expect(headers[0]).not.toHaveAttribute('title');
+  });
+
   it('marks the selected cell and reports clicks through onSelectCell', async () => {
     const model = setup().controller.getViewModel();
     const first = model.rows.find((r) => r.kind === 'measure') as ProjectedRowOfPath;

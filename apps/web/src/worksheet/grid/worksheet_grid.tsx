@@ -37,6 +37,9 @@ import {
   visibleHeaderCells,
 } from './grid_layout';
 
+/** The tooltip of a cell, and the label of a header, in a closed period (UI spec §4.4). */
+export const CLOSED_PERIOD_LABEL = 'Closed period';
+
 /** What the grid shows in one value cell. Formatting and editability are decided by the caller. */
 export interface GridCell {
   /** The formatted value, or the measure's `nullDisplay` when the value is null. */
@@ -149,6 +152,8 @@ export interface WorksheetGridProps {
   onCommand?(command: GridCommand, pageSize: number): boolean;
   /** Without it, the grid is read-only: no editor opens. */
   readonly editing?: GridEditing | undefined;
+  /** Periods that are fully closed (D13); their headers show a lock. */
+  readonly closedPeriodIds?: ReadonlySet<string> | undefined;
 }
 
 const DIMENSION_COLOURS = [
@@ -555,13 +560,16 @@ const ValueCell = memo(
         </div>
       );
     }
-    const title = cell.rejection ?? (cell.editable ? undefined : cell.reason);
+    // A read-only measure says why; an editable one in a closed period says so (D13).
+    const title =
+      cell.rejection ??
+      (cell.editable ? (cell.locked ? CLOSED_PERIOD_LABEL : undefined) : cell.reason);
     const editing = editor !== undefined && handlers !== undefined;
     return (
       <div
         role="gridcell"
         {...position}
-        aria-readonly={!cell.editable}
+        aria-readonly={!cell.editable || cell.locked}
         aria-busy={cell.pending || undefined}
         title={title}
         className={cn(
@@ -611,10 +619,13 @@ const ValueCell = memo(
 function HeaderCellView({
   cell,
   columns,
+  closed,
   onToggle,
 }: {
   cell: HeaderCell;
   columns: readonly TimeColumn[];
+  /** The period is fully closed (D13). */
+  closed: boolean;
   onToggle: (path: NodePath) => void;
 }) {
   const first = columns[cell.colStart];
@@ -624,7 +635,8 @@ function HeaderCellView({
     <div
       role="columnheader"
       aria-colspan={cell.colSpan}
-      aria-label={headerCellName(cell, expandable === true)}
+      aria-label={`${headerCellName(cell, expandable === true)}${closed ? `, ${CLOSED_PERIOD_LABEL.toLowerCase()}` : ''}`}
+      title={closed ? CLOSED_PERIOD_LABEL : undefined}
       className={cn(
         // Takes the pointer back from its band row, which lets clicks through (see the header).
         'pointer-events-auto absolute flex items-center justify-center gap-1 border-r border-b bg-muted px-1 text-xs font-medium',
@@ -654,6 +666,9 @@ function HeaderCellView({
             className={cn('size-4 transition-transform', expanded && 'rotate-90')}
           />
         </Button>
+      ) : null}
+      {closed ? (
+        <Lock aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
       ) : null}
       <span className="min-w-0 truncate">{cell.label}</span>
     </div>
@@ -686,6 +701,7 @@ export function WorksheetGrid({
   onFocusTreeCell,
   onCommand,
   editing,
+  closedPeriodIds,
 }: WorksheetGridProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   // TanStack Virtual's functions are not memoizable; the grid does not use the React Compiler.
@@ -1097,6 +1113,7 @@ export function WorksheetGrid({
                       key={cell.key}
                       cell={cell}
                       columns={model.columns}
+                      closed={closedPeriodIds?.has(cell.periodId) ?? false}
                       onToggle={onTogglePeriod}
                     />
                   ))}
@@ -1162,7 +1179,8 @@ export function WorksheetGrid({
                             path: pathName,
                             period: labels.periodName(column),
                             value: cell?.text,
-                            editable: cell?.editable ?? false,
+                            // A cell in a closed period is read-only to the user (D13).
+                            editable: (cell?.editable ?? false) && !cell?.locked,
                           })}
                           cell={cell}
                           selected={
