@@ -39,13 +39,12 @@ describe('app shell navigation', () => {
       within(admin)
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Dimensions', 'Time', 'Cubes', 'Measures']);
+    ).toEqual(['Dimensions', 'Time', 'Cubes', 'Measures', 'Reason codes']);
     expect(
       within(sidebar())
         .getAllByRole('list', { name: /^(Admin|Planning)$/ })
         .map((list) => list.getAttribute('aria-label')),
     ).toEqual(['Admin', 'Planning']);
-    expect(screen.queryByRole('link', { name: 'Reason codes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Imports' })).not.toBeInTheDocument();
   });
 

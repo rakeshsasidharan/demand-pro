@@ -124,7 +124,7 @@ describe('WorksheetGridView', () => {
   it('locks the cells and the header of a period the server reports as closed (D13)', async () => {
     mount(undefined, ['q1']);
     const closed = await screen.findByRole('gridcell', {
-      name: 'Units for Laptops, Q1 2026: 300.00, read-only',
+      name: 'Units for Laptops, Q1 2026: 300.00, locked, read-only',
     });
     expect(closed).toHaveAttribute('title', 'Closed period');
     expect(closed.className).toContain('bg-cell-locked');

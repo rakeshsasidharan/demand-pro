@@ -69,3 +69,60 @@ describe('cell edits', () => {
     ).rejects.toBeDefined();
   });
 });
+
+describe('holds, history and override reasons', () => {
+  const reason = { id: '4', code: 'PROMO', name: 'Promotion', active: true, sortOrder: 1 };
+
+  it('posts a hold request to /api/holds and validates the answer', async () => {
+    const result = { versions: { model: 1, scenario: 4 }, results: [{ index: 0, leafCount: 3 }] };
+    const { endpoints, calls } = endpointsFor({ 'POST /api/holds': json(result) });
+    const request = {
+      scenarioId: 's1',
+      worksheetId: 'w1',
+      cells: [{ path: [{ attributeId: 'a', valueId: 'b' }], measureId: 'x', periodId: 'p' }],
+      held: true,
+    };
+    expect(await endpoints.attribute.setHeld(request)).toEqual(result);
+    const call = calls.find((entry) => entry.key === 'POST /api/holds');
+    expect(JSON.parse(String(call?.init.body))).toEqual(request);
+  });
+
+  it('asks for history with the path as JSON and the cursor of the page before', async () => {
+    const page = { entries: [], next: 'c2' };
+    const path = [{ attributeId: 'a', valueId: 'b' }];
+    const query = `scenarioId=s1&measureId=m1&periodId=p1&path=${encodeURIComponent(
+      JSON.stringify(path),
+    ).replace(/%20/g, '+')}`;
+    const { endpoints, calls } = endpointsFor({
+      [`GET /api/cells/history?${query}`]: json(page),
+      [`GET /api/cells/history?${query}&limit=20&cursor=c1`]: json({ entries: [] }),
+    });
+    const base = { scenarioId: 's1', measureId: 'm1', periodId: 'p1', path };
+    expect(await endpoints.attribute.history(base)).toEqual(page);
+    expect(await endpoints.attribute.history({ ...base, limit: 20, cursor: 'c1' })).toEqual({
+      entries: [],
+    });
+    expect(calls).toHaveLength(2);
+  });
+
+  it('lists the active reasons and, for admins, every reason', async () => {
+    const { endpoints } = endpointsFor({
+      'GET /api/override-reasons': json({ reasons: [reason] }),
+      'GET /api/admin/override-reasons': json({ reasons: [reason, { ...reason, id: '5' }] }),
+    });
+    expect(await endpoints.overrideReasons()).toEqual([reason]);
+    expect(await endpoints.admin.overrideReasons()).toHaveLength(2);
+  });
+
+  it('creates and updates a reason code', async () => {
+    const { endpoints, calls } = endpointsFor({
+      'POST /api/admin/override-reasons': json({ data: reason }, 201),
+      'PATCH /api/admin/override-reasons/4': json({ data: { ...reason, active: false } }),
+    });
+    await endpoints.admin.createOverrideReason({ code: 'PROMO', name: 'Promotion' });
+    const updated = await endpoints.admin.updateOverrideReason('4', { active: false });
+    expect(updated.data.active).toBe(false);
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ code: 'PROMO', name: 'Promotion' });
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ active: false });
+  });
+});

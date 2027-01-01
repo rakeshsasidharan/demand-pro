@@ -175,6 +175,14 @@ function MeasureForm({
   const weightChoices = context.measures.filter(
     (measure) => measure.cubeId === draft.cubeId && measure.id !== measureId,
   );
+  // A baseline is a read-only measure of the same cube that is not an override itself (D21).
+  const baselineChoices = context.measures.filter(
+    (measure) =>
+      measure.cubeId === draft.cubeId &&
+      measure.id !== measureId &&
+      !measure.editable &&
+      measure.override === undefined,
+  );
   const order = draft.order ?? dimensionIds;
   const freeDimensions = dimensionIds.filter(
     (dimensionId) => !draft.overrides.some((override) => override.dimensionId === dimensionId),
@@ -560,6 +568,42 @@ function MeasureForm({
               />
             </>
           ) : null}
+        </FormSection>
+
+        <FormSection
+          title="Overrides"
+          description="Lets planners type over a read-only baseline measure of this cube, such as a statistical forecast. The baseline stays as imported."
+        >
+          <SelectField
+            control={form.control}
+            name="baselineMeasureId"
+            label="Baseline measure"
+            description={
+              baselineChoices.length === 0
+                ? 'This cube has no read-only measure to override yet.'
+                : 'Leave empty when this measure does not override another.'
+            }
+            width="max-w-56"
+          >
+            <option value="">None: not an override</option>
+            {baselineChoices.map((measure) => (
+              <option key={measure.id} value={measure.id}>
+                {measure.name}
+              </option>
+            ))}
+          </SelectField>
+          {draft.baselineMeasureId === '' ? null : (
+            <TextField
+              control={form.control}
+              name="reasonThreshold"
+              label="Reason required from (%)"
+              description="Edits that change a value by at least this percentage, or fill an empty cell, need a reason. Leave empty to never require one."
+              type="number"
+              min={0}
+              width="max-w-32"
+              className="text-right"
+            />
+          )}
         </FormSection>
 
         <FormSection

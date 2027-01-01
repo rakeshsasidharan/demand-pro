@@ -22,7 +22,7 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   { label: 'Time', to: '/admin/time', icon: CalendarClock, built: true },
   { label: 'Cubes', to: '/admin/cubes', icon: Layers, built: true },
   { label: 'Measures', to: '/admin/measures', icon: Sigma, built: true },
-  { label: 'Reason codes', to: '/admin/reason-codes', icon: Flag, built: false },
+  { label: 'Reason codes', to: '/admin/reason-codes', icon: Flag, built: true },
   { label: 'Imports', to: '/admin/imports', icon: FileUp, built: false },
 ];
 

@@ -86,6 +86,32 @@ const valueOf = (path: readonly PathStep[], attributeId: string) =>
 
 const step = (attributeId: string, valueId: string): PathStep => ({ attributeId, valueId });
 
+describe('cell flags', () => {
+  it('keeps the server cellFlags of each cell, and 0 for a cell the answer has none for', async () => {
+    const { cache, fetcher, input, model } = build();
+    const query = fetcher.cellsQuery.bind(fetcher);
+    fetcher.cellsQuery = async (request) => {
+      const result = await query(request);
+      return {
+        ...result,
+        // The first row of each query is overridden and held (3 | 12); the others have none.
+        cellFlags: result.cellFlags.map((row, r) =>
+          row.map((measure) => measure.map(() => (r === 0 ? 15 : 0))),
+        ),
+      };
+    };
+    await cache.request(input);
+    const flagged = new Set<number>();
+    for (const row of measureRows(model.rows)) {
+      for (const column of model.columns) {
+        const cell = cache.getCell(SCENARIO, row.path, row.measureId, column.periodId);
+        flagged.add(cell?.flags ?? -1);
+      }
+    }
+    expect(flagged).toEqual(new Set([0, 15]));
+  });
+});
+
 describe('closed periods (D13)', () => {
   it('collects the periods the server reports as fully closed, and forgets them on clear', async () => {
     const { cache, fetcher, input } = build();

@@ -39,6 +39,7 @@ const LOADED: GridCell = {
   locked: false,
   rejection: undefined,
   pending: false,
+  flags: 0,
 };
 
 function view(
@@ -218,7 +219,7 @@ describe('WorksheetGrid cells', () => {
       cellAt: (_row, column) =>
         column.periodId === 'q1' ? { ...LOADED, locked: true } : { ...LOADED },
     });
-    const locked = screen.getAllByRole('gridcell', { name: /, q1: 1,250, read-only$/ });
+    const locked = screen.getAllByRole('gridcell', { name: /, q1: 1,250, locked, read-only$/ });
     expect(locked[0]).toHaveAttribute('aria-readonly', 'true');
     expect(locked[0]).toHaveAttribute('title', 'Closed period');
     expect(locked[0]?.className).toContain('bg-cell-locked');
