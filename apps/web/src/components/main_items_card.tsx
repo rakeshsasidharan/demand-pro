@@ -158,7 +158,7 @@ export function MainItemsCard({ dimension, mainItems }: MainItemsCardProps) {
         </CardTitle>
         <CardDescription>
           Each {noun} with its value of every attribute. Values are picked from each
-          attribute&apos;s list; new values come from the import.
+          attribute&apos;s list; add values on the attribute&apos;s page (Attributes › Edit values).
         </CardDescription>
         <CardAction>{addButton}</CardAction>
       </CardHeader>

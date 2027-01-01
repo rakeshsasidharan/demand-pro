@@ -32,7 +32,8 @@ export const ImportIssueSchema = z.object({
 export type ImportIssue = z.infer<typeof ImportIssueSchema>;
 
 export const ImportReportSchema = z.object({
-  type: z.enum(IMPORT_TYPES),
+  /** An attribute value file is imported directly, not as a job, and reports as `attribute_values`. */
+  type: z.enum([...IMPORT_TYPES, 'attribute_values']),
   ok: z.boolean(),
   issues: z.array(ImportIssueSchema),
   totalIssues: z.number().int().nonnegative(),

@@ -1,4 +1,5 @@
 import { Route, Routes } from 'react-router';
+import { AttributeValuesPage } from './admin/attribute_values_page';
 import { CubeDetailPage } from './admin/cube_detail_page';
 import { CubesPage } from './admin/cubes_page';
 import { DimensionDetailPage } from './admin/dimension_detail_page';
@@ -36,6 +37,10 @@ export function AppRoutes() {
           <Route path="time" element={<TimePage />} />
           <Route path="dimensions" element={<DimensionsPage />} />
           <Route path="dimensions/:dimensionId" element={<DimensionDetailPage />} />
+          <Route
+            path="dimensions/:dimensionId/attributes/:attributeId"
+            element={<AttributeValuesPage />}
+          />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>

@@ -27,6 +27,30 @@ export type CreateAttribute = z.infer<typeof CreateAttributeSchema>;
 export const UpdateAttributeSchema = z.strictObject({ name: NonEmpty });
 export type UpdateAttribute = z.infer<typeof UpdateAttributeSchema>;
 
+/**
+ * One entry of an attribute's value list (D27): a code that never changes (D16) and a
+ * description. A new value without a description is described by its code, as the import does.
+ */
+export const CreateAttributeValueSchema = z.strictObject({
+  code: NonEmpty.max(100, 'at most 100 characters'),
+  description: NonEmpty.max(200, 'at most 200 characters').optional(),
+});
+export type CreateAttributeValue = z.infer<typeof CreateAttributeValueSchema>;
+
+export const UpdateAttributeValueSchema = z.strictObject({
+  description: NonEmpty.max(200, 'at most 200 characters'),
+});
+export type UpdateAttributeValue = z.infer<typeof UpdateAttributeValueSchema>;
+
+/** A value of an attribute's list as the admin API answers it. */
+export const AttributeValueViewSchema = z.strictObject({
+  id: IdSchema,
+  code: z.string(),
+  description: z.string(),
+  sortOrder: z.number().int(),
+});
+export type AttributeValueView = z.infer<typeof AttributeValueViewSchema>;
+
 /** `values`: attribute id → value id, each from that attribute's list (D29); the rest are `-`. */
 const ValuesSchema = z.record(IdSchema, IdSchema);
 

@@ -26,7 +26,9 @@ export const SIGNED_OUT_PATH = '/signed-out';
 function useCrumbNames(pathname: string): CrumbNames {
   const endpoints = useEndpoints();
   const worksheetId = /^\/worksheets\/([^/]+)$/.exec(pathname)?.[1];
-  const needsModel = /^\/admin\/(dimensions|cubes|measures|worksheets)\/[^/]+$/.test(pathname);
+  const needsModel =
+    /^\/admin\/(dimensions|cubes|measures|worksheets)\/[^/]+$/.test(pathname) ||
+    /^\/admin\/dimensions\/[^/]+\/attributes\/[^/]+$/.test(pathname);
   const worksheet = useQuery({
     queryKey: ['worksheet', worksheetId === undefined ? '' : decodeURIComponent(worksheetId)],
     queryFn: ({ signal }) => endpoints.worksheet(decodeURIComponent(worksheetId ?? ''), signal),
@@ -46,6 +48,12 @@ function useCrumbNames(pathname: string): CrumbNames {
   return {
     worksheet: (id) => (worksheet.data?.id === id ? worksheet.data.name : undefined),
     dimension: (id) => model.data?.dimensions.find((item) => item.id === id)?.name,
+    attribute: (dimensionId, attributeId) => {
+      const dimension = model.data?.dimensions.find((item) => item.id === dimensionId);
+      return dimension !== undefined && 'attributes' in dimension
+        ? dimension.attributes.find((item) => item.id === attributeId)?.name
+        : undefined;
+    },
     cube: (id) => model.data?.cubes.find((item) => item.id === id)?.name,
     measure: (id) => model.data?.measures.find((item) => item.id === id)?.name,
     adminWorksheet: (id) => adminWorksheets.data?.find((item) => item.id === id)?.name,

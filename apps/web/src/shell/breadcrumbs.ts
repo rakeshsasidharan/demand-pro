@@ -8,6 +8,8 @@ export interface Crumb {
 export interface CrumbNames {
   worksheet: (id: string) => string | undefined;
   dimension: (id: string) => string | undefined;
+  /** An attribute of a dimension, for the page of its value list. */
+  attribute: (dimensionId: string, attributeId: string) => string | undefined;
   cube: (id: string) => string | undefined;
   measure: (id: string) => string | undefined;
   adminWorksheet: (id: string) => string | undefined;
@@ -27,7 +29,7 @@ const ADMIN_SECTIONS: Record<string, string> = {
 /** Section › page › item for a path (UI spec 3.2). The last crumb is the current page. */
 export function breadcrumbsFor(pathname: string, names: CrumbNames): Crumb[] {
   const parts = pathname.split('/').filter(Boolean).map(decodeURIComponent);
-  const [first, second, third] = parts;
+  const [first, second, third, fourth, fifth] = parts;
   if (first === undefined) {
     return [{ label: 'Worksheets' }];
   }
@@ -49,6 +51,14 @@ export function breadcrumbsFor(pathname: string, names: CrumbNames): Crumb[] {
     const sectionCrumb: Crumb = { label: section, to: `/admin/${second}` };
     if (third === 'new') {
       return [root, sectionCrumb, { label: 'New' }];
+    }
+    if (second === 'dimensions' && fourth === 'attributes' && fifth !== undefined) {
+      return [
+        root,
+        sectionCrumb,
+        { label: names.dimension(third) ?? 'Details', to: `/admin/dimensions/${third}` },
+        { label: `${names.attribute(third, fifth) ?? 'Attribute'} values` },
+      ];
     }
     const itemName =
       second === 'dimensions'
