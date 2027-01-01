@@ -75,12 +75,12 @@ async function createChannelDimension(page: Page): Promise<void> {
   await page.getByRole('tab', { name: 'Attributes' }).click();
   const addAttribute = page.getByRole('form', { name: 'Add attribute' });
   await addAttribute.getByRole('textbox', { name: 'New attribute code' }).fill('GROUP');
-  await addAttribute.getByRole('textbox', { name: 'Name' }).fill('Group');
+  await addAttribute.getByRole('textbox', { name: 'Name' }).fill('GROUP');
   await addAttribute.getByRole('button', { name: 'Add attribute' }).click();
-  await page.getByRole('button', { name: 'Actions for Group' }).click();
+  await page.getByRole('button', { name: 'Actions for GROUP' }).click();
   await page.getByRole('menuitem', { name: 'Edit values' }).click();
   await page
-    .getByLabel('Group values CSV file')
+    .getByLabel('GROUP values CSV file')
     .setInputFiles(
       csv('group_values.csv', [
         'code,description',
