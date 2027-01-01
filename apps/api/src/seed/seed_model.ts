@@ -59,7 +59,7 @@ function fail(what: string, issues: ReadonlyArray<{ file: string; row: number; r
  * (`code,description`). It runs before the main items files, which only name values the lists
  * have (#264). Without the file the lists hold `-` alone, so the items files can only be blank.
  */
-async function importValueLists(
+export async function importValueLists(
   service: AttributeModelChangeService,
   user: string,
   directory: string,

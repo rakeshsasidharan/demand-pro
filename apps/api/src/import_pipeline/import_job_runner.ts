@@ -17,8 +17,8 @@ export interface ImportJobRunnerOptions {
   readonly pipeline: ImportPipeline;
   readonly store: ImportObjectStore;
   /**
-   * The attribute model (tech spec §4.6): runs `items` imports (main items files, §5) and refuses
-   * `members` files once the head is in the attribute format. Without it, `items` jobs fail.
+   * The attribute model (tech spec §4.6): runs `items` imports (main items files, §5). Without
+   * it, `items` jobs fail.
    */
   readonly attributeModel?: AttributeModelChangeService;
   /** Names a runner for the lease. Default: a fresh UUID per run. */
@@ -147,19 +147,8 @@ export class ImportJobRunner {
       },
       ...(job.createdBy === null ? {} : { user: job.createdBy }),
     } as const;
-    const { attributeModel } = this.options;
     if (job.type === 'items') {
       return this.importItems(job, storeSource(store, key, name, bytes), name);
-    }
-    if (job.type === 'members') {
-      if (attributeModel !== undefined && (await attributeModel.documents.isAttributeHead())) {
-        return failedReport(
-          job.type,
-          'the model uses attribute dimensions: import a main items file (type items) instead',
-          name,
-        );
-      }
-      return pipeline.importMembers({ members: storeSource(store, key, name, bytes) }, request);
     }
     const cubeCode = job.params.cubeCode;
     if (cubeCode === undefined) {

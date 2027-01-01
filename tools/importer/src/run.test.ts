@@ -5,8 +5,8 @@ import { execute, formatReport, parseCommand, UsageError, type Importer } from '
 
 describe('parseCommand', () => {
   it('parses each command with defaults', () => {
-    expect(parseCommand(['members', '--members', 'm.csv', '--levels', 'l.csv'])).toEqual({
-      command: { kind: 'members', members: 'm.csv', levels: 'l.csv' },
+    expect(parseCommand(['items', '--dimension', 'D', 'i.csv'])).toEqual({
+      command: { kind: 'items', dimension: 'D', file: 'i.csv' },
       options: { user: 'importer', limit: 'none' },
     });
     expect(
@@ -45,7 +45,7 @@ describe('parseCommand', () => {
   it('explains what is missing', () => {
     expect(() => parseCommand([])).toThrow(new UsageError('a command is required'));
     expect(() => parseCommand(['nope'])).toThrow('unknown command "nope"');
-    expect(() => parseCommand(['members'])).toThrow('members needs --members');
+    expect(() => parseCommand(['members'])).toThrow('unknown command "members"');
     expect(() => parseCommand(['values', 'v.csv'])).toThrow('values needs --cube');
     expect(() => parseCommand(['items', 'f.csv'])).toThrow('items needs --dimension');
     expect(() => parseCommand(['attribute-values', '--dimension', 'D', 'f.csv'])).toThrow(
@@ -68,21 +68,21 @@ describe('formatReport', () => {
   });
 
   it('lists problems with their rows and says when more exist', () => {
-    const text = formatReport('members', {
+    const text = formatReport('items (PRODUCT)', {
       ...base,
-      type: 'members',
+      type: 'items',
       ok: false,
       truncated: true,
       totalIssues: 5,
       issues: [
-        { file: 'members.csv', row: 2, column: 'parent_code', reason: 'orphan' },
-        { file: 'members.csv', row: 0, reason: 'empty' },
+        { file: 'items_product.csv', row: 2, column: 'FAMILY', reason: 'unknown value code' },
+        { file: 'items_product.csv', row: 0, reason: 'empty' },
       ],
     });
     expect(text.split('\n')).toEqual([
-      'members: FAILED, nothing was saved (5 problems)',
-      '  members.csv row 2 [parent_code]: orphan',
-      '  members.csv: empty',
+      'items (PRODUCT): FAILED, nothing was saved (5 problems)',
+      '  items_product.csv row 2 [FAMILY]: unknown value code',
+      '  items_product.csv: empty',
       '  ... and 3 more (raise --max-issues to list them)',
     ]);
   });
@@ -112,7 +112,6 @@ describe('execute: fixture', () => {
     return {
       calls,
       service: {
-        importMembers: step('members', 'members'),
         importItems: step('items', 'items'),
         importAttributeValues: step('attributeValues', 'attribute_values'),
         importIntersections: step('intersections', 'intersections'),

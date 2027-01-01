@@ -1,4 +1,4 @@
-export type ImportType = 'members' | 'items' | 'intersections' | 'values' | 'holds';
+export type ImportType = 'items' | 'intersections' | 'values' | 'holds';
 
 /** What a report is about: an import job's type, or an attribute value file (imported directly). */
 export type ReportType = ImportType | 'attribute_values';

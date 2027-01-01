@@ -15,13 +15,7 @@ export interface ImportJobStarter {
   run(jobId: string): Promise<unknown>;
 }
 
-export const IMPORT_TYPES: readonly ImportType[] = [
-  'members',
-  'items',
-  'intersections',
-  'values',
-  'holds',
-];
+export const IMPORT_TYPES: readonly ImportType[] = ['items', 'intersections', 'values', 'holds'];
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}\.csv$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CUBE_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -113,7 +107,7 @@ function validate(body: CreateImportBody | undefined): Valid | { error: string; 
       return bad('items imports need the code of the dimension in dimensionCode');
     }
     params.dimensionCode = body.dimensionCode;
-  } else if (type !== 'members') {
+  } else {
     if (typeof body.cubeCode !== 'string' || !CUBE_CODE.test(body.cubeCode)) {
       return bad(`${type} imports need the code of the cube in cubeCode`);
     }

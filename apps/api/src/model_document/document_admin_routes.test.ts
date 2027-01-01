@@ -1,13 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { adminModelRoutes } from '../model/admin_routes';
-import {
-  changeHarness,
-  dimensionByCode,
-  levelIdByName,
-  memberIdByCode,
-  type ChangeHarness,
-} from './test_support';
+import { changeHarness, dimensionByCode, memberIdByCode, type ChangeHarness } from './test_support';
 
 interface Body {
   data?: Record<string, unknown> & { id?: string; levels?: { id: string; depth: number }[] };
@@ -105,63 +99,7 @@ describe('admin routes over the model document', () => {
     expect((await h.log.modelHead()).version).toBe(1);
   });
 
-  it('adds (201), renames and deletes a level', async () => {
-    const product = dimensionByCode(h.document, 'PRODUCT');
-    const added = await call('POST', `/api/admin/dimensions/${product.id}/levels`, {
-      name: 'Variant',
-    });
-    expect(added.status).toBe(201);
-    const variant = added.body.data?.levels?.[3]?.id as string;
-    const renamed = await call('PATCH', `/api/admin/dimensions/${product.id}/levels/${variant}`, {
-      name: 'SKU',
-    });
-    expect(renamed.status).toBe(200);
-    expect(renamed.body.data?.levels?.[3]).toMatchObject({ id: variant, name: 'SKU' });
-    const deleted = await call('DELETE', `/api/admin/dimensions/${product.id}/levels/${variant}`);
-    expect(deleted.status).toBe(200);
-    expect(deleted.body.data?.levels).toHaveLength(3);
-  });
-
-  it('POST levels:reorder permutes the depths, and answers 400, 409 and 422 as today', async () => {
-    const created = await call('POST', '/api/admin/dimensions', {
-      code: 'CHANNEL',
-      name: 'Channel',
-      levels: ['Group', 'Channel'],
-    });
-    const id = created.body.data?.id as string;
-    const [group, channel] = (created.body.data?.levels ?? []).map((l) => l.id) as [string, string];
-    const reordered = await call('POST', `/api/admin/dimensions/${id}/levels:reorder`, {
-      levelIds: [channel, group],
-    });
-    expect(reordered.status).toBe(200);
-    expect(reordered.body.data?.levels?.map((l) => l.id)).toEqual([channel, group]);
-
-    const repeated = await call('POST', `/api/admin/dimensions/${id}/levels:reorder`, {
-      levelIds: [channel, channel],
-    });
-    expect(repeated.status).toBe(400);
-    const omitted = await call('POST', `/api/admin/dimensions/${id}/levels:reorder`, {
-      levelIds: [channel],
-    });
-    expect(omitted.status).toBe(422);
-    expect(omitted.body.error?.code).toBe('model_invalid');
-
-    const product = dimensionByCode(h.document, 'PRODUCT');
-    const [category, family, leaf] = ['Category', 'Family', 'Product'].map((name) =>
-      levelIdByName(h.document, 'PRODUCT', name),
-    );
-    const blocked = await call('POST', `/api/admin/dimensions/${product.id}/levels:reorder`, {
-      levelIds: [family, category, leaf],
-    });
-    expect(blocked.status).toBe(409);
-    expect(blocked.body.error?.code).toBe('model_constraint');
-    expect(blocked.body.error?.details?.blocking?.map((b) => b['kind'])).toEqual([
-      'members',
-      'members',
-    ]);
-  });
-
-  it('creates (201), updates, reorders and deletes members', async () => {
+  it('creates (201), updates and deletes members', async () => {
     const product = dimensionByCode(h.document, 'PRODUCT');
     const category = memberIdByCode(h.document, 'PRODUCT', 'PRODUCT-0-0');
     const created = await call('POST', `/api/admin/dimensions/${product.id}/members`, {
@@ -179,19 +117,10 @@ describe('admin routes over the model document', () => {
     expect(patched.status).toBe(200);
     expect(patched.body.data).toMatchObject({ name: 'Renamed family' });
 
-    const family0 = memberIdByCode(h.document, 'PRODUCT', 'PRODUCT-1-0');
-    const family1 = memberIdByCode(h.document, 'PRODUCT', 'PRODUCT-1-1');
-    const reordered = await call('POST', `/api/admin/dimensions/${product.id}/members:reorder`, {
-      parentId: category,
-      memberIds: [id, family1, family0],
-    });
-    expect(reordered.status).toBe(200);
-    expect(reordered.body.data).toEqual({ memberIds: [id, family1, family0] });
-
     const deleted = await call('DELETE', `/api/admin/dimensions/${product.id}/members/${id}`);
     expect(deleted.status).toBe(200);
     expect(deleted.body.data).toEqual({ deletedMembers: 1, deletedIntersections: 0 });
-    expect(deleted.body.modelVersion).toBe(5);
+    expect(deleted.body.modelVersion).toBe(4);
   });
 
   it('DELETE of a member with children needs cascade=true', async () => {

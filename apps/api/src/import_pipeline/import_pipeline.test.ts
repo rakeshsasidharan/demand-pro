@@ -5,9 +5,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { encodeDelta } from '../cube';
 import { countEffects } from '../event_log/value_counts';
 import { LAMBDA_MAX_BYTES, textSource, type ImportReport } from '../import';
+import { importItemsFile } from '../model_document/items_importer';
+import { attributeDocumentFromCsv } from '../seed/csv_model';
+import { importValueLists } from '../seed/seed_model';
 import {
   cellAt,
-  fixtureDocument,
+  FIXTURE_DIRECTORY,
   fixtureText,
   importHarness,
   loadedHarness,
@@ -32,26 +35,23 @@ const reasons = (report: ImportReport): string[] =>
   report.issues.map((issue) => `${String(issue.row)}:${issue.reason}`);
 
 describe('imports of the datagen fixture on the new stores', () => {
-  it('imports levels, members, intersections and values like the SQL based import', async () => {
-    const harness = await importHarness(fixtureDocument());
-    const members = await harness.pipeline.importMembers(
-      {
-        levels: textSource('levels.csv', fixtureText('levels.csv')),
-        members: textSource('members.csv', fixtureText('members.csv')),
-      },
-      { jobId: nextJobId() },
+  it('imports value lists, main items, intersections and values like the SQL based import', async () => {
+    const harness = await importHarness(attributeDocumentFromCsv(FIXTURE_DIRECTORY));
+    await importValueLists(harness.models, 'planner@example.com', FIXTURE_DIRECTORY);
+    const products = await importItemsFile(
+      harness.models,
+      'planner@example.com',
+      'PRODUCT',
+      textSource('items_product.csv', fixtureText('items_product.csv')),
     );
-    expect(members).toMatchObject({
-      ok: true,
-      totalIssues: 0,
-      stats: {
-        levelRows: 7,
-        memberRows: 320,
-        levelsCreated: 7,
-        membersCreated: 320,
-        membersUpdated: 0,
-      },
-    });
+    expect(products).toMatchObject({ ok: true, totalIssues: 0 });
+    const locations = await importItemsFile(
+      harness.models,
+      'planner@example.com',
+      'LOCATION',
+      textSource('items_location.csv', fixtureText('items_location.csv')),
+    );
+    expect(locations).toMatchObject({ ok: true, totalIssues: 0 });
     const demand = await harness.pipeline.importIntersections(
       'DEMAND',
       textSource('intersections_demand.csv', fixtureText('intersections_demand.csv')),
@@ -137,17 +137,13 @@ describe('imports of the datagen fixture on the new stores', () => {
     );
     const modelBefore = (await harness.memory.modelHead()).version;
     const tailBefore = await harness.memory.tail(harness.document.scenarios[0]?.id as string);
-    const members = await harness.pipeline.importMembers(
-      {
-        levels: textSource('levels.csv', fixtureText('levels.csv')),
-        members: textSource('members.csv', fixtureText('members.csv')),
-      },
-      { jobId: nextJobId() },
+    const products = await importItemsFile(
+      harness.models,
+      'planner@example.com',
+      'PRODUCT',
+      textSource('items_product.csv', fixtureText('items_product.csv')),
     );
-    expect(members).toMatchObject({
-      ok: true,
-      stats: { membersCreated: 0, membersUpdated: 0, levelsCreated: 0, membersUnchanged: 320 },
-    });
+    expect(products).toMatchObject({ ok: true, totalIssues: 0 });
     const intersections = await harness.pipeline.importIntersections(
       'DEMAND',
       textSource('i.csv', fixtureText('intersections_demand.csv')),
@@ -491,15 +487,6 @@ describe('what the import rejects, and how it says so', () => {
   }
   const valuesFile = (text: string) => () =>
     harness.pipeline.importValues('DEMAND', values(text), { jobId: nextJobId() });
-  const membersFile = (text: string, levels?: string) => () =>
-    harness.pipeline.importMembers(
-      {
-        members: textSource('members.csv', text),
-        ...(levels === undefined ? {} : { levels: textSource('levels.csv', levels) }),
-      },
-      { jobId: nextJobId() },
-    );
-  const MEMBER_HEADER = 'dimension_code,code,name,parent_code,depth,sort_order,attributes';
 
   it('rejects value rows that are malformed, with their row numbers, before anything else', async () => {
     const report = await rejected(
@@ -565,7 +552,7 @@ describe('what the import rejects, and how it says so', () => {
         file: 'values.csv',
         row: 5,
         column: 'PRODUCT',
-        reason: 'unknown member code "GHOST" in dimension "PRODUCT"',
+        reason: 'unknown main item code "GHOST" in dimension "PRODUCT"',
       },
     ]);
   });
@@ -628,7 +615,7 @@ describe('what the import rejects, and how it says so', () => {
   });
 
   it('rejects an archived scenario', async () => {
-    const document = fixtureDocument();
+    const document = attributeDocumentFromCsv(FIXTURE_DIRECTORY);
     document.scenarios.push({
       id: String(document.nextId.scenario),
       code: 'OLD',
@@ -637,14 +624,7 @@ describe('what the import rejects, and how it says so', () => {
       status: 'archived',
     });
     document.nextId.scenario += 1;
-    const archived = await importHarness(document);
-    await archived.pipeline.importMembers(
-      {
-        levels: textSource('levels.csv', fixtureText('levels.csv')),
-        members: textSource('members.csv', fixtureText('members.csv')),
-      },
-      { jobId: nextJobId() },
-    );
+    const archived = await loadedHarness({ document });
     const report = await archived.pipeline.importValues(
       'DEMAND',
       values('scenario_code,measure_code,PRODUCT,LOCATION,Y2025-W01\nOLD,P50,SKU-001,SIT-06,1\n'),
@@ -690,168 +670,15 @@ describe('what the import rejects, and how it says so', () => {
     });
   });
 
-  it('rejects members that name an unknown dimension, the time dimension or the reserved code', async () => {
-    const unknown = await rejected(membersFile(lines(MEMBER_HEADER, 'NOPE,A,A,,0,1,')));
-    expect(unknown.issues).toEqual([
-      {
-        file: 'members.csv',
-        row: 2,
-        column: 'dimension_code',
-        reason: 'unknown dimension code "NOPE"',
-      },
-    ]);
-    const refused = await rejected(
-      membersFile(lines(MEMBER_HEADER, 'TIME,X,X,,0,1,', 'PRODUCT,ALL,All again,,0,1,')),
-    );
-    expect(refused.issues.map((issue) => issue.reason)).toEqual([
-      expect.stringContaining('time dimension') as string,
-      expect.stringContaining('reserved') as string,
-    ]);
-  });
-
-  it('reports orphans, cycles and level or depth mistakes with their rows', async () => {
-    const orphans = await rejected(
-      membersFile(
-        lines(MEMBER_HEADER, 'PRODUCT,NEW-1,New,GHOST,1,1,', 'PRODUCT,NEW-2,New 2,ALSO-GHOST,1,2,'),
-      ),
-    );
-    expect(orphans.issues).toHaveLength(2);
-    expect(orphans.issues[0]).toMatchObject({
-      row: 2,
-      column: 'parent_code',
-      reason: expect.stringContaining('orphan: parent "GHOST"') as string,
-    });
-    const cycles = await rejected(
-      membersFile(
-        lines(
-          MEMBER_HEADER,
-          'PRODUCT,C-A,A,C-B,1,1,',
-          'PRODUCT,C-B,B,C-A,1,2,',
-          'PRODUCT,C-S,Self,C-S,1,3,',
-        ),
-      ),
-    );
-    expect(
-      cycles.issues.filter((issue) => issue.reason.startsWith('cycle')).map((i) => i.row),
-    ).toEqual([2, 3, 4]);
-    const depths = await rejected(
-      membersFile(
-        lines(
-          MEMBER_HEADER,
-          'PRODUCT,D-1,Top at wrong depth,,2,1,',
-          'PRODUCT,D-2,Child at wrong depth,CAT-01,3,1,',
-          'PRODUCT,D-3,Depth without level,CAT-01,7,1,',
-        ),
-      ),
-    );
-    expect(reasons(depths)).toEqual(
-      expect.arrayContaining([
-        expect.stringMatching(/^2:depth 2 is wrong for a member without a parent/) as string,
-        expect.stringMatching(
-          /^3:depth 3 is wrong: its parent "CAT-01" is at depth 0, so it must be 1/,
-        ) as string,
-        expect.stringMatching(/^4:no level is defined at depth 7/) as string,
-      ]),
-    );
-  });
-
-  it('reports duplicate members, bad numbers and bad attributes, and a header that does not match', async () => {
-    const report = await rejected(
-      membersFile(
-        lines(
-          MEMBER_HEADER,
-          'PRODUCT,DUP,One,,0,1,',
-          'PRODUCT,DUP,Two,,0,2,',
-          'PRODUCT,BAD-DEPTH,Bad,,x,1,',
-          'PRODUCT,BAD-JSON,Bad,,0,1,{nope',
-          'PRODUCT,NESTED,Bad,,0,1,"{""a"":{""b"":1}}"',
-          'PRODUCT,SHORT',
-        ),
-      ),
-    );
-    expect(report.issues.map((issue) => issue.row)).toEqual([4, 5, 6, 7]);
-    expect(report.issues[0]?.reason).toContain('depth must be a whole number');
-    expect(report.issues[1]?.reason).toContain('JSON object');
-    expect(report.issues[2]?.reason).toContain('string, number, boolean or null');
-    expect(report.issues[3]?.reason).toContain('expected 7 fields, found 2');
-    const header = await rejected(membersFile('code,name\nA,B\n'));
-    expect(header.issues).toEqual([
-      {
-        file: 'members.csv',
-        row: 1,
-        reason: expect.stringContaining('expected the columns dimension_code') as string,
-      },
-    ]);
-    expect((await rejected(membersFile(''))).issues[0]).toMatchObject({ row: 0 });
-    const duplicate = await rejected(
-      membersFile(lines(MEMBER_HEADER, 'PRODUCT,DUP,One,,0,1,', 'PRODUCT,DUP,Two,,0,2,')),
-    );
-    expect(duplicate.issues).toEqual([
-      {
-        file: 'members.csv',
-        row: 3,
-        column: 'code',
-        reason: 'member "DUP" of "PRODUCT" is already listed on row 2',
-      },
-    ]);
-  });
-
-  it('rejects level names and depths that conflict with the model or each other', async () => {
-    const report = await rejected(
-      membersFile(
-        `${MEMBER_HEADER}\n`,
-        lines(
-          'dimension_code,depth,name',
-          'PRODUCT,0,Renamed',
-          'PRODUCT,9,Category',
-          'PRODUCT,8,Twice',
-          'PRODUCT,7,Twice',
-          'PRODUCT,7,Other',
-        ),
-      ),
-    );
-    expect(reasons(report)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('depth 0 of "PRODUCT" is already named "Category"') as string,
-        expect.stringContaining(
-          'level name "Category" of "PRODUCT" is already used at depth 0',
-        ) as string,
-        expect.stringContaining(
-          'level name "Twice" of "PRODUCT" is already used at depth 8',
-        ) as string,
-        expect.stringContaining('level depth 7 of "PRODUCT" is already listed on row 5') as string,
-      ]),
-    );
-  });
-
-  it('refuses to change the level of a member with children, or to add children to an intersection member', async () => {
-    const level = await rejected(membersFile(lines(MEMBER_HEADER, 'PRODUCT,FAM-01,Moved,,0,1,')));
-    expect(level.issues.map((issue) => issue.reason)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('has children, so its level cannot change') as string,
-      ]),
-    );
-    const leaf = await rejected(
-      membersFile(
-        lines(MEMBER_HEADER, 'PRODUCT,BELOW-SKU,Below,SKU-001,4,1,'),
-        lines('dimension_code,depth,name', 'PRODUCT,4,Extra'),
-      ),
-    );
-    expect(leaf.issues.map((issue) => issue.reason)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('used by intersections and cannot get children') as string,
-      ]),
-    );
-  });
-
   it('lists every offending row up to the cap, and still counts the rest', async () => {
-    const rows = [MEMBER_HEADER];
+    const rows = ['PRODUCT,LOCATION'];
     for (let index = 0; index < 50; index += 1) {
-      rows.push(`PRODUCT,ORPHAN-${String(index)},Orphan,GHOST,1,${String(index)},`);
+      rows.push(`GHOST-${String(index)},SIT-06`);
     }
     const report = await rejected(() =>
-      harness.pipeline.importMembers(
-        { members: textSource('members.csv', lines(...rows)) },
+      harness.pipeline.importIntersections(
+        'DEMAND',
+        textSource('intersections_demand.csv', lines(...rows)),
         { jobId: nextJobId(), maxIssues: 10 },
       ),
     );
@@ -861,18 +688,23 @@ describe('what the import rejects, and how it says so', () => {
     expect(report.issues.map((issue) => issue.row)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
-  it('does not merge any row when one row is invalid', async () => {
-    await rejected(
-      membersFile(
-        lines(MEMBER_HEADER, 'PRODUCT,FINE-ONE,Fine,,0,99,', 'PRODUCT,BROKEN,Broken,GHOST,1,1,'),
+  it('does not add any intersection when one row is invalid', async () => {
+    const before = (await harness.models.current()).document.cubes[0]?.intersections.ids.length;
+    await rejected(() =>
+      harness.pipeline.importIntersections(
+        'DEMAND',
+        textSource(
+          'intersections_demand.csv',
+          lines('PRODUCT,LOCATION', 'SKU-001,SIT-01', 'GHOST,SIT-06'),
+        ),
+        { jobId: nextJobId() },
       ),
     );
-    const model = await harness.models.current();
-    const product = model.document.dimensions.find((d) => d.code === 'PRODUCT');
-    expect(product?.members.codes).not.toContain('FINE-ONE');
+    const after = (await harness.models.current()).document.cubes[0]?.intersections.ids.length;
+    expect(after).toBe(before);
   });
 
-  it('rejects intersections with unknown, non-leaf and duplicate members, and a wrong header', async () => {
+  it('rejects intersections with unknown and duplicate main items, and a wrong header', async () => {
     const report = await rejected(() =>
       harness.pipeline.importIntersections(
         'DEMAND',
@@ -881,8 +713,7 @@ describe('what the import rejects, and how it says so', () => {
           lines(
             'PRODUCT,LOCATION',
             'GHOST,SIT-06',
-            'FAM-01,SIT-06',
-            'SKU-001,ALL',
+            'SKU-001,GHOST',
             'SKU-001,SIT-06',
             'SKU-001,SIT-06',
             'SKU-002,SIT-06',
@@ -894,10 +725,9 @@ describe('what the import rejects, and how it says so', () => {
     expect(
       report.issues.map((issue) => `${issue.row}:${issue.column ?? ''}:${issue.reason}`),
     ).toEqual([
-      '2:PRODUCT:unknown member code "GHOST" in dimension "PRODUCT"',
-      '3:PRODUCT:member "FAM-01" of "PRODUCT" is not a leaf member: intersections use leaf members only',
-      '4:LOCATION:"ALL" is the system root of "LOCATION" and cannot be part of an intersection',
-      '6::duplicate of row 5',
+      '2:PRODUCT:unknown main item code "GHOST" in dimension "PRODUCT"',
+      '3:LOCATION:unknown main item code "GHOST" in dimension "LOCATION"',
+      '5::duplicate of row 4',
     ]);
     const wrong = await rejected(() =>
       harness.pipeline.importIntersections(
@@ -923,37 +753,5 @@ describe('what the import rejects, and how it says so', () => {
       ok: true,
       stats: { intersectionsCreated: 0, intersectionsExisting: 1 },
     });
-  });
-
-  it('merges updates to existing members and new members under existing parents as one model change', async () => {
-    const before = (await harness.memory.modelHead()).version;
-    const report = await harness.pipeline.importMembers(
-      {
-        members: textSource(
-          'members.csv',
-          lines(
-            MEMBER_HEADER,
-            'PRODUCT,CAT-01,Renamed category,,0,1,"{""tier"":""A""}"',
-            'PRODUCT,NEW-FAM,New family,CAT-01,1,9,',
-          ),
-        ),
-      },
-      { jobId: nextJobId(), user: 'admin@example.com' },
-    );
-    expect(report).toMatchObject({ ok: true, stats: { membersCreated: 1, membersUpdated: 1 } });
-    const head = await harness.memory.modelHead();
-    expect(head.version).toBe(before + 1);
-    expect(head.change).toMatchObject({ user: 'admin@example.com', entity: 'member' });
-    const model = await harness.models.current();
-    const product = model.document.dimensions.find((d) => d.code === 'PRODUCT');
-    const row = product?.members.codes.indexOf('CAT-01') as number;
-    expect(product?.members.names[row]).toBe('Renamed category');
-    expect(product?.members.attributes['tier']?.[row]).toBe('A');
-    expect(product?.members.codes).toContain('NEW-FAM');
-    // Put it back so the other tests see the fixture.
-    await harness.pipeline.importMembers(
-      { members: textSource('members.csv', fixtureText('members.csv')) },
-      { jobId: nextJobId() },
-    );
   });
 });

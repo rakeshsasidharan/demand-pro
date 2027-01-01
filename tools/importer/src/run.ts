@@ -21,10 +21,6 @@ export type ImportOptions = Omit<ImportRequest, 'jobId'>;
 
 /** The imports the command line runs: the import pipeline over the model document and the logs. */
 export interface Importer {
-  importMembers(
-    files: { readonly levels?: CsvSource; readonly members: CsvSource },
-    request: ImportRequest,
-  ): Promise<ImportReport>;
   /** A main items file (tech spec §5) into the dimension with this code. */
   importItems(
     dimensionCode: string,
@@ -65,7 +61,6 @@ async function valuesSource(path: string): Promise<ValuesFileSource> {
 }
 
 export const USAGE = `Usage:
-  importer members --members <members.csv> [--levels <levels.csv>]
   importer attribute-values --dimension <code> --attribute <code> <values.csv>
   importer items --dimension <code> <items.csv>
   importer intersections --cube <code> <file.csv>
@@ -77,7 +72,6 @@ Options (all commands):
   --user <name>        Recorded on imported values and in the audit trail (default: importer)
   --max-issues <n>     List at most n problems per run (default: 200)
 
-members        Imports dimension levels and members. Members are merged by dimension and code.
 attribute-values  Imports an attribute's value file: code, description. New values are added, known ones
                get the description. Import the lists before the main items files.
 items          Imports a dimension's main items file: code, name, then one column per attribute code
@@ -100,7 +94,6 @@ Any problem in a file aborts that import and nothing from it is saved. Exit code
 export class UsageError extends Error {}
 
 export type Command =
-  | { readonly kind: 'members'; readonly members: string; readonly levels?: string }
   | { readonly kind: 'items'; readonly dimension: string; readonly file: string }
   | {
       readonly kind: 'attribute-values';
@@ -127,8 +120,6 @@ export function parseCommand(argv: readonly string[]): Parsed {
     allowPositionals: true,
     strict: true,
     options: {
-      members: { type: 'string' },
-      levels: { type: 'string' },
       cube: { type: 'string' },
       dimension: { type: 'string' },
       attribute: { type: 'string' },
@@ -149,19 +140,6 @@ export function parseCommand(argv: readonly string[]): Parsed {
     ...(maxIssues === undefined ? {} : { maxIssues }),
   };
   switch (name) {
-    case 'members': {
-      if (values.members === undefined) {
-        throw new UsageError('members needs --members <members.csv>');
-      }
-      return {
-        command: {
-          kind: 'members',
-          members: values.members,
-          ...(values.levels === undefined ? {} : { levels: values.levels }),
-        },
-        options,
-      };
-    }
     case 'items': {
       const [file] = positionals;
       if (values.dimension === undefined || file === undefined) {
@@ -292,17 +270,6 @@ export async function execute({ command, options }: Parsed, service: Importer): 
     return report.ok;
   };
   switch (command.kind) {
-    case 'members': {
-      const members = await fileSource(command.members);
-      const levels = command.levels === undefined ? undefined : await fileSource(command.levels);
-      const ok = await step('members', () =>
-        service.importMembers(
-          { members, ...(levels === undefined ? {} : { levels }) },
-          request(options),
-        ),
-      );
-      return { ok, output };
-    }
     case 'items': {
       const ok = await step(`items (${command.dimension})`, async () =>
         service.importItems(command.dimension, await fileSource(command.file), request(options)),

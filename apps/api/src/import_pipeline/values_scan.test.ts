@@ -6,7 +6,7 @@ import { IssueLog } from '../import/report';
 import { loadedHarness } from './test_support';
 import { scanValuesFile, type ValuesPlan } from './values_scan';
 import { textValuesSource } from './values_source';
-import { treeValuesTarget } from './values_target';
+import { attributeValuesTarget } from './values_target';
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -17,11 +17,11 @@ async function scan(
   options: { maxRanges?: number; spillDirectory?: string } = {},
 ): Promise<{ plan: ValuesPlan; bytes: Buffer }> {
   const harness = await loadedHarness();
-  const model = await harness.models.current();
+  const { document } = await harness.models.current();
   const bytes = Buffer.from(text, 'utf8');
   const log = new IssueLog(10);
   const outcome = await scanValuesFile(
-    treeValuesTarget(model, 'DEMAND'),
+    attributeValuesTarget(document, 'DEMAND'),
     textValuesSource('v.csv', bytes),
     log,
     options,
@@ -134,12 +134,12 @@ describe('pass 1 of a value import', () => {
 
   it('stops at once when the signal is aborted', async () => {
     const harness = await loadedHarness();
-    const model = await harness.models.current();
+    const { document } = await harness.models.current();
     const controller = new AbortController();
     controller.abort(new Error('lease lost'));
     await expect(
       scanValuesFile(
-        treeValuesTarget(model, 'DEMAND'),
+        attributeValuesTarget(document, 'DEMAND'),
         textValuesSource('v.csv', `${HEADER}\nBASELINE,P50,SKU-001,SIT-06,1,2\n`),
         new IssueLog(10),
         {

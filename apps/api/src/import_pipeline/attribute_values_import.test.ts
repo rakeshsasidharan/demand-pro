@@ -9,8 +9,8 @@ import type {
 } from '../model_document/attribute_document';
 import { HeadDocuments } from '../model_document/loaded_model';
 import { ScenarioCubesMachine } from '../cube';
-import { ImportPipeline, type PipelineModels } from './import_pipeline';
-import { nextJobId } from './test_support';
+import { ImportPipeline } from './import_pipeline';
+import { nextJobId, noTreeModel } from './test_support';
 import { textValuesSource } from './values_source';
 import { attributeValuesTarget } from './values_target';
 
@@ -77,12 +77,6 @@ function codeOf(time: TimeAttributeDimension, id: string): string {
 function itemCode(f: HistoryFixture, id: string): string {
   return f.product.mainItems.codes[f.product.mainItems.ids.indexOf(id)] as string;
 }
-
-/** The tree model is never read on an attribute head: any use of it fails the test. */
-const noTreeModel: PipelineModels = {
-  current: () => Promise.reject(new Error('the tree model was read')),
-  apply: () => Promise.reject(new Error('the tree model was changed')),
-};
 
 let harness: AttributeHarness | undefined;
 afterEach(async () => {

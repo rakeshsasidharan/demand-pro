@@ -45,7 +45,6 @@ try {
     countSource: scenarioCountSource,
   });
   const result = await execute(parsed, {
-    importMembers: (files, request) => pipeline.importMembers(files, request),
     importItems: (dimension, source, request) =>
       importItemsFile(attributes, request.user ?? 'importer', dimension, source, request.maxIssues),
     importAttributeValues: (dimension, attribute, source, request) =>

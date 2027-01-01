@@ -98,7 +98,7 @@ describe('dumpScenario', () => {
     expect(cells).toBeGreaterThan(0);
     expect(demand).toBeDefined();
 
-    // Import every dump into a second, empty environment (members and intersections only).
+    // Import every dump into a second, empty environment (main items and intersections only).
     const target = await loadedHarness();
     for (const [code, values] of dumps) {
       if (values.lines.length === 1) {

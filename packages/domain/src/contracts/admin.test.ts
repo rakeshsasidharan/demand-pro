@@ -5,15 +5,12 @@ import {
   CreateAttributeWorksheetSchema,
   CreateCubeSchema,
   CreateDimensionSchema,
-  CreateLevelSchema,
   CreateMeasureSchema,
   CreateMemberSchema,
   CreateWorksheetSchema,
   DbIdSchema,
   DeleteMemberQuerySchema,
   GenerateIntersectionsSchema,
-  ReorderLevelsSchema,
-  ReorderMembersSchema,
   UpdateAttributeMeasureSchema,
   UpdateAttributeWorksheetSchema,
   UpdateCubeSchema,
@@ -78,12 +75,6 @@ describe('admin contracts', () => {
     expect(UpdateDimensionSchema.safeParse({ name: 'Renamed' }).success).toBe(true);
   });
 
-  it('bounds a level depth', () => {
-    expect(CreateLevelSchema.safeParse({ name: 'L', depth: 0 }).success).toBe(true);
-    expect(CreateLevelSchema.safeParse({ name: 'L', depth: 10 }).success).toBe(false);
-    expect(CreateLevelSchema.safeParse({ name: 'L', depth: -1 }).success).toBe(false);
-  });
-
   it('accepts scalar member attributes and null to clear them', () => {
     expect(
       CreateMemberSchema.safeParse({
@@ -97,24 +88,6 @@ describe('admin contracts', () => {
         .success,
     ).toBe(false);
     expect(UpdateMemberSchema.safeParse({ attributes: null }).success).toBe(true);
-  });
-
-  it('reorders with a unique list of ids', () => {
-    expect(ReorderMembersSchema.safeParse({ parentId: '1', memberIds: ['2', '3'] }).success).toBe(
-      true,
-    );
-    expect(ReorderMembersSchema.safeParse({ parentId: '1', memberIds: ['2', '2'] }).success).toBe(
-      false,
-    );
-    expect(ReorderMembersSchema.safeParse({ parentId: '1', memberIds: [] }).success).toBe(false);
-  });
-
-  it('reorders levels with a unique list of at most ten ids', () => {
-    expect(ReorderLevelsSchema.safeParse({ levelIds: ['2', '3'] }).success).toBe(true);
-    expect(ReorderLevelsSchema.safeParse({ levelIds: ['2', '2'] }).success).toBe(false);
-    expect(ReorderLevelsSchema.safeParse({ levelIds: [] }).success).toBe(false);
-    const eleven = Array.from({ length: 11 }, (_, index) => String(index + 1));
-    expect(ReorderLevelsSchema.safeParse({ levelIds: eleven }).success).toBe(false);
   });
 
   it('turns the cascade query flag into a boolean', () => {

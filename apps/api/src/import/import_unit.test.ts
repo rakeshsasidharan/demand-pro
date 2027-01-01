@@ -3,7 +3,7 @@ import { csvField, csvRow, parseCsvLine } from './csv';
 import { checkImportSize, LAMBDA_MAX_BYTES } from './limits';
 import { IssueLog } from './report';
 import { readCsv, textSource, type CsvSource } from './source';
-import { exactHeader, parseInteger, tableRows } from './table';
+import { tableRows, type HeaderCheck } from './table';
 
 async function collect<T>(rows: AsyncIterable<T>): Promise<T[]> {
   const out: T[] = [];
@@ -46,9 +46,10 @@ describe('readCsv', () => {
 });
 
 describe('tableRows', () => {
-  const header = exactHeader(['a', 'b']);
+  const header: HeaderCheck = (columns) =>
+    columns.join(',') === 'a,b' ? undefined : 'expected the columns a, b';
   const parse = (fields: string[]) => {
-    const n = parseInteger(fields[1] ?? '', 0, 10);
+    const n = /^\d+$/.test(fields[1] ?? '') ? Number(fields[1]) : undefined;
     return n === undefined ? { error: 'b is not a number' } : { value: [fields[0], n] as const };
   };
 
@@ -79,15 +80,6 @@ describe('tableRows', () => {
     const badHeader = new IssueLog();
     await collect(tableRows(textSource('h.csv', '"a\n'), header, () => 2, badHeader, parse));
     expect(badHeader.issues[0]?.reason).toContain('bad header');
-  });
-
-  it('parseInteger accepts plain whole numbers within range only', () => {
-    expect(parseInteger('7', 0, 9)).toBe(7);
-    expect(parseInteger('-1', 0, 9)).toBeUndefined();
-    expect(parseInteger('10', 0, 9)).toBeUndefined();
-    expect(parseInteger('1.5', 0, 9)).toBeUndefined();
-    expect(parseInteger('', 0, 9)).toBeUndefined();
-    expect(parseInteger('1e3', 0, 9999)).toBeUndefined();
   });
 });
 

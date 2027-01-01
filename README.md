@@ -68,7 +68,6 @@ the ones `tools/datagen` writes. The `tools/importer` CLI wraps the service:
 ```sh
 pnpm --filter @demandpro/importer import fixture tools/datagen/fixtures/small      # a whole fixture
 pnpm --filter @demandpro/importer import items --dimension PRODUCT items_product.csv
-pnpm --filter @demandpro/importer import members --levels levels.csv --members members.csv   # tree model
 pnpm --filter @demandpro/importer import intersections --cube DEMAND intersections_demand.csv
 pnpm --filter @demandpro/importer import values --cube DEMAND values_demand.csv --user ann
 ```
@@ -89,12 +88,12 @@ plus one outcome per scenario:
   and records each scenario's byte ranges (more than 64 ranges: the scenario is split to `/tmp`). Pass 2 re-reads one
   scenario's ranges and merges them per measure into one `base` entry with the commit id `import:<jobId>:<scenario>`. An
   import is atomic per scenario, not across scenarios.
-- **Members and intersections** are validated against the document and applied as one model change.
+- **Intersections** are validated against the document and applied as one model change.
 
 ### Main items file (attribute dimensions)
 
 A model in the attribute format (see `pnpm convert:attributes`) loads each dimension from one
-main items file instead of the `levels` and `members` files. `code` and `name` are the main item's;
+main items file. `code` and `name` are the main item's;
 every other column is headed by an **attribute code** and holds **value codes**:
 
 ```csv
@@ -225,7 +224,7 @@ deploys dev through `.github/workflows/deploy.yml`; prod follows automatically o
 
 ## Imports
 
-Admins upload CSV files for the importer (`members`, `intersections`, `values`) without sending
+Admins upload CSV files for the importer (`items`, `intersections`, `values`, `holds`) without sending
 them through API Gateway:
 
 1. `POST /api/admin/imports` with `{ type, fileName, sizeBytes }` (plus `cubeCode` for

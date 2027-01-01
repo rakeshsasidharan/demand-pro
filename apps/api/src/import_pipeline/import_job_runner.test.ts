@@ -17,7 +17,11 @@ interface Setup {
   readonly store: MemoryStore;
   readonly clock: { now: number };
   readonly runner: ImportJobRunner;
-  submit(text?: string, type?: 'values' | 'holds' | 'members' | 'intersections'): Promise<string>;
+  submit(
+    text?: string,
+    type?: 'values' | 'holds' | 'items' | 'intersections',
+    params?: { cubeCode?: string; dimensionCode?: string },
+  ): Promise<string>;
 }
 
 async function setup(): Promise<Setup> {
@@ -29,6 +33,7 @@ async function setup(): Promise<Setup> {
     jobs: harness.jobs,
     pipeline: harness.pipeline,
     store,
+    attributeModel: harness.models,
     newOwner: () => `runner-${String((owners += 1))}`,
     leaseMs: 60_000,
     // The lease is renewed by its own timer, which these tests do not need; one test does.
@@ -39,7 +44,7 @@ async function setup(): Promise<Setup> {
     store,
     clock,
     runner,
-    async submit(text = FILE, type = 'values') {
+    async submit(text = FILE, type = 'values', params = { cubeCode: 'DEMAND' }) {
       const id = nextJobId();
       const key = `imports/${id}/file.csv`;
       store.files.set(key, text);
@@ -47,7 +52,7 @@ async function setup(): Promise<Setup> {
         id,
         type,
         s3Key: key,
-        params: { cubeCode: 'DEMAND' },
+        params,
         createdBy: 'planner@example.com',
       });
       return id;
@@ -106,12 +111,20 @@ describe('ImportJobRunner', () => {
     );
   });
 
-  it('runs members and intersections jobs too', async () => {
+  it('runs items and intersections jobs too', async () => {
     const { runner, harness, submit } = await setup();
-    const members = await submit(fixtureText('members.csv'), 'members');
-    expect(await runner.run(members)).toMatchObject({ kind: 'finished', report: { ok: true } });
-    expect((await harness.jobs.get(members))?.report?.stats).toMatchObject({
-      membersUnchanged: 320,
+    const items = await submit(fixtureText('items_product.csv'), 'items', {
+      dimensionCode: 'PRODUCT',
+    });
+    expect(await runner.run(items)).toMatchObject({
+      kind: 'finished',
+      report: { ok: true, type: 'items' },
+    });
+    expect((await harness.jobs.get(items))?.status).toBe('succeeded');
+    const noDimension = await submit(fixtureText('items_product.csv'), 'items', {});
+    expect(await runner.run(noDimension)).toMatchObject({
+      kind: 'finished',
+      report: { ok: false, issues: [{ reason: 'the import has no dimension' }] },
     });
     const intersections = await submit('PRODUCT,LOCATION\nSKU-001,SIT-06\n', 'intersections');
     expect(await runner.run(intersections)).toMatchObject({
