@@ -7,12 +7,12 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { ScenarioOption } from '../worksheet/runtime';
-import type { WorksheetController } from '../worksheet/worksheet_controller';
-import type { WorksheetStore } from '../worksheet/worksheet_store';
+import type { AttributeWorksheetController } from '../worksheet/attribute_worksheet_controller';
+import type { AttributeWorksheetStore } from '../worksheet/attribute_worksheet_store';
 
 export interface ScenarioSelectProps {
-  readonly controller: WorksheetController;
-  readonly store: WorksheetStore;
+  readonly controller: AttributeWorksheetController;
+  readonly store: AttributeWorksheetStore;
   readonly scenarios: readonly ScenarioOption[];
 }
 

@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect } from './acceptance';
+import type { FixtureMember, SeededFixture } from './fixture';
 
 /** The worksheet the seed creates over the demand cube. */
 export const SEEDED_WORKSHEET = 'Demand review';
@@ -13,8 +14,8 @@ function escape(text: string): string {
 }
 
 /**
- * One value cell, found by its accessible name: `<measure> for <members>, <period>: <value>,
- * editable|read-only`. `members` are the row's members in nesting order.
+ * One value cell, found by its accessible name: `<measure> for <values>, <period>: <value>,
+ * editable|read-only`. `values` are the labels of the row's path, top first (tech spec §10.7).
  */
 export function cell(
   page: Page,
@@ -92,18 +93,33 @@ export async function openWorksheet(page: Page, name: string): Promise<void> {
   await expect(grid(page).getByRole('gridcell').first()).toBeVisible();
 }
 
-/** Chooses a depth in the toolbar: `axis` is a dimension name or `Time`. */
-export async function setDepth(page: Page, axis: string, level: string): Promise<void> {
+/**
+ * The labels of a group row's path: the row of a member of the seeded tree is grouped by the
+ * attribute of each level above it (the seed converts the levels to attributes, tech spec §4.6),
+ * so its path is its ancestors' names, then its own.
+ */
+export function pathOf(fixture: SeededFixture, dimension: string, member: FixtureMember): string[] {
+  return [...fixture.ancestors(dimension, member.code), member].map((step) => step.name);
+}
+
+/**
+ * Chooses a depth in the toolbar: `Row` (`All`, then a row attribute) or `Time` (a calendar
+ * level).
+ */
+export async function setDepth(page: Page, axis: 'Row' | 'Time', level: string): Promise<void> {
   const picker = page.getByRole('combobox', { name: `${axis} depth` });
   await picker.click();
   await page.getByRole('option', { name: level, exact: true }).click();
   await expect(picker).toHaveText(level);
 }
 
-/** The seeded worksheet with one row per product member (all locations together), by year. */
+/**
+ * The seeded worksheet by year, at its default row depth: one group row per category, each over
+ * all the locations of its products.
+ */
 export async function openProductByYear(page: Page): Promise<void> {
   await openWorksheet(page, SEEDED_WORKSHEET);
-  await setDepth(page, 'Location', 'All');
+  await setDepth(page, 'Row', 'Category');
   await setDepth(page, 'Time', 'Year');
 }
 

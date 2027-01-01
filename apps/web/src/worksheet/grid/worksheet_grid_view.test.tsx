@@ -3,11 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
+  CATEGORY_ID,
   INTERSECTIONS,
   MODEL,
   PRODUCT_ID,
   PRODUCT_MEMBERS,
-  TIME_ID,
   TIME_MEMBERS,
   WORKSHEET_FIXTURE,
   answerCells,
@@ -38,6 +38,8 @@ beforeAll(() => {
   });
 });
 
+const LAPTOPS = [{ attributeId: CATEGORY_ID, valueId: 'c-laptops' }];
+
 function mount(locale?: string) {
   const cellsQuery = vi.fn((query) => Promise.resolve(answerCells(query)));
   const runtime = createWorksheetRuntime({
@@ -49,10 +51,8 @@ function mount(locale?: string) {
         numberFormat: { ...measure.numberFormat, decimals: 2 },
       })),
     },
-    members: new Map([
-      [PRODUCT_ID, PRODUCT_MEMBERS],
-      [TIME_ID, TIME_MEMBERS],
-    ]),
+    members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]),
+    time: TIME_MEMBERS,
     intersections: new Map([['cube-demand', INTERSECTIONS]]),
     fetcher: { cellsQuery, versions: vi.fn() },
     storage: createMemoryStorage(),
@@ -65,7 +65,6 @@ function mount(locale?: string) {
         interaction={runtime.interaction}
         dimensions={runtime.dimensions}
         dimensionNames={runtime.dimensionNames}
-        rowDimensionIds={WORKSHEET_FIXTURE.rowDimensionIds}
         timeIndex={runtime.timeIndex}
         measures={runtime.measures}
         {...(locale === undefined ? {} : { locale })}
@@ -81,7 +80,7 @@ describe('WorksheetGridView', () => {
     expect(screen.getAllByRole('gridcell', { busy: true }).length).toBeGreaterThan(0);
     await waitFor(() => expect(cellsQuery).toHaveBeenCalled());
     expect(
-      await screen.findAllByRole('gridcell', { name: /: 200\.00, editable$/ }),
+      await screen.findAllByRole('gridcell', { name: /: 300\.00, editable$/ }),
     ).not.toHaveLength(0);
     expect(screen.queryAllByRole('gridcell', { busy: true })).toHaveLength(0);
   });
@@ -89,53 +88,52 @@ describe('WorksheetGridView', () => {
   it('formats values with the separators of the chosen locale', async () => {
     mount('de-DE');
     expect(
-      await screen.findByRole('gridcell', { name: 'Units for Laptops, Q1 2026: 200,00, editable' }),
+      await screen.findByRole('gridcell', { name: 'Units for Laptops, Q1 2026: 300,00, editable' }),
     ).toBeInTheDocument();
   });
 
-  it('names cells with measure, member path, period, value and editability', async () => {
+  it('names cells with measure, row path, period, value and editability', async () => {
     mount();
     expect(
       await screen.findByRole('gridcell', {
-        name: 'Units for Laptops, Q1 2026: 200.00, editable',
+        name: 'Units for Laptops, Q1 2026: 300.00, editable',
       }),
     ).toBeInTheDocument();
   });
 
   it('gives a read-only cell the server reason and marks aggregates', async () => {
-    mount();
-    const readOnly = await screen.findAllByTitle(NOT_EDITABLE_REASONS.level_not_editable);
+    const { runtime } = mount();
+    const readOnly = await screen.findAllByTitle(NOT_EDITABLE_REASONS.not_spreadable);
     expect(readOnly[0]).toHaveAttribute('aria-readonly', 'true');
     expect(readOnly[0]).toHaveAccessibleName(/^Units for Desktops, Q1 2026: 400\.00, read-only$/);
-    // Laptops has children, so its cells are aggregates; the Desktops leaf is not.
+    // A category row spans several items, so its cells are aggregates; an item row's are not.
     const aggregate = await screen.findByRole('gridcell', { name: /^Units for Laptops, Q1 2026/ });
     expect(aggregate.className).toContain('bg-cell-aggregate');
-    expect(readOnly[0]?.className).not.toContain('bg-cell-aggregate');
+    await act(async () => runtime.controller.toggleRow(LAPTOPS));
+    const leaf = await screen.findByRole('gridcell', {
+      name: /^Units for Laptops, Laptop A, Q1 2026: 100\.00, editable$/,
+    });
+    expect(leaf.className).not.toContain('bg-cell-aggregate');
   });
 
   it('shows the measure null display for a null value, never zero', async () => {
     const { runtime } = mount();
     await act(async () => {
-      const laptops = runtime.controller
-        .getViewModel()
-        .rows.find((r) => r.kind === 'member' && r.memberId === 'p-laptops')!;
-      runtime.controller.toggleMember(laptops.path);
+      runtime.controller.toggleRow(LAPTOPS);
     });
     expect(await screen.findAllByText('n/a')).not.toHaveLength(0);
     const nullCell = screen.getAllByText('n/a')[0]!.closest('[role="gridcell"]');
     expect(nullCell?.className).toContain('text-muted-foreground');
   });
 
-  it('toggles a member through the controller and keeps expansion in the view model', async () => {
+  it('toggles a row through the controller and keeps expansion in the view model', async () => {
     const { runtime } = mount();
     const user = userEvent.setup();
     expect(screen.queryByRole('rowheader', { name: /Laptop A/ })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Expand Laptops' }));
     expect(await screen.findByRole('rowheader', { name: /Laptop A/ })).toBeInTheDocument();
     expect(
-      runtime.controller
-        .getViewModel()
-        .rows.some((r) => r.kind === 'member' && r.memberId === 'p-a'),
+      runtime.controller.getViewModel().rows.some((r) => r.kind === 'group' && r.valueId === 'p-a'),
     ).toBe(true);
   });
 
@@ -150,12 +148,9 @@ describe('WorksheetGridView', () => {
   it('resolves the browser locale once per mounted view, not on every render', async () => {
     vi.mocked(userLocale).mockClear();
     const { runtime } = mount();
-    await screen.findAllByRole('gridcell', { name: /: 200\.00, editable$/ });
+    await screen.findAllByRole('gridcell', { name: /: 300\.00, editable$/ });
     await act(async () => {
-      const laptops = runtime.controller
-        .getViewModel()
-        .rows.find((r) => r.kind === 'member' && r.memberId === 'p-laptops')!;
-      runtime.controller.toggleMember(laptops.path);
+      runtime.controller.toggleRow(LAPTOPS);
     });
     await screen.findAllByText('n/a');
     expect(userLocale).toHaveBeenCalledTimes(1);
@@ -163,7 +158,7 @@ describe('WorksheetGridView', () => {
 
   it('does not rebuild unchanged cells when the grid repaints', async () => {
     const { runtime } = mount();
-    await screen.findAllByRole('gridcell', { name: /: 200\.00, editable$/ });
+    await screen.findAllByRole('gridcell', { name: /: 300\.00, editable$/ });
     vi.mocked(formatMeasureValue).mockClear();
     // Selecting a cell repaints the grid without changing any cached value.
     const row = runtime.controller.getViewModel().rows.find((r) => r.kind === 'measure')!;
@@ -174,16 +169,13 @@ describe('WorksheetGridView', () => {
 
   it('builds only the newly arrived cells when the cache notifies', async () => {
     const { runtime } = mount();
-    await screen.findAllByRole('gridcell', { name: /: 200\.00, editable$/ });
-    // A cell's accessible name identifies it (measure, member path, period).
+    await screen.findAllByRole('gridcell', { name: /: 300\.00, editable$/ });
+    // A cell's accessible name identifies it (measure, row path, period).
     const names = () => new Set(screen.getAllByRole('gridcell').map((cell) => cell.ariaLabel));
     const before = names();
     vi.mocked(formatMeasureValue).mockClear();
     await act(async () => {
-      const laptops = runtime.controller
-        .getViewModel()
-        .rows.find((r) => r.kind === 'member' && r.memberId === 'p-laptops')!;
-      runtime.controller.toggleMember(laptops.path);
+      runtime.controller.toggleRow(LAPTOPS);
     });
     await waitFor(() => expect(screen.queryAllByRole('gridcell', { busy: true })).toHaveLength(0));
     const added = [...names()].filter((name) => !before.has(name));
@@ -196,7 +188,7 @@ describe('WorksheetGridView', () => {
     const { runtime } = mount();
     const user = userEvent.setup();
     const cell = await screen.findByRole('gridcell', {
-      name: /^Units for Laptops, Q1 2026: 200\.00/,
+      name: /^Units for Laptops, Q1 2026: 300\.00/,
     });
     await user.click(cell);
     const row = runtime.controller.getViewModel().rows.find((r) => r.kind === 'measure')!;
@@ -208,7 +200,7 @@ describe('WorksheetGridView', () => {
     const { runtime } = mount();
     const user = userEvent.setup();
     const cell = await screen.findByRole('gridcell', {
-      name: /^Units for Laptops, Q1 2026: 200\.00/,
+      name: /^Units for Laptops, Q1 2026: 300\.00/,
     });
     await user.click(cell);
     await user.keyboard('{ArrowLeft}');
@@ -222,10 +214,10 @@ describe('WorksheetGridView', () => {
     await waitFor(() => expect(screen.getByRole('gridcell', { selected: true })).toHaveFocus());
   });
 
-  it('labels each member row with its own level, and the root with none (#163)', async () => {
+  it('badges each group row with its attribute, and the All row with none', async () => {
     const { runtime } = mount();
     await act(async () => runtime.controller.expandAllRows());
-    const root = screen.getByRole('rowheader', { name: 'All products, Product, expanded' });
+    const root = screen.getByRole('rowheader', { name: 'All, expanded' });
     expect(within(root).queryByText(/Category|Item/)).not.toBeInTheDocument();
     const category = screen.getByRole('rowheader', { name: 'Laptops, Product Category, expanded' });
     expect(within(category).getByText('Category')).toBeInTheDocument();

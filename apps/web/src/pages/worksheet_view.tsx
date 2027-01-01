@@ -1,4 +1,4 @@
-import type { Worksheet } from '@demandpro/domain';
+import type { AttributeWorksheet } from '@demandpro/domain';
 import { CircleAlert } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -17,10 +17,13 @@ import { PageActions } from '../shell/page_actions';
 import { useWorksheetData, type WorksheetData } from './use_worksheet_data';
 
 /** The worksheet's grid with its loading and error states (tech spec §10.5). */
-export function WorksheetView({ worksheet }: { worksheet: Worksheet }) {
+export function WorksheetView({ worksheet }: { worksheet: AttributeWorksheet }) {
   const state = useWorksheetData(worksheet);
   if (state.status === 'loading') {
     return <PageSkeleton label="Loading worksheet data" />;
+  }
+  if (state.status === 'not_converted') {
+    return <NotConverted />;
   }
   if (state.status === 'error') {
     return (
@@ -38,7 +41,30 @@ export function WorksheetView({ worksheet }: { worksheet: Worksheet }) {
   );
 }
 
-function LoadedWorksheet({ worksheet, data }: { worksheet: Worksheet; data: WorksheetData }) {
+/**
+ * The model is still in the tree format, which the worksheet page no longer reads: it opens once
+ * the model is converted to attribute dimensions (tech spec §4.6, D31).
+ */
+export function NotConverted() {
+  return (
+    <Alert>
+      <CircleAlert aria-hidden="true" />
+      <AlertTitle>This worksheet cannot open yet</AlertTitle>
+      <AlertDescription>
+        The model is still in the tree format. Worksheets open once an administrator converts it to
+        attribute dimensions.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+function LoadedWorksheet({
+  worksheet,
+  data,
+}: {
+  worksheet: AttributeWorksheet;
+  data: WorksheetData;
+}) {
   const endpoints = useEndpoints();
   const [cellError, setCellError] = useState<unknown>(undefined);
   // The runtime owns only objects of its own (stores, controller, cache), which are collected
@@ -47,9 +73,9 @@ function LoadedWorksheet({ worksheet, data }: { worksheet: Worksheet; data: Work
     createWorksheetRuntime({
       worksheet,
       ...data,
-      fetcher: { cellsQuery: endpoints.cellsQuery, versions: endpoints.versions },
+      fetcher: { cellsQuery: endpoints.attribute.cellsQuery, versions: endpoints.versions },
       storage: browserStorage(),
-      editApi: { cellsEdit: endpoints.cellsEdit },
+      editApi: { cellsEdit: endpoints.attribute.cellsEdit },
       onCellError: setCellError,
     }),
   );
@@ -106,7 +132,6 @@ function LoadedWorksheet({ worksheet, data }: { worksheet: Worksheet; data: Work
           editor={runtime.editor}
           dimensions={runtime.dimensions}
           dimensionNames={runtime.dimensionNames}
-          rowDimensionIds={worksheet.rowDimensionIds}
           timeIndex={runtime.timeIndex}
           measures={runtime.measures}
         />

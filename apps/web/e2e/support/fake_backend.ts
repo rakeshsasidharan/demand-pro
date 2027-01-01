@@ -4,6 +4,9 @@ import {
   LARGE_MEMBERS,
   LARGE_MODEL,
   LARGE_WORKSHEET,
+  REGIONAL_INTERSECTIONS,
+  THREE_DIMENSION_WORKSHEET,
+  TWO_DIMENSION_WORKSHEET,
   answerLargeCells,
 } from './large_worksheet';
 
@@ -113,6 +116,12 @@ export function respond(request: FakeRequest, scenario: Scenario, body?: unknown
   if (method === 'GET' && pathname === '/api/worksheets/30') {
     return ok(LARGE_WORKSHEET);
   }
+  if (method === 'GET' && pathname === '/api/worksheets/31') {
+    return ok(TWO_DIMENSION_WORKSHEET);
+  }
+  if (method === 'GET' && pathname === '/api/worksheets/32') {
+    return ok(THREE_DIMENSION_WORKSHEET);
+  }
   if (method === 'GET' && pathname === '/api/model') {
     return ok(LARGE_MODEL);
   }
@@ -122,6 +131,9 @@ export function respond(request: FakeRequest, scenario: Scenario, body?: unknown
   }
   if (method === 'GET' && pathname === '/api/cubes/demand/intersections') {
     return ok(LARGE_INTERSECTIONS);
+  }
+  if (method === 'GET' && pathname === '/api/cubes/regional/intersections') {
+    return ok(REGIONAL_INTERSECTIONS);
   }
   if (method === 'POST' && pathname === '/api/cells/query') {
     return ok(answerLargeCells(body as Parameters<typeof answerLargeCells>[0]));

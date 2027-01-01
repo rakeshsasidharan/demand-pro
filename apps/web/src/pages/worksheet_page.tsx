@@ -5,7 +5,7 @@ import { ApiError } from '../api/api_error';
 import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
 import { PageSkeleton } from '../components/page_skeleton';
-import { WorksheetView } from './worksheet_view';
+import { NotConverted, WorksheetView } from './worksheet_view';
 import { recordWorksheetOpened } from '../shell/recent_worksheets';
 
 export function WorksheetPage() {
@@ -13,7 +13,7 @@ export function WorksheetPage() {
   const endpoints = useEndpoints();
   const query = useQuery({
     queryKey: ['worksheet', worksheetId],
-    queryFn: ({ signal }) => endpoints.worksheet(worksheetId, signal),
+    queryFn: ({ signal }) => endpoints.anyWorksheet(worksheetId, signal),
   });
   const loaded = query.isSuccess;
   useEffect(() => {
@@ -47,7 +47,7 @@ export function WorksheetPage() {
   return (
     <section aria-labelledby="worksheet-heading">
       <h2 id="worksheet-heading">{query.data.name}</h2>
-      <WorksheetView worksheet={query.data} />
+      {'rows' in query.data ? <WorksheetView worksheet={query.data} /> : <NotConverted />}
     </section>
   );
 }

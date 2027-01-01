@@ -1,8 +1,13 @@
 import {
   AggregatorsResponseSchema,
   AnyModelResponseSchema,
+  AttributeCellQueryResultSchema,
+  AttributeIntersectionsResponseSchema,
   AttributeMembersPayloadSchema,
+  AttributeWorksheetSchema,
   AttributeWorksheetsResponseSchema,
+  type AttributeCellEditRequest,
+  type AttributeCellQuery,
   CellEditResultSchema,
   CellQueryResultSchema,
   HealthResponseSchema,
@@ -65,6 +70,9 @@ const WorksheetListSchema = z.array(WorksheetSchema);
 
 /** `GET /worksheets` in either format: tree worksheets, or attribute worksheets with `rows`. */
 const AnyWorksheetListSchema = z.union([WorksheetListSchema, AttributeWorksheetsResponseSchema]);
+
+/** A worksheet in either model format: `rowDimensionIds` on the tree model, `rows` on the attribute one. */
+const AnyWorksheetSchema = z.union([WorksheetSchema, AttributeWorksheetSchema]);
 
 const dimensionUrl = (dimensionId: string): string =>
   `/api/admin/dimensions/${encodeURIComponent(dimensionId)}`;
@@ -143,6 +151,32 @@ export function createEndpoints(client: ApiClient) {
         IntersectionsResponseSchema,
         signal,
       ),
+    /** `GET /worksheets/:id` in the format of the head model. */
+    anyWorksheet: (id: string, signal?: AbortSignal) =>
+      client.get(`/api/worksheets/${encodeURIComponent(id)}`, AnyWorksheetSchema, signal),
+    /** The attribute model's read and cell endpoints (§8.2 to §8.4, D28). */
+    attribute: {
+      /** `GET /dimensions/:id/members` of a standard dimension: its main items and attributes. */
+      members: (dimensionId: string, signal?: AbortSignal) =>
+        client.get(
+          `/api/dimensions/${encodeURIComponent(dimensionId)}/members`,
+          AttributeMembersPayloadSchema,
+          signal,
+        ),
+      /** `GET /cubes/:id/intersections`: main item positions per cube dimension. */
+      intersections: (cubeId: string, signal?: AbortSignal) =>
+        client.get(
+          `/api/cubes/${encodeURIComponent(cubeId)}/intersections`,
+          AttributeIntersectionsResponseSchema,
+          signal,
+        ),
+      /** `POST /cells/query` on row paths (§8.3). */
+      cellsQuery: (query: AttributeCellQuery) =>
+        client.postJson('/api/cells/query', query, AttributeCellQueryResultSchema),
+      /** `PATCH /cells` on row paths (§8.4): an ordered edit batch, or its dry run. */
+      cellsEdit: (request: AttributeCellEditRequest) =>
+        client.sendJson('PATCH', '/api/cells', request, CellEditResultSchema),
+    },
     admin: {
       createWorksheet: (body: CreateWorksheet) =>
         client.postJson('/api/admin/worksheets', body, MutatedSchema),

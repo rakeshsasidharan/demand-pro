@@ -1,21 +1,28 @@
 import {
   EditRejectionReasonSchema,
-  type CellEditRequest,
+  type AttributeCellEditRequest,
   type CellEditResult,
 } from '@demandpro/domain';
-import type { MeasureRow } from '@demandpro/hierarchy';
+import type { MeasureRowOfPath } from '@demandpro/hierarchy';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CATEGORY_ID,
   INTERSECTIONS,
+  ITEM_ID,
   MODEL,
   PRODUCT_ID,
   PRODUCT_MEMBERS,
-  TIME_ID,
   TIME_MEMBERS,
   WORKSHEET_FIXTURE,
   answerCells,
+  lastValueOf,
 } from './api_fixtures';
-import { EDIT_REJECTION_MESSAGES, EDIT_REQUEST_FAILED, addressKey } from './cell_editor';
+import {
+  EDIT_REJECTION_MESSAGES,
+  EDIT_REQUEST_FAILED,
+  addressKey,
+  isAggregateRow,
+} from './cell_editor';
 import { createWorksheetRuntime } from './runtime';
 import { createMemoryStorage } from './storage';
 
@@ -27,8 +34,14 @@ const applied = (leafCount = 1, heldCount = 0) => ({
   resultingValue: null,
 });
 
-type EditCall = (request: CellEditRequest) => Promise<CellEditResult>;
+type EditCall = (request: AttributeCellEditRequest) => Promise<CellEditResult>;
 
+const LAPTOPS = [{ attributeId: CATEGORY_ID, valueId: 'c-laptops' }];
+
+/**
+ * A runtime on the fixture with Laptops expanded: Laptop A and Laptop B are item rows (leaves),
+ * Desktops stays collapsed, so its measure row is an aggregate.
+ */
 async function setup(cellsEdit: EditCall, values: Record<string, number | null> = {}) {
   const store = { scenario: 9, overrides: values };
   const cellsQuery = vi.fn((query: Parameters<typeof answerCells>[0]) => {
@@ -39,7 +52,7 @@ async function setup(cellsEdit: EditCall, values: Record<string, number | null> 
       values: result.values.map((row, r) =>
         row.map((measure) =>
           measure.map((value, p) => {
-            const key = `${query.rows[r]?.members[PRODUCT_ID]}|${query.periodIds[p]}`;
+            const key = `${lastValueOf(query.rows[r]?.path ?? [])}|${query.periodIds[p]}`;
             return key in store.overrides ? (store.overrides[key] ?? null) : value;
           }),
         ),
@@ -51,30 +64,28 @@ async function setup(cellsEdit: EditCall, values: Record<string, number | null> 
   const runtime = createWorksheetRuntime({
     worksheet: WORKSHEET_FIXTURE,
     model: MODEL,
-    members: new Map([
-      [PRODUCT_ID, PRODUCT_MEMBERS],
-      [TIME_ID, TIME_MEMBERS],
-    ]),
+    members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]),
+    time: TIME_MEMBERS,
     intersections: new Map([['cube-demand', INTERSECTIONS]]),
     fetcher: { cellsQuery, versions: vi.fn() },
     storage: createMemoryStorage(),
     editApi: { cellsEdit: edit },
     locale: 'en-US',
   });
+  runtime.controller.toggleRow(LAPTOPS);
   const model = runtime.controller.getViewModel();
   await runtime.cache.request({
     scenarioId: model.scenarioId,
-    slicers: model.slicers,
     rows: model.rows,
     columns: model.columns,
   });
-  const row = (memberId: string): MeasureRow =>
+  const row = (valueId: string): MeasureRowOfPath =>
     model.rows.find(
-      (candidate): candidate is MeasureRow =>
-        candidate.kind === 'measure' && candidate.path.at(-1)?.memberId === memberId,
-    ) as MeasureRow;
-  const address = (memberId: string, periodId: string) => ({
-    rowKey: row(memberId).key,
+      (candidate): candidate is MeasureRowOfPath =>
+        candidate.kind === 'measure' && lastValueOf(candidate.path) === valueId,
+    ) as MeasureRowOfPath;
+  const address = (valueId: string, periodId: string) => ({
+    rowKey: row(valueId).key,
     columnKey: model.columns.find((column) => column.periodId === periodId)?.key as string,
   });
   const editor = runtime.editor!;
@@ -82,18 +93,37 @@ async function setup(cellsEdit: EditCall, values: Record<string, number | null> 
     expect(editor.begin(cell)).toBe(true);
     runtime.interaction.getState().updateDraft(text);
   };
-  return { runtime, editor, edit, cellsQuery, address, type, store };
+  return { runtime, editor, edit, cellsQuery, address, type, store, row };
 }
+
+describe('isAggregateRow', () => {
+  const mainItems = new Map([
+    [PRODUCT_ID, ITEM_ID],
+    ['dim-site', 'a-site'],
+  ]);
+  const item = { attributeId: ITEM_ID, valueId: 'p-a' };
+  const site = { attributeId: 'a-site', valueId: 's1' };
+
+  it('is a leaf only when every cube dimension has its main item on the path', () => {
+    expect(isAggregateRow({ path: [...LAPTOPS, item] }, [PRODUCT_ID], mainItems)).toBe(false);
+    expect(isAggregateRow({ path: [item, site] }, [PRODUCT_ID, 'dim-site'], mainItems)).toBe(false);
+  });
+
+  it('is an aggregate for a group above the main item, the All row, or a dimension off the rows', () => {
+    expect(isAggregateRow({ path: LAPTOPS }, [PRODUCT_ID], mainItems)).toBe(true);
+    expect(isAggregateRow({ path: [] }, [PRODUCT_ID], mainItems)).toBe(true);
+    expect(isAggregateRow({ path: [item] }, [PRODUCT_ID, 'dim-site'], mainItems)).toBe(true);
+    expect(isAggregateRow({ path: [item] }, [PRODUCT_ID, 'dim-unknown'], mainItems)).toBe(true);
+  });
+});
 
 describe('CellEditor', () => {
   it('has no editor when the runtime is built without an edit API', () => {
     const runtime = createWorksheetRuntime({
       worksheet: WORKSHEET_FIXTURE,
       model: MODEL,
-      members: new Map([
-        [PRODUCT_ID, PRODUCT_MEMBERS],
-        [TIME_ID, TIME_MEMBERS],
-      ]),
+      members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]),
+      time: TIME_MEMBERS,
       intersections: new Map([['cube-demand', INTERSECTIONS]]),
       fetcher: { cellsQuery: vi.fn(), versions: vi.fn() },
       storage: createMemoryStorage(),
@@ -103,11 +133,11 @@ describe('CellEditor', () => {
 
   it('opens on the current value, selected, or on the typed character', async () => {
     const { runtime, editor, address } = await setup(() => Promise.reject(new Error('unused')));
-    const cell = address('p-desktops', 'q1');
+    const cell = address('p-a', 'q1');
     expect(editor.begin(cell)).toBe(true);
     expect(runtime.interaction.getState().edit).toEqual({
       cell,
-      draft: '400',
+      draft: '100',
       selectAll: true,
     });
     expect(editor.begin(cell, '7')).toBe(true);
@@ -118,7 +148,7 @@ describe('CellEditor', () => {
 
   it('does not open on a read-only cell, or a cell that is not loaded', async () => {
     const { editor, address, runtime } = await setup(() => Promise.reject(new Error('unused')));
-    const cell = address('p-desktops', 'q1');
+    const cell = address('p-a', 'q1');
     expect(editor.begin({ ...cell, columnKey: 'missing' })).toBe(false);
     // Make the cell read-only by reloading it with that metadata.
     runtime.cache.clear();
@@ -127,31 +157,31 @@ describe('CellEditor', () => {
 
   it('saves a leaf edit at once, shows it optimistically, then refetches the changed cells', async () => {
     let finish: (result: CellEditResult) => void = () => undefined;
-    const { runtime, editor, edit, address, type, store, cellsQuery } = await setup(
+    const { runtime, editor, edit, address, type, store, cellsQuery, row } = await setup(
       () => new Promise((resolve) => (finish = resolve)),
     );
-    const cell = address('p-desktops', 'q1');
+    const cell = address('p-a', 'q1');
     type(cell, '350');
     const saving = editor.commit();
     await vi.waitFor(() => expect(edit).toHaveBeenCalledTimes(1));
     expect(runtime.interaction.getState().edit).toBeUndefined();
     expect(editor.session.getState().pending[addressKey(cell)]).toEqual({ value: 350 });
-    const request = edit.mock.calls[0]?.[0] as CellEditRequest;
+    const request = edit.mock.calls[0]?.[0] as AttributeCellEditRequest;
     expect(request).toEqual({
       scenarioId: 's-plan',
       worksheetId: '21',
       edits: [
         {
-          members: { [PRODUCT_ID]: 'p-desktops' },
+          path: [...LAPTOPS, { attributeId: ITEM_ID, valueId: 'p-a' }],
           measureId: 'm-units',
           periodId: 'q1',
           value: 350,
-          expectedValue: 400,
+          expectedValue: 100,
         },
       ],
     });
     store.scenario = 10;
-    store.overrides['p-desktops|q1'] = 350;
+    store.overrides['p-a|q1'] = 350;
     finish({
       versions: { model: 4, scenario: 10 },
       applied: [applied()],
@@ -159,22 +189,13 @@ describe('CellEditor', () => {
     });
     await saving;
     expect(editor.session.getState().pending).toEqual({});
-    const model = runtime.controller.getViewModel();
-    expect(
-      runtime.cache.getCell(
-        's-plan',
-        model.slicers,
-        (model.rows.find((r) => r.key === cell.rowKey) as MeasureRow).path,
-        'm-units',
-        'q1',
-      )?.value,
-    ).toBe(350);
-    // The edit's own version bump did not clear the whole scenario: other cells stayed cached.
+    expect(runtime.cache.getCell('s-plan', row('p-a').path, 'm-units', 'q1')?.value).toBe(350);
+    // The edit's own version bump did not clear the whole scenario: only the cells that may
+    // share an item with Laptop A were fetched again, not Laptop B's or the Desktops'.
     const queried = cellsQuery.mock.calls
       .slice(1)
-      .flatMap(([query]) => query.rows.map((row) => row.members[PRODUCT_ID]));
-    expect(queried.length).toBeGreaterThan(0);
-    expect(queried).not.toContain('p-laptops');
+      .flatMap(([query]) => query.rows.map((r) => lastValueOf(r.path)));
+    expect(queried).toEqual(['p-a']);
     runtime.dispose();
   });
 
@@ -186,13 +207,13 @@ describe('CellEditor', () => {
         rejected: [],
       }),
     );
-    const cell = address('p-desktops', 'q1');
-    type(cell, '400');
+    const cell = address('p-a', 'q1');
+    type(cell, '100');
     await editor.commit();
     expect(edit).not.toHaveBeenCalled();
     type(cell, '');
     await editor.commit();
-    expect(edit.mock.calls[0]?.[0].edits[0]).toMatchObject({ value: null, expectedValue: 400 });
+    expect(edit.mock.calls[0]?.[0].edits[0]).toMatchObject({ value: null, expectedValue: 100 });
     runtime.dispose();
   });
 
@@ -200,7 +221,7 @@ describe('CellEditor', () => {
     const { editor, edit, address, type, runtime } = await setup(() =>
       Promise.reject(new Error('unused')),
     );
-    const cell = address('p-desktops', 'q1');
+    const cell = address('p-a', 'q1');
     type(cell, 'abc');
     await editor.commit();
     expect(edit).not.toHaveBeenCalled();
@@ -223,7 +244,7 @@ describe('CellEditor', () => {
         rejected: [],
       }),
     );
-    const cell = address('p-laptops', 'q1');
+    const cell = address('c-desktops', 'q1');
     type(cell, '150');
     await editor.commit();
     expect(edit).toHaveBeenCalledTimes(1);
@@ -248,7 +269,7 @@ describe('CellEditor', () => {
     const { editor, edit, address, type, runtime } = await setup(() =>
       Promise.resolve({ versions: { model: 4, scenario: 9 }, applied: [applied(4)], rejected: [] }),
     );
-    const cell = address('p-laptops', 'q1');
+    const cell = address('c-desktops', 'q1');
     type(cell, '150');
     await editor.commit();
     editor.decline();
@@ -267,7 +288,7 @@ describe('CellEditor', () => {
       }),
     );
     editor.setConfirmAggregates(false);
-    type(address('p-laptops', 'q1'), '150');
+    type(address('c-desktops', 'q1'), '150');
     await editor.commit();
     expect(edit).toHaveBeenCalledTimes(1);
     expect(edit.mock.calls[0]?.[0].dryRun).toBeUndefined();
@@ -283,7 +304,7 @@ describe('CellEditor', () => {
         rejected: [{ index: 0, reason: 'locked_in_scope', message: 'locked' }],
       }),
     );
-    const cell = address('p-desktops', 'q1');
+    const cell = address('p-a', 'q1');
     type(cell, '350');
     await editor.commit();
     const state = editor.session.getState();
@@ -309,7 +330,7 @@ describe('CellEditor', () => {
         rejected: [{ index: 0, reason: 'validation', message: 'Units must be at least 0' }],
       }),
     );
-    const cell = address('p-desktops', 'q1');
+    const cell = address('p-a', 'q1');
     type(cell, '-5');
     await editor.commit();
     expect(editor.session.getState().rejections[addressKey(cell)]?.message).toBe(
@@ -319,7 +340,7 @@ describe('CellEditor', () => {
   });
 
   it('shows the current value on a conflict and retries against it', async () => {
-    const calls: CellEditRequest[] = [];
+    const calls: AttributeCellEditRequest[] = [];
     const { editor, address, type, runtime, store } = await setup((request) => {
       calls.push(request);
       return Promise.resolve(
@@ -332,7 +353,7 @@ describe('CellEditor', () => {
           : { versions: { model: 4, scenario: 10 }, applied: [applied()], rejected: [] },
       );
     });
-    const cell = address('p-desktops', 'q1');
+    const cell = address('p-a', 'q1');
     type(cell, '350');
     await editor.commit();
     expect(editor.session.getState().rejections[addressKey(cell)]).toMatchObject({
@@ -352,7 +373,7 @@ describe('CellEditor', () => {
     const { editor, address, type, runtime } = await setup(() =>
       Promise.reject(new Error('offline')),
     );
-    const cell = address('p-desktops', 'q1');
+    const cell = address('p-a', 'q1');
     type(cell, '350');
     await editor.commit();
     expect(editor.session.getState().rejections[addressKey(cell)]).toEqual({
@@ -375,9 +396,9 @@ describe('CellEditor', () => {
         ),
       );
     });
-    type(address('p-desktops', 'q1'), '1');
+    type(address('p-a', 'q1'), '1');
     const first = editor.commit();
-    type(address('p-desktops', 'q2'), '2');
+    type(address('p-a', 'q2'), '2');
     const second = editor.commit();
     await vi.waitFor(() => expect(order).toEqual([1]));
     releases[0]?.();

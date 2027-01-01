@@ -1,11 +1,5 @@
-import {
-  pathKey,
-  type DimensionIndex,
-  type NodePath,
-  type PathNode,
-  type ProjectedRow,
-  type TimeColumn,
-} from '@demandpro/hierarchy';
+import type { PathStep } from '@demandpro/domain';
+import { rowPathKey, type ProjectedRowOfPath, type TimeColumn } from '@demandpro/hierarchy';
 import { TREE_COLUMN_KEY, type CellAddress } from './interaction_store';
 
 export { TREE_COLUMN_KEY };
@@ -29,12 +23,12 @@ export type GridCommand =
   | 'gridEnd'
   | 'pageUp'
   | 'pageDown'
-  /** Enter or Space on a member: expand or collapse it. */
-  | 'toggleMember'
+  /** Enter or Space on a group row: expand or collapse it. */
+  | 'toggleRow'
   | 'expandPeriod'
   | 'collapsePeriod'
-  | 'expandMember'
-  | 'collapseMember'
+  | 'expandRow'
+  | 'collapseRow'
   /** Shift with an arrow: grows or shrinks the selection from its anchor (tech spec §10.4). */
   | 'extendUp'
   | 'extendDown'
@@ -67,9 +61,9 @@ export function commandForKey(input: KeyInput, area: GridArea): GridCommand | un
       case 'ArrowLeft':
         return 'collapsePeriod';
       case 'ArrowDown':
-        return 'expandMember';
+        return 'expandRow';
       case 'ArrowUp':
-        return 'collapseMember';
+        return 'collapseRow';
       default:
         return undefined;
     }
@@ -121,7 +115,7 @@ export function commandForKey(input: KeyInput, area: GridArea): GridCommand | un
       return 'pageDown';
     case 'Enter':
     case ' ':
-      return area === 'tree' ? 'toggleMember' : undefined;
+      return area === 'tree' ? 'toggleRow' : undefined;
     default:
       return undefined;
   }
@@ -179,7 +173,7 @@ export const KEYBOARD_MAP: readonly KeyboardHelpSection[] = [
           ['Alt', '↓'],
           ['Alt', '↑'],
         ],
-        action: 'Expand or collapse the innermost member',
+        action: 'Expand the row, or collapse the nearest expanded row above',
       },
     ],
   },
@@ -194,12 +188,12 @@ export const KEYBOARD_MAP: readonly KeyboardHelpSection[] = [
   },
   {
     title: 'Anywhere',
-    entries: [{ keys: [['Ctrl/Cmd', 'F']], action: 'Search members' }],
+    entries: [{ keys: [['Ctrl/Cmd', 'F']], action: 'Search the rows' }],
   },
 ];
 
 /** Grid positions by key, built once per rows or columns array. */
-const ROW_INDEXES = new WeakMap<readonly ProjectedRow[], Map<string, number>>();
+const ROW_INDEXES = new WeakMap<readonly ProjectedRowOfPath[], Map<string, number>>();
 const COLUMN_INDEXES = new WeakMap<readonly TimeColumn[], Map<string, number>>();
 
 function indexOfKey<T extends { readonly key: string }>(
@@ -215,7 +209,7 @@ function indexOfKey<T extends { readonly key: string }>(
   return byKey.get(key) ?? -1;
 }
 
-export function rowIndexOf(rows: readonly ProjectedRow[], key: string): number {
+export function rowIndexOf(rows: readonly ProjectedRowOfPath[], key: string): number {
   return indexOfKey(ROW_INDEXES, rows, key);
 }
 
@@ -225,18 +219,32 @@ export function columnIndexOf(columns: readonly TimeColumn[], key: string): numb
 
 /** The rows and columns the keyboard moves over. */
 export interface GridShape {
-  readonly rows: readonly ProjectedRow[];
+  readonly rows: readonly ProjectedRowOfPath[];
   readonly columns: readonly TimeColumn[];
+}
+
+/** How many leading steps two paths share. */
+function sharedSteps(a: readonly PathStep[], b: readonly PathStep[]): number {
+  let at = 0;
+  while (
+    at < a.length &&
+    at < b.length &&
+    (a[at] as PathStep).attributeId === (b[at] as PathStep).attributeId &&
+    (a[at] as PathStep).valueId === (b[at] as PathStep).valueId
+  ) {
+    at += 1;
+  }
+  return at;
 }
 
 /**
  * Keyboard movement over the projected rows and columns (tech spec §10.7). It is framework-free:
- * it turns a focus address and a command into the next address, finds a row's parent in the
- * tree, and finds where focus belongs after the rows or columns changed under it.
+ * it turns a focus address and a command into the next address, finds a row's parent group row,
+ * and finds where focus belongs after the rows or columns changed under it. Rows are grouped by
+ * attributes (D28): the parent of a group row is the row of its path without the last step, and
+ * a measure row belongs to the group row of its own path.
  */
 export class GridNavigator {
-  constructor(private readonly dimensions: ReadonlyMap<string, DimensionIndex>) {}
-
   /**
    * Where a movement command takes the focus, or undefined when it leaves the grid (Tab past the
    * last cell). Commands that are not movements, and an address that is not in the grid, keep
@@ -262,8 +270,8 @@ export class GridNavigator {
     return this.moveInCells(shape, rowIndex, columnIndex, command, pageSize);
   }
 
-  /** The index of the row a row sits under in the tree, or -1 for a top-level row. */
-  parentRow(rows: readonly ProjectedRow[], index: number): number {
+  /** The index of the group row a row sits under, or -1 for the All row. */
+  parentRow(rows: readonly ProjectedRowOfPath[], index: number): number {
     const row = rows[index];
     if (row === undefined) {
       return -1;
@@ -271,14 +279,14 @@ export class GridNavigator {
     if (row.kind === 'measure') {
       return this.firstVisible(rows, row.path);
     }
-    return this.firstVisible(rows, this.parentPath(row.path));
+    return row.path.length === 0 ? -1 : this.firstVisible(rows, row.path.slice(0, -1));
   }
 
   /**
-   * The member row a measure row belongs to, and that row's ancestors, nearest first: the rows
-   * that collapsing could hide the measure row under.
+   * The group row a measure row belongs to, and the rows above it, nearest first: the rows that
+   * collapsing could hide the measure row under.
    */
-  ancestorRows(rows: readonly ProjectedRow[], index: number): number[] {
+  ancestorRows(rows: readonly ProjectedRowOfPath[], index: number): number[] {
     const ancestors: number[] = [];
     for (let at = this.parentRow(rows, index); at >= 0; at = this.parentRow(rows, at)) {
       ancestors.push(at);
@@ -288,13 +296,13 @@ export class GridNavigator {
 
   /**
    * Where focus that was on `previous` belongs in `rows`: the same row when it is still there,
-   * else the first row of the same kind and measure whose members are the old ones, their
-   * ancestors or their descendants (the row an expand or a collapse turned it into), else the
-   * nearest row to where it was.
+   * else the first row of the same kind and measure whose path is the old one, a path above it
+   * or a path below it (the row an expand or a collapse turned it into), preferring the one
+   * that shares the most steps, else the nearest row to where it was.
    */
   relocateRow(
-    rows: readonly ProjectedRow[],
-    previous: ProjectedRow,
+    rows: readonly ProjectedRowOfPath[],
+    previous: ProjectedRowOfPath,
     previousIndex: number,
   ): number {
     if (rows.length === 0) {
@@ -309,27 +317,20 @@ export class GridNavigator {
     rows.forEach((row, i) => {
       if (
         row.kind !== previous.kind ||
-        row.path.length !== previous.path.length ||
         (row.kind === 'measure' &&
           previous.kind === 'measure' &&
           row.measureId !== previous.measureId)
       ) {
         return;
       }
-      let score = 0;
-      for (let p = 0; p < row.path.length; p++) {
-        const a = row.path[p] as PathNode;
-        const b = previous.path[p] as PathNode;
-        if (a.dimensionId !== b.dimensionId) return;
-        if (a.memberId === b.memberId) {
-          score++;
-        } else if (!this.related(a, b)) {
-          return;
-        }
+      const shared = sharedSteps(row.path, previous.path);
+      // Related rows: one path runs through the other.
+      if (shared !== Math.min(row.path.length, previous.path.length)) {
+        return;
       }
-      if (score > bestScore) {
+      if (shared > bestScore) {
         best = i;
-        bestScore = score;
+        bestScore = shared;
       }
     });
     return best >= 0 ? best : Math.min(previousIndex, rows.length - 1);
@@ -369,7 +370,7 @@ export class GridNavigator {
     pageSize: number,
   ): CellAddress | undefined {
     const { rows, columns } = shape;
-    const row = rows[rowIndex] as ProjectedRow;
+    const row = rows[rowIndex] as ProjectedRowOfPath;
     const tree = (index: number): CellAddress | undefined => {
       const target = rows[index];
       return target === undefined ? undefined : { rowKey: target.key, columnKey: TREE_COLUMN_KEY };
@@ -417,10 +418,10 @@ export class GridNavigator {
     pageSize: number,
   ): CellAddress | undefined {
     const { rows, columns } = shape;
-    const row = rows[rowIndex] as ProjectedRow;
+    const row = rows[rowIndex] as ProjectedRowOfPath;
     const last = columns.length - 1;
     const at = (index: number, column: number): CellAddress => ({
-      rowKey: (rows[index] as ProjectedRow).key,
+      rowKey: (rows[index] as ProjectedRowOfPath).key,
       columnKey: (columns[column] as TimeColumn).key,
     });
     const here = at(rowIndex, columnIndex);
@@ -476,72 +477,30 @@ export class GridNavigator {
     }
   }
 
-  /** The first measure row from `start` in direction `step`, or -1. Member rows have no cells. */
-  private measureRow(rows: readonly ProjectedRow[], start: number, step: 1 | -1): number {
+  /** The first measure row from `start` in direction `step`, or -1. Group rows have no cells. */
+  private measureRow(rows: readonly ProjectedRowOfPath[], start: number, step: 1 | -1): number {
     for (let i = start; i >= 0 && i < rows.length; i += step) {
-      if ((rows[i] as ProjectedRow).kind === 'measure') return i;
+      if ((rows[i] as ProjectedRowOfPath).kind === 'measure') return i;
     }
     return -1;
   }
 
   /** The measure row nearest `start`, looking in direction `step` first. */
-  private nearestMeasureRow(rows: readonly ProjectedRow[], start: number, step: 1 | -1): number {
+  private nearestMeasureRow(
+    rows: readonly ProjectedRowOfPath[],
+    start: number,
+    step: 1 | -1,
+  ): number {
     const ahead = this.measureRow(rows, start, step);
     return ahead >= 0 ? ahead : this.measureRow(rows, start, step === 1 ? -1 : 1);
   }
 
-  /**
-   * The path of the member a member row sits under: its parent in its own dimension, or for the
-   * root of an inner dimension the outer member it is nested in. Empty for a top-level root.
-   */
-  private parentPath(path: NodePath): NodePath {
-    const node = path[path.length - 1];
-    if (node === undefined) {
-      return [];
-    }
-    const outer = path.slice(0, -1);
-    const index = this.dimensions.get(node.dimensionId);
-    const member = index?.idToIndex.get(node.memberId);
-    if (index === undefined || member === undefined) {
-      return outer;
-    }
-    const parent = index.parent[member] as number;
-    if (parent < 0) {
-      return outer;
-    }
-    return [
-      ...outer,
-      {
-        dimensionId: node.dimensionId,
-        memberId: index.ids[parent] as string,
-        depth: index.depth[parent] as number,
-      },
-    ];
-  }
-
-  /** The row of `path`, or of the nearest ancestor that has a row (a filter can hide some). */
-  private firstVisible(rows: readonly ProjectedRow[], path: NodePath): number {
-    for (let at = path; at.length > 0; at = this.parentPath(at)) {
-      const index = rowIndexOf(rows, pathKey(at));
+  /** The group row of `path`, or of the nearest path above it that has a row (a filter can hide some). */
+  private firstVisible(rows: readonly ProjectedRowOfPath[], path: readonly PathStep[]): number {
+    for (let length = path.length; length >= 0; length -= 1) {
+      const index = rowIndexOf(rows, rowPathKey(path.slice(0, length)));
       if (index >= 0) return index;
     }
     return -1;
-  }
-
-  /** Two members of one dimension where one is an ancestor of the other. */
-  private related(a: PathNode, b: PathNode): boolean {
-    const index = this.dimensions.get(a.dimensionId);
-    const first = index?.idToIndex.get(a.memberId);
-    const second = index?.idToIndex.get(b.memberId);
-    if (index === undefined || first === undefined || second === undefined) {
-      return false;
-    }
-    const isAncestor = (ancestor: number, member: number): boolean => {
-      for (let at = index.parent[member] as number; at >= 0; at = index.parent[at] as number) {
-        if (at === ancestor) return true;
-      }
-      return false;
-    };
-    return isAncestor(first, second) || isAncestor(second, first);
   }
 }

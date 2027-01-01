@@ -1,3 +1,11 @@
+import {
+  AnyModelResponseSchema,
+  AttributeIntersectionsResponseSchema,
+  AttributeMembersPayloadSchema,
+  AttributeWorksheetSchema,
+  MembersResponseSchema,
+  isAttributeModelResponse,
+} from '@demandpro/domain';
 import { describe, expect, it } from 'vitest';
 import { ADMIN, PLANNER } from '../../src/test_fixtures';
 import { FAKE_ENVIRONMENT, respond, type Scenario } from './fake_backend';
@@ -58,9 +66,13 @@ describe('fake backend', () => {
     });
     expect(get('/api/model', { kind: 'admin' })).toMatchObject({ status: 200 });
     const members = get('/api/dimensions/product/members', { kind: 'admin' }) as {
-      body: { members: { ids: string[] } };
+      body: { ids: string[]; attributes: Array<{ values: { ids: string[] } }> };
     };
-    expect(members.body.members.ids).toHaveLength(1 + 50 + 2000);
+    expect(members.body.ids).toHaveLength(2000);
+    expect(members.body.attributes[0]?.values.ids).toHaveLength(50);
+    expect(get('/api/dimensions/time/members', { kind: 'admin' })).toMatchObject({
+      body: { members: { ids: expect.arrayContaining(['y-2024', 'q-2027-4']) } },
+    });
     expect(get('/api/dimensions/nope/members', { kind: 'admin' })).toMatchObject({ status: 501 });
     expect(get('/api/cubes/demand/intersections', { kind: 'admin' })).toMatchObject({
       body: { intersections: { count: 2000 } },
@@ -69,7 +81,14 @@ describe('fake backend', () => {
       { method: 'POST', pathname: '/api/cells/query' },
       { kind: 'admin' },
       {
-        rows: [{ members: { product: 'p-c1-i1' } }],
+        rows: [
+          {
+            path: [
+              { attributeId: 'a-category', valueId: 'c1' },
+              { attributeId: 'a-item', valueId: 'p-c1-i1' },
+            ],
+          },
+        ],
         measureIds: ['units', 'price'],
         periodIds: ['q-2026-1', 'q-2027-1'],
       },
@@ -78,6 +97,48 @@ describe('fake backend', () => {
     // The price has no value in 2027, so the grid shows the null display.
     expect(cells.body.values[0]?.[1]?.[1]).toBeNull();
     expect(get('/api/versions', { kind: 'admin' })).toMatchObject({ body: { model: 1 } });
+  });
+
+  it('answers the worksheets grouped by attributes of two and three dimensions', () => {
+    expect(get('/api/worksheets/31', { kind: 'admin' })).toMatchObject({
+      body: { rows: [{ attributeId: 'a-category' }, { attributeId: 'a-region' }] },
+    });
+    expect(get('/api/worksheets/32', { kind: 'admin' })).toMatchObject({
+      body: { rows: [{}, {}, { attributeId: 'a-channel' }] },
+    });
+    for (const dimension of ['location', 'channel']) {
+      expect(get(`/api/dimensions/${dimension}/members`, { kind: 'admin' })).toMatchObject({
+        status: 200,
+        body: { dimensionId: dimension },
+      });
+    }
+    expect(get('/api/cubes/regional/intersections', { kind: 'admin' })).toMatchObject({
+      body: { dimensionIds: ['product', 'location', 'channel'], intersections: { count: 640 } },
+    });
+  });
+
+  it('answers the worksheet page in the attribute format of the API, as the app parses it', () => {
+    const body = (pathname: string) => (get(pathname, { kind: 'admin' }) as { body: unknown }).body;
+    const model = AnyModelResponseSchema.parse(body('/api/model'));
+    expect(isAttributeModelResponse(model)).toBe(true);
+    for (const id of ['30', '31', '32']) {
+      expect(AttributeWorksheetSchema.safeParse(body(`/api/worksheets/${id}`)).success).toBe(true);
+    }
+    for (const dimension of ['product', 'location', 'channel']) {
+      expect(
+        AttributeMembersPayloadSchema.safeParse(body(`/api/dimensions/${dimension}/members`))
+          .success,
+      ).toBe(true);
+    }
+    expect(MembersResponseSchema.safeParse(body('/api/dimensions/time/members')).success).toBe(
+      true,
+    );
+    for (const cube of ['demand', 'regional']) {
+      expect(
+        AttributeIntersectionsResponseSchema.safeParse(body(`/api/cubes/${cube}/intersections`))
+          .success,
+      ).toBe(true);
+    }
   });
 
   it('accepts a sign out', () => {

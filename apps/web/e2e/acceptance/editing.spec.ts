@@ -7,6 +7,7 @@ import {
   expectValue,
   grid,
   openProductByYear,
+  pathOf,
   reveal,
   setDepth,
   sumOf,
@@ -20,9 +21,8 @@ import {
  * fixture's closed-through date.
  */
 
-const ALL = 'All';
-const consensus = (page: Page, member: string, period: string) =>
-  cell(page, 'Consensus', [member, ALL], period);
+const consensus = (page: Page, path: readonly string[], period: string) =>
+  cell(page, 'Consensus', path, period);
 
 function categories(testInfo: Parameters<typeof seededFixture>[0]): FixtureMember[] {
   const level = seededFixture(testInfo).level('PRODUCT', 0);
@@ -50,11 +50,13 @@ test.describe('planning edits', () => {
     const [family] = fixture.children('PRODUCT', category.code);
     if (family === undefined) throw new Error('The first category has no families');
     const types = fixture.children('PRODUCT', family.code);
+    const categoryPath = pathOf(fixture, 'PRODUCT', category);
+    const familyPath = pathOf(fixture, 'PRODUCT', family);
 
     await openProductByYear(page);
-    const categoryBefore = (await valueOf(consensus(page, category.name, '2026'))) ?? 0;
+    const categoryBefore = (await valueOf(consensus(page, categoryPath, '2026'))) ?? 0;
     await page.getByRole('button', { name: `Expand ${category.name}`, exact: true }).click();
-    const familyCell = await reveal(consensus(page, family.name, '2026'));
+    const familyCell = await reveal(consensus(page, familyPath, '2026'));
     const familyBefore = (await valueOf(familyCell)) ?? 0;
     const target = Math.round(familyBefore) + 25_000;
 
@@ -66,12 +68,12 @@ test.describe('planning edits', () => {
     );
     await confirmation.getByRole('button', { name: 'Apply' }).click();
     await expect(confirmation).toBeHidden();
-    await expectValue(consensus(page, family.name, '2026'), target);
+    await expectValue(consensus(page, familyPath, '2026'), target);
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
     // The parent's roll-up moves by the same amount.
     await page.getByRole('button', { name: `Collapse ${category.name}`, exact: true }).click();
-    const categoryAfter = (await valueOf(consensus(page, category.name, '2026'))) ?? 0;
+    const categoryAfter = (await valueOf(consensus(page, categoryPath, '2026'))) ?? 0;
     expectReconciled(categoryAfter, categoryBefore + (target - familyBefore), 2);
 
     // The children were spread so that they add up to the new value.
@@ -80,7 +82,7 @@ test.describe('planning edits', () => {
       await reveal(page.getByRole('button', { name: `Expand ${family.name}`, exact: true }))
     ).click();
     expectReconciled(
-      await sumOf(types.map((type) => consensus(page, type.name, '2026'))),
+      await sumOf(types.map((type) => consensus(page, pathOf(fixture, 'PRODUCT', type), '2026'))),
       target,
       types.length,
     );
@@ -88,10 +90,9 @@ test.describe('planning edits', () => {
     // The server kept it: a fresh load shows the new value.
     await page.reload();
     await expect(grid(page).getByRole('gridcell').first()).toBeVisible();
-    await setDepth(page, 'Location', 'All');
     await setDepth(page, 'Time', 'Year');
-    await setDepth(page, 'Product', 'Family');
-    await expectValue(await reveal(consensus(page, family.name, '2026')), target);
+    await setDepth(page, 'Row', 'Family');
+    await expectValue(await reveal(consensus(page, familyPath, '2026')), target);
   });
 
   test('a pasted block is saved in one batch, skipping cells that cannot be edited', async ({
@@ -100,33 +101,34 @@ test.describe('planning edits', () => {
   }, testInfo) => {
     const [, category] = categories(testInfo);
     if (category === undefined) throw new Error('unreachable');
+    const path = pathOf(seededFixture(testInfo), 'PRODUCT', category);
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await openProductByYear(page);
     await page.getByRole('button', { name: 'Expand 2026', exact: true }).click();
 
     // Two rows: Consensus (editable) and, below it, Actual Orders (read-only).
-    const anchor = await reveal(consensus(page, category.name, 'Q1 2026'));
+    const anchor = await reveal(consensus(page, path, 'Q1 2026'));
     await anchor.click();
     await page.evaluate(() => navigator.clipboard.writeText('600000\t610000\n1\t2'));
     await page.keyboard.press('ControlOrMeta+V');
     await expect(page.getByText('2 applied, 2 skipped, 0 rejected')).toBeVisible();
-    await expectValue(consensus(page, category.name, 'Q1 2026'), 600_000);
-    await expectValue(consensus(page, category.name, 'Q2 2026'), 610_000);
+    await expectValue(consensus(page, path, 'Q1 2026'), 600_000);
+    await expectValue(consensus(page, path, 'Q2 2026'), 610_000);
 
     await page.reload();
     await expect(grid(page).getByRole('gridcell').first()).toBeVisible();
-    await setDepth(page, 'Location', 'All');
     await setDepth(page, 'Time', 'Quarter');
-    await setDepth(page, 'Product', 'Category');
-    await expectValue(await reveal(consensus(page, category.name, 'Q1 2026')), 600_000);
-    await expectValue(await reveal(consensus(page, category.name, 'Q2 2026')), 610_000);
+    await setDepth(page, 'Row', 'Category');
+    await expectValue(await reveal(consensus(page, path, 'Q1 2026')), 600_000);
+    await expectValue(await reveal(consensus(page, path, 'Q2 2026')), 610_000);
   });
 
   test('a failed save says so and saves on Retry', async ({ page }, testInfo) => {
     const [, , category] = categories(testInfo);
     if (category === undefined) throw new Error('unreachable');
+    const path = pathOf(seededFixture(testInfo), 'PRODUCT', category);
     await openProductByYear(page);
-    const target = await reveal(consensus(page, category.name, '2026'));
+    const target = await reveal(consensus(page, path, '2026'));
     const value = Math.round((await valueOf(target)) ?? 0) + 7_000;
 
     await typeInto(page, target, value);
@@ -150,13 +152,12 @@ test.describe('planning edits', () => {
     await page.unroute('**/api/cells');
     await failure.getByRole('button', { name: 'Retry' }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await expectValue(consensus(page, category.name, '2026'), value);
+    await expectValue(consensus(page, path, '2026'), value);
 
     await page.reload();
     await expect(grid(page).getByRole('gridcell').first()).toBeVisible();
-    await setDepth(page, 'Location', 'All');
     await setDepth(page, 'Time', 'Year');
-    await setDepth(page, 'Product', 'Category');
-    await expectValue(await reveal(consensus(page, category.name, '2026')), value);
+    await setDepth(page, 'Row', 'Category');
+    await expectValue(await reveal(consensus(page, path, '2026')), value);
   });
 });

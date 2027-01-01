@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { setup } from '../worksheet/test_support';
+import { attributeSetup as setup } from '../worksheet/attribute_test_support';
 import { ScenarioSelect } from './scenario_select';
 
 async function choose(user: ReturnType<typeof userEvent.setup>, label: string, option: string) {
@@ -31,7 +31,7 @@ describe('ScenarioSelect', () => {
     const user = userEvent.setup();
     const world = setup();
     world.store.getState().setScenario('s-plan');
-    const { rowExpansion, timeExpansion, slicers } = world.store.getState();
+    const { rowExpansion, timeExpansion, filter } = world.store.getState();
     render(
       <ScenarioSelect controller={world.controller} store={world.store} scenarios={scenarios} />,
     );
@@ -41,6 +41,6 @@ describe('ScenarioSelect', () => {
     expect(world.controller.getViewModel().scenarioId).toBe('s-upside');
     expect(world.store.getState().rowExpansion).toBe(rowExpansion);
     expect(world.store.getState().timeExpansion).toBe(timeExpansion);
-    expect(world.store.getState().slicers).toBe(slicers);
+    expect(world.store.getState().filter).toBe(filter);
   });
 });

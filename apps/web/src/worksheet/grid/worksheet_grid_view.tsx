@@ -1,16 +1,15 @@
-import type { NotEditableReason, NumberFormat } from '@demandpro/domain';
+import type { AttributeNotEditableReason, NumberFormat, PathStep } from '@demandpro/domain';
 import type {
+  AttributeDimensionIndex,
   DimensionIndex,
-  MeasureRow,
-  MemberRow,
-  NodePath,
+  MeasureRowOfPath,
   TimeColumn,
 } from '@demandpro/hierarchy';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_LOCALE, formatMeasureValue, userLocale } from '../../format/number_format';
 import type { CachedCell, CellCache } from '../cell_cache';
 import { TREE_COLUMN_KEY, type CellAddress, type InteractionStore } from '../interaction_store';
-import type { WorksheetController } from '../worksheet_controller';
+import type { AttributeWorksheetController } from '../attribute_worksheet_controller';
 import {
   WorksheetGrid,
   type GridCell,
@@ -18,21 +17,15 @@ import {
   type GridLabels,
   type GridNotice,
 } from './worksheet_grid';
-import {
-  addressKey,
-  isAggregatePath,
-  type CellEditor,
-  type EditSessionState,
-} from '../cell_editor';
+import { addressKey, isAggregateRow, type CellEditor, type EditSessionState } from '../cell_editor';
 import { useStore } from 'zustand';
 import { toast } from 'sonner';
 import { WorksheetStatusBar } from '../../components/worksheet_status_bar';
 import { isMultiCell, rangeOf } from '../range';
 
 /** What the user is told for each reason the server gives for a read-only cell (tech spec §8.3). */
-export const NOT_EDITABLE_REASONS: Readonly<Record<NotEditableReason, string>> = {
+export const NOT_EDITABLE_REASONS: Readonly<Record<AttributeNotEditableReason, string>> = {
   read_only_measure: 'This measure is calculated and cannot be edited',
-  level_not_editable: 'This measure cannot be edited at this level',
   not_spreadable: 'This value cannot be spread to the cells below',
 };
 
@@ -77,18 +70,19 @@ function plural(count: number, singular: string): string {
 export interface GridMeasure {
   readonly name: string;
   readonly numberFormat: NumberFormat;
+  /** The dimensions of the measure's cube; a row without a main item of each aggregates. */
+  readonly dimensionIds: readonly string[];
 }
 
 export interface WorksheetGridViewProps {
-  readonly controller: WorksheetController;
+  readonly controller: AttributeWorksheetController;
   readonly cache: CellCache;
   readonly interaction: InteractionStore;
   /** Opens editors and saves edits; without it the grid is read-only. */
   readonly editor?: CellEditor | undefined;
-  /** Every row dimension, by id (the same map the controller uses). */
-  readonly dimensions: ReadonlyMap<string, DimensionIndex>;
+  /** Every standard dimension the worksheet uses, by id (the same map the controller uses). */
+  readonly dimensions: ReadonlyMap<string, AttributeDimensionIndex>;
   readonly dimensionNames: Readonly<Record<string, string>>;
-  readonly rowDimensionIds: readonly string[];
   readonly timeIndex: DimensionIndex;
   readonly measures: ReadonlyMap<string, GridMeasure>;
   /** Periods that are fully closed (D13); their cells use the locked style. */
@@ -109,7 +103,6 @@ export function WorksheetGridView({
   editor,
   dimensions,
   dimensionNames,
-  rowDimensionIds,
   timeIndex,
   measures,
   closedPeriodIds,
@@ -149,19 +142,31 @@ export function WorksheetGridView({
     () => editor?.session.getState() ?? NO_SESSION,
   );
 
+  const rowAttributes = model.rowAttributes;
   const labels = useMemo<GridLabels>(() => {
-    const nameOf = (dimensionId: string, memberId: string): string => {
-      const index = dimensions.get(dimensionId);
-      const at = index?.idToIndex.get(memberId);
-      return at === undefined || index === undefined ? memberId : (index.names[at] ?? memberId);
-    };
+    // The label of a value of any row attribute, by attribute id: its description, or the main
+    // item's name for a main item step.
+    const labelsByAttribute = new Map<string, (valueId: string) => string>();
+    for (const dimension of dimensions.values()) {
+      labelsByAttribute.set(dimension.mainItem.attributeId, (valueId) => {
+        const at = dimension.idToIndex.get(valueId);
+        return at === undefined ? valueId : (dimension.itemNames[at] ?? valueId);
+      });
+      for (const attribute of dimension.attributes) {
+        labelsByAttribute.set(attribute.id, (valueId) => {
+          const at = attribute.valueIdToIndex.get(valueId);
+          return at === undefined ? valueId : (attribute.descriptions[at] ?? valueId);
+        });
+      }
+    }
+    const labelOf = (step: PathStep): string =>
+      labelsByAttribute.get(step.attributeId)?.(step.valueId) ?? step.valueId;
     return {
-      dimensionOrder: rowDimensionIds,
-      memberName: (row: MemberRow) => nameOf(row.dimensionId, row.memberId),
+      rowAttributes,
       measureName: (measureId) => measures.get(measureId)?.name ?? measureId,
       dimensionName: (dimensionId) => dimensionNames[dimensionId] ?? dimensionId,
-      pathName: (path: NodePath) =>
-        path.map((node) => nameOf(node.dimensionId, node.memberId)).join(', '),
+      pathName: (path: readonly PathStep[]) =>
+        path.length === 0 ? 'All' : path.map(labelOf).join(', '),
       periodName: (column: TimeColumn) => {
         const at = timeIndex.idToIndex.get(column.periodId);
         const name = at === undefined ? column.periodId : (timeIndex.names[at] ?? column.periodId);
@@ -170,15 +175,17 @@ export function WorksheetGridView({
       nonDimensionedHint: (ids) =>
         `Not broken down by ${ids.map((id) => dimensionNames[id] ?? id).join(', ')}`,
     };
-  }, [dimensions, dimensionNames, rowDimensionIds, timeIndex, measures]);
+  }, [dimensions, dimensionNames, rowAttributes, timeIndex, measures]);
 
-  const isAggregate = useCallback(
-    (path: NodePath): boolean => isAggregatePath(dimensions, path),
-    [dimensions],
-  );
+  const isAggregate = useMemo(() => {
+    const mainItems = new Map(
+      [...dimensions.values()].map((dimension) => [dimension.id, dimension.mainItem.attributeId]),
+    );
+    return (row: MeasureRowOfPath): boolean =>
+      isAggregateRow(row, measures.get(row.measureId)?.dimensionIds ?? [], mainItems);
+  }, [dimensions, measures]);
 
   const scenarioId = model.scenarioId;
-  const slicers = model.slicers;
   // Display cells are reused until their cached cell is replaced, so a cache notification only
   // builds the cells that arrived (#127). The column key is part of the key because a period
   // total and its period share an entry but differ in style. Anything else a display cell
@@ -196,16 +203,16 @@ export function WorksheetGridView({
     void cellsVersion;
     const noEdits =
       Object.keys(session.pending).length === 0 && Object.keys(session.rejections).length === 0;
-    return (row: MeasureRow, column: TimeColumn): GridCell | undefined => {
+    return (row: MeasureRowOfPath, column: TimeColumn): GridCell | undefined => {
       if (scenarioId === undefined) {
         return undefined;
       }
-      const cached = cache.getCell(scenarioId, slicers, row.path, row.measureId, column.periodId);
+      const cached = cache.getCell(scenarioId, row.path, row.measureId, column.periodId);
       const measure = measures.get(row.measureId);
       if (measure === undefined) {
         return undefined;
       }
-      const aggregate = column.kind === 'total' || column.hasChildren || isAggregate(row.path);
+      const aggregate = column.kind === 'total' || column.hasChildren || isAggregate(row);
       const locked = closedPeriodIds?.has(column.periodId) ?? false;
       const key = noEdits ? undefined : addressKey({ rowKey: row.key, columnKey: column.key });
       const pending = key === undefined ? undefined : session.pending[key];
@@ -253,7 +260,6 @@ export function WorksheetGridView({
     measures,
     scenarioId,
     session,
-    slicers,
   ]);
 
   const measureOfRow = useMemo(() => {
@@ -388,7 +394,7 @@ export function WorksheetGridView({
           selectedRange={range}
           revealed={revealed}
           onViewportChange={(viewport) => controller.setViewport(viewport)}
-          onToggleMember={(path) => controller.toggleMember(path)}
+          onToggleRow={(path) => controller.toggleRow(path)}
           onTogglePeriod={(path) => controller.togglePeriod(path)}
           onSelectCell={(cell: CellAddress) => interaction.getState().selectCell(cell)}
           onExtendSelection={(cell: CellAddress) => interaction.getState().extendSelection(cell)}

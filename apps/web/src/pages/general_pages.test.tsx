@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { MODEL } from '../worksheet/api_fixtures';
+import { MODEL, TREE_MODEL } from '../worksheet/api_fixtures';
 import { OPENED_AT_KEY } from '../shell/recent_worksheets';
 import { ADMIN, errorResponse, json, PLANNER, renderApp, WORKSHEET } from '../test_utils';
 import { NotFoundPage } from './not_found_page';
@@ -104,7 +104,7 @@ describe('admin overview', () => {
     'GET /api/me': json(ADMIN),
     'GET /api/worksheets': json([WORKSHEET, SECOND]),
     'GET /api/model': json({
-      ...MODEL,
+      ...TREE_MODEL,
       timeConfiguration: {
         type: 'gregorian_iso',
         weekStartDay: 1,
@@ -140,7 +140,7 @@ describe('admin overview', () => {
   it('says time is not set until it is configured', async () => {
     renderApp({
       route: '/admin',
-      routes: { ...routes, 'GET /api/model': json(MODEL) },
+      routes: { ...routes, 'GET /api/model': json(TREE_MODEL) },
     });
     expect(await screen.findByText('Not set')).toBeVisible();
   });

@@ -14,24 +14,40 @@ import {
   type DimensionIndex,
   type NodePath,
   type RowAxis,
+  type ProjectedRowOfPath,
   type RowSort,
   type RowTuples,
+  type TimeColumn,
   type TupleCube,
 } from '@demandpro/hierarchy';
-import type { InteractionStore } from './interaction_store';
+import { TREE_COLUMN_KEY, type CellAddress, type InteractionStore } from './interaction_store';
 import type { AttributeWorksheetStore } from './attribute_worksheet_store';
+import { GridNavigator, columnIndexOf, rowIndexOf, type GridCommand } from './keyboard_navigation';
 import type {
   AttributeCellRequest,
   AttributeWorksheetViewModel,
   RowAttributeView,
   Viewport,
 } from './view_model';
-import {
-  OVERSCAN_COLUMNS,
-  OVERSCAN_ROWS,
-  VIEWPORT_DEBOUNCE_MS,
-  type Scheduler,
-} from './worksheet_controller';
+
+/** Rows and columns fetched beyond the visible ones (tech spec §10.2). */
+export const OVERSCAN_ROWS = 20;
+export const OVERSCAN_COLUMNS = 5;
+/** Viewport changes are coalesced for this long before cells are requested. */
+export const VIEWPORT_DEBOUNCE_MS = 30;
+
+export interface Scheduler {
+  setTimeout(callback: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/** The plain move each Shift+arrow command makes with the far end of the selection. */
+const EXTEND_MOVES = {
+  extendUp: 'up',
+  extendDown: 'down',
+  extendLeft: 'left',
+  extendRight: 'right',
+} as const satisfies Record<string, GridCommand>;
 
 export interface AttributeWorksheetControllerOptions {
   readonly worksheet: AttributeWorksheet;
@@ -109,8 +125,9 @@ function inSortOrder<T>(
  * The worksheet controller for rows grouped by attributes (tech spec D28, §10.2). It turns the
  * persisted view state into an `AttributeWorksheetViewModel` with the attribute row engine of
  * `packages/hierarchy` (`buildRowTuples`, `createAttributeRowProjector`, `searchRowPaths`), applies
- * row and time commands to the store, and tells its owner which cells the viewport needs. Like
- * `WorksheetController` it imports neither React nor a grid library.
+ * row and time commands to the store, maps the grid's keyboard commands to them (§10.7), and
+ * tells its owner which cells the viewport needs. It imports neither React nor a grid library,
+ * so any grid adapter can drive it.
  *
  * The row tuples are built once per set of chosen filter values; a toggle only projects the
  * toggled row's subtree again, so an expand or collapse stays inside one frame at 50k
@@ -119,6 +136,7 @@ function inSortOrder<T>(
 export class AttributeWorksheetController {
   private readonly projectRows = createAttributeRowProjector();
   private readonly projectColumns = createColumnProjector();
+  private readonly navigator = new GridNavigator();
   private readonly scheduler: Scheduler;
   private readonly firstVisibleTimeDepth: number;
   private readonly axes: readonly RowAxis[];
@@ -417,6 +435,109 @@ export class AttributeWorksheetController {
     return true;
   }
 
+  /**
+   * Runs a grid keyboard command (tech spec §10.7) at the focused cell: moves the focus, or
+   * expands or collapses a group row or a period and keeps the focus on the same logical row and
+   * column. `pageSize` is the number of rows Page Up and Page Down move. Returns false when the
+   * key should keep its browser behaviour: Tab past the first or last cell leaves the grid.
+   */
+  runGridCommand(command: GridCommand, pageSize = 1): boolean {
+    const { interaction } = this.options;
+    const focus = interaction.getState().focus;
+    if (focus === undefined) {
+      return false;
+    }
+    const model = this.getViewModel();
+    const rowIndex = rowIndexOf(model.rows, focus.rowKey);
+    const row = model.rows[rowIndex];
+    if (row === undefined) {
+      return false;
+    }
+    const inTree = focus.columnKey === TREE_COLUMN_KEY;
+    const columnIndex = inTree ? -1 : columnIndexOf(model.columns, focus.columnKey);
+    const column = model.columns[columnIndex];
+    switch (command) {
+      case 'toggleRow':
+        if (row.kind === 'group' && row.hasChildren) {
+          this.toggleRow(row.path);
+        }
+        return true;
+      case 'right':
+        if (inTree && row.kind === 'group' && row.hasChildren && !row.expanded) {
+          this.toggleRow(row.path);
+          return true;
+        }
+        break;
+      case 'left':
+        if (inTree && row.kind === 'group' && row.expanded) {
+          this.toggleRow(row.path);
+          return true;
+        }
+        break;
+      case 'expandPeriod':
+        if (column?.kind === 'period' && column.hasChildren) {
+          this.togglePeriod(column.path);
+          this.refocus(row, rowIndex, column, columnIndex);
+        }
+        return true;
+      case 'collapsePeriod': {
+        const target = column === undefined ? undefined : this.collapsiblePeriod(column);
+        if (column !== undefined && target !== undefined) {
+          this.togglePeriod(target);
+          this.refocus(row, rowIndex, column, columnIndex);
+        }
+        return true;
+      }
+      case 'expandRow': {
+        // Alt+↓ and Alt+↑ act from a value cell (tech spec §10.7); the tree column has → and ←.
+        const group =
+          row.kind === 'measure' && !inTree
+            ? model.rows[rowIndexOf(model.rows, rowPathKey(row.path))]
+            : undefined;
+        if (group?.kind === 'group' && group.hasChildren && !group.expanded) {
+          this.toggleRow(group.path);
+          this.refocus(row, rowIndex, column, columnIndex);
+        }
+        return true;
+      }
+      case 'collapseRow': {
+        if (row.kind === 'measure' && !inTree) {
+          const ancestor = this.navigator
+            .ancestorRows(model.rows, rowIndex)
+            .map((index) => model.rows[index])
+            .find((candidate) => candidate?.kind === 'group' && candidate.expanded);
+          if (ancestor !== undefined) {
+            this.toggleRow(ancestor.path);
+            this.refocus(row, rowIndex, column, columnIndex);
+          }
+        }
+        return true;
+      }
+      case 'extendUp':
+      case 'extendDown':
+      case 'extendLeft':
+      case 'extendRight': {
+        // The far end of the selection moves; the anchor stays where the selection began.
+        const end = interaction.getState().selection?.focus ?? focus;
+        const moved = this.navigator.move(model, end, EXTEND_MOVES[command], Math.max(1, pageSize));
+        if (moved !== undefined && moved.columnKey !== TREE_COLUMN_KEY) {
+          interaction.getState().extendSelection(moved);
+        }
+        return true;
+      }
+      default:
+        break;
+    }
+    const next = this.navigator.move(model, focus, command, Math.max(1, pageSize));
+    if (next === undefined) {
+      return false;
+    }
+    if (next.rowKey !== focus.rowKey || next.columnKey !== focus.columnKey) {
+      interaction.getState().focusCell(next);
+    }
+    return true;
+  }
+
   dispose(): void {
     this.disposed = true;
     this.unsubscribe();
@@ -426,6 +547,53 @@ export class AttributeWorksheetController {
   }
 
   // --- Internals -----------------------------------------------------------------------------
+
+  /**
+   * The period Alt+← collapses from a column: a total column's own period, or the period a column
+   * sits under, unless that is above the first visible level (the years cannot be collapsed).
+   */
+  private collapsiblePeriod(column: TimeColumn): NodePath | undefined {
+    if (column.kind === 'total') {
+      return column.path;
+    }
+    const { timeIndex } = this.options;
+    const parent = timeIndex.parent[column.memberIndex] as number;
+    if (parent < 0 || (timeIndex.depth[parent] as number) < this.firstVisibleTimeDepth) {
+      return undefined;
+    }
+    return [
+      {
+        dimensionId: TIME_AXIS_ID,
+        memberId: timeIndex.ids[parent] as string,
+        depth: timeIndex.depth[parent] as number,
+      },
+    ];
+  }
+
+  /** After an expand or a collapse, moves the focus to the row and column it turned into. */
+  private refocus(
+    row: ProjectedRowOfPath,
+    rowIndex: number,
+    column: TimeColumn | undefined,
+    columnIndex: number,
+  ): void {
+    const model = this.getViewModel();
+    const nextRow = model.rows[this.navigator.relocateRow(model.rows, row, rowIndex)];
+    if (nextRow === undefined) {
+      this.options.interaction.getState().setFocus(undefined);
+      return;
+    }
+    const nextColumn =
+      column === undefined
+        ? undefined
+        : model.columns[this.navigator.relocateColumn(model.columns, column, columnIndex)];
+    const address: CellAddress = {
+      rowKey: nextRow.key,
+      columnKey:
+        nextRow.kind === 'measure' && nextColumn !== undefined ? nextColumn.key : TREE_COLUMN_KEY,
+    };
+    this.options.interaction.getState().focusCell(address);
+  }
 
   /** The label of a step on the row attribute at `level`: the value's description or item name. */
   private labelOf(level: number, step: PathStep): string {

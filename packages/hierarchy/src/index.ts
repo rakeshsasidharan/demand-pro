@@ -2,12 +2,6 @@ export const PACKAGE_NAME = '@demandpro/hierarchy';
 
 export { buildDimensionIndex } from './dimension_index';
 export type { DimensionIndex } from './dimension_index';
-export { buildIntersectionIndex, decodeCubeIntersections } from './intersection_index';
-export type {
-  CubeIntersections,
-  IntersectionIndex,
-  IntersectionIndexInput,
-} from './intersection_index';
 
 export {
   TIME_AXIS_ID,
@@ -29,20 +23,6 @@ export type {
   PathNode,
   SerializedExpansion,
 } from './expansion';
-
-export { createRowProjector, projectRows } from './row_projection';
-export type {
-  MeasureRow,
-  MemberFilter,
-  MemberRow,
-  MemberSort,
-  ProjectedRow,
-  ProjectionMeasure,
-  RowProjectionInput,
-} from './row_projection';
-export { filterKeepSet, isFilterActive } from './member_filter';
-export { searchMembers } from './search';
-export type { SearchInput, SearchResult } from './search';
 
 export {
   bandCountOf,

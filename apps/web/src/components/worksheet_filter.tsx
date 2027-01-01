@@ -1,7 +1,6 @@
-import type { AttributeValue } from '@demandpro/domain';
-import { isFilterActive, type MemberFilter } from '@demandpro/hierarchy';
-import { Check, ListFilter } from 'lucide-react';
-import { useDeferredValue, useId, useMemo, useState } from 'react';
+import { isAttributeFilterActive } from '@demandpro/hierarchy';
+import { Check, ChevronsUpDown, ListFilter } from 'lucide-react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -14,45 +13,61 @@ import {
 } from '@/components/ui/command';
 import { Label } from '@/components/ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
-import { matchPickerMembers } from '../worksheet/picker_search';
-import type { FilterControl } from '../worksheet/runtime';
-import type { WorksheetController } from '../worksheet/worksheet_controller';
-import type { WorksheetStore } from '../worksheet/worksheet_store';
+import type {
+  AttributeWorksheetController,
+  FilterAttributeOption,
+} from '../worksheet/attribute_worksheet_controller';
+import type { AttributeWorksheetStore } from '../worksheet/attribute_worksheet_store';
+import { matchPickerItems } from '../worksheet/picker_search';
 import { PickerFooter } from './picker_footer';
 
-/** The Select value of "any value"; attribute values are JSON, so none clash. */
-const ANY_VALUE = 'any';
+/** The value pickers of one row dimension, under its tab. */
+interface DimensionTab {
+  readonly dimensionId: string;
+  readonly name: string;
+  readonly attributes: readonly FilterAttributeOption[];
+}
 
 export interface WorksheetFilterProps {
-  readonly controller: WorksheetController;
-  readonly store: WorksheetStore;
-  /** One per row dimension. */
-  readonly filters: readonly FilterControl[];
+  readonly controller: AttributeWorksheetController;
+  readonly store: AttributeWorksheetStore;
+  /** Every attribute (and main item) of every dimension on the rows, as the controller lists them. */
+  readonly filters: readonly FilterAttributeOption[];
+  /** Dimension id → name, for the tabs. */
+  readonly dimensionNames: Readonly<Record<string, string>>;
 }
 
 /**
- * The row filters (PS §5.8, D6; UI spec §4.1): per row dimension, members chosen from a level
- * (level membership) and attribute values. Every change applies at once. Filters only choose
- * which rows show: totals always include every member, and the page says so in a banner.
- * The member lists search and render only the first matches, so large dimensions stay fast.
+ * The row filter (tech spec §9.5, D6; UI spec §4.1): a tab per row dimension, each with one
+ * searchable value picker per attribute of that dimension, on the rows or not, "Any" by
+ * default. Several values may be chosen. Every change applies at once. Filters only choose which
+ * rows show: totals always include every main item, and the page says so in a banner. The lists
+ * search and render only the first matches, so large value lists stay fast.
  */
-export function WorksheetFilter({ controller, store, filters }: WorksheetFilterProps) {
-  const active = useStore(store, (state) =>
-    filters.reduce(
-      (count, control) => count + (isFilterActive(state.filters[control.dimensionId]) ? 1 : 0),
-      0,
-    ),
-  );
+export function WorksheetFilter({
+  controller,
+  store,
+  filters,
+  dimensionNames,
+}: WorksheetFilterProps) {
+  const filter = useStore(store, (state) => state.filter);
+  const active = filter?.values?.size ?? 0;
+  const tabs = useMemo(() => {
+    const byDimension = new Map<string, FilterAttributeOption[]>();
+    for (const option of filters) {
+      byDimension.set(option.dimensionId, [...(byDimension.get(option.dimensionId) ?? []), option]);
+    }
+    return [...byDimension].map(([dimensionId, attributes]): DimensionTab => ({
+      dimensionId,
+      name: dimensionNames[dimensionId] ?? dimensionId,
+      attributes,
+    }));
+  }, [filters, dimensionNames]);
+  if (tabs.length === 0) {
+    return null;
+  }
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -60,35 +75,41 @@ export function WorksheetFilter({ controller, store, filters }: WorksheetFilterP
           <ListFilter aria-hidden="true" />
           Filter
           {active === 0 ? null : (
-            <Badge variant="secondary" aria-label={`${active} active`}>
+            <Badge variant="secondary" aria-label={`${String(active)} active`}>
               {active}
             </Badge>
           )}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-96 gap-3 p-3">
-        {filters.length === 1 ? (
-          <DimensionFilter
-            controller={controller}
-            store={store}
-            control={filters[0] as FilterControl}
-          />
+        {tabs.length === 1 ? (
+          <DimensionFilter controller={controller} store={store} tab={tabs[0] as DimensionTab} />
         ) : (
-          <Tabs defaultValue={filters[0]?.dimensionId}>
+          <Tabs defaultValue={tabs[0]?.dimensionId}>
             <TabsList>
-              {filters.map((control) => (
-                <TabsTrigger key={control.dimensionId} value={control.dimensionId}>
-                  {control.name}
+              {tabs.map((tab) => (
+                <TabsTrigger key={tab.dimensionId} value={tab.dimensionId}>
+                  {tab.name}
                 </TabsTrigger>
               ))}
             </TabsList>
-            {filters.map((control) => (
-              <TabsContent key={control.dimensionId} value={control.dimensionId}>
-                <DimensionFilter controller={controller} store={store} control={control} />
+            {tabs.map((tab) => (
+              <TabsContent key={tab.dimensionId} value={tab.dimensionId}>
+                <DimensionFilter controller={controller} store={store} tab={tab} />
               </TabsContent>
             ))}
           </Tabs>
         )}
+        <div className="flex justify-end">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!isAttributeFilterActive(filter)}
+            onClick={() => controller.clearFilters()}
+          >
+            Clear filters
+          </Button>
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -97,188 +118,130 @@ export function WorksheetFilter({ controller, store, filters }: WorksheetFilterP
 function DimensionFilter({
   controller,
   store,
-  control,
+  tab,
 }: {
-  controller: WorksheetController;
-  store: WorksheetStore;
-  control: FilterControl;
+  controller: AttributeWorksheetController;
+  store: AttributeWorksheetStore;
+  tab: DimensionTab;
 }) {
-  const levelId = useId();
-  const filter = useStore(store, (state) => state.filters[control.dimensionId]);
-  const [depth, setDepth] = useState(control.levels[0]?.depth ?? 0);
-  const [query, setQuery] = useState('');
-  const deferredQuery = useDeferredValue(query);
-  const chosen = useMemo(() => new Set(filter?.memberIds ?? []), [filter]);
-  const matches = useMemo(
-    () =>
-      matchPickerMembers(control.members, deferredQuery, {
-        include: (member) => member.depth === depth,
-      }),
-    [control.members, deferredQuery, depth],
-  );
-  const level = control.levels.find((candidate) => candidate.depth === depth);
-
-  const update = (change: Partial<MemberFilter>) => {
-    const next: MemberFilter = { ...filter, ...change };
-    if (next.memberIds?.length === 0) {
-      delete next.memberIds;
-    }
-    if (next.attributes !== undefined && Object.keys(next.attributes).length === 0) {
-      delete next.attributes;
-    }
-    controller.setFilter(control.dimensionId, next);
-  };
-  const toggleMember = (memberId: string) => {
-    const ids = new Set(chosen);
-    if (ids.has(memberId)) {
-      ids.delete(memberId);
-    } else {
-      ids.add(memberId);
-    }
-    update({ memberIds: [...ids] });
-  };
-  const setAttribute = (name: string, value: AttributeValue | undefined) => {
-    const attributes = { ...filter?.attributes };
-    if (value === undefined) {
-      delete attributes[name];
-    } else {
-      attributes[name] = value;
-    }
-    update({ attributes });
-  };
-
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <Label htmlFor={levelId}>Level</Label>
-        <Select
-          value={String(depth)}
-          onValueChange={(value) => {
-            setDepth(Number(value));
-            setQuery('');
-          }}
-        >
-          <SelectTrigger id={levelId} size="sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {control.levels.map((option) => (
-              <SelectItem key={option.depth} value={String(option.depth)}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <span className="ml-auto text-xs text-muted-foreground">
-          {chosen.size === 0 ? 'All members' : `${chosen.size.toLocaleString('en-US')} chosen`}
-        </span>
-      </div>
-      <Command shouldFilter={false} label={`${control.name} members`} className="rounded-md border">
-        <CommandInput
-          value={query}
-          onValueChange={setQuery}
-          placeholder={`Search ${(level?.label ?? control.name).toLowerCase()} by name or code`}
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+      {tab.attributes.map((attribute) => (
+        <ValuePicker
+          key={attribute.attributeId}
+          controller={controller}
+          store={store}
+          attribute={attribute}
         />
-        <CommandList className="max-h-56">
-          <CommandGroup>
-            {matches.members.map((member) => {
-              const selected = chosen.has(member.id);
-              return (
-                <CommandItem
-                  key={member.id}
-                  value={member.id}
-                  aria-checked={selected}
-                  onSelect={() => toggleMember(member.id)}
-                >
-                  <Check
-                    aria-hidden="true"
-                    className={cn(selected ? 'opacity-100' : 'opacity-0')}
-                  />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{member.name}</span>
-                    {member.path === '' ? null : (
-                      <span className="truncate text-xs text-muted-foreground">{member.path}</span>
-                    )}
-                  </span>
-                  <span className="ml-auto font-mono text-xs text-muted-foreground">
-                    {member.code}
-                  </span>
-                </CommandItem>
-              );
-            })}
-          </CommandGroup>
-          <PickerFooter
-            shown={matches.members.length}
-            total={matches.total}
-            searching={deferredQuery.trim() !== ''}
-          />
-        </CommandList>
-      </Command>
-      {control.attributes.length === 0 ? null : (
-        <>
-          <Separator />
-          <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
-            {control.attributes.map((attribute) => (
-              <AttributeSelect
-                key={attribute.name}
-                name={attribute.name}
-                values={attribute.values}
-                value={filter?.attributes?.[attribute.name]}
-                onChange={(value) => setAttribute(attribute.name, value)}
-              />
-            ))}
-          </div>
-        </>
-      )}
-      <div className="flex justify-end">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!isFilterActive(filter)}
-          onClick={() => controller.setFilter(control.dimensionId, undefined)}
-        >
-          Clear {control.name.toLowerCase()} filter
-        </Button>
-      </div>
+      ))}
     </div>
   );
 }
 
-function AttributeSelect({
-  name,
-  values,
-  value,
-  onChange,
+const NO_VALUES: ReadonlySet<string> = new Set();
+
+/** One attribute's values as a searchable multiple choice: a `Command` in a `Popover`. */
+function ValuePicker({
+  controller,
+  store,
+  attribute,
 }: {
-  name: string;
-  values: readonly AttributeValue[];
-  value: AttributeValue | undefined;
-  onChange: (value: AttributeValue | undefined) => void;
+  controller: AttributeWorksheetController;
+  store: AttributeWorksheetStore;
+  attribute: FilterAttributeOption;
 }) {
-  const id = useId();
-  // A saved value that no member has any more is still listed, so the choice reads correctly.
-  const options = value === undefined || values.includes(value) ? values : [value, ...values];
+  const chosen = useStore(
+    store,
+    (state) => state.filter?.values?.get(attribute.attributeId) ?? NO_VALUES,
+  );
+  const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
+  const matches = useMemo(
+    () => matchPickerItems(attribute.values, deferredQuery),
+    [attribute.values, deferredQuery],
+  );
+  const toggle = (valueId: string) => {
+    const ids = new Set(chosen);
+    if (ids.has(valueId)) {
+      ids.delete(valueId);
+    } else {
+      ids.add(valueId);
+    }
+    controller.setFilterValues(attribute.attributeId, [...ids]);
+  };
+  const summary =
+    chosen.size === 0
+      ? 'Any'
+      : chosen.size === 1
+        ? (attribute.values.find((value) => chosen.has(value.id))?.label ?? '1 chosen')
+        : `${chosen.size.toLocaleString('en-US')} chosen`;
   return (
     <>
-      <Label htmlFor={id}>{name}</Label>
-      <Select
-        value={value === undefined ? ANY_VALUE : JSON.stringify(value)}
-        onValueChange={(next) =>
-          onChange(next === ANY_VALUE ? undefined : (JSON.parse(next) as AttributeValue))
-        }
-      >
-        <SelectTrigger id={id} size="sm" className="w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ANY_VALUE}>Any</SelectItem>
-          {options.map((option) => (
-            <SelectItem key={JSON.stringify(option)} value={JSON.stringify(option)}>
-              {String(option)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <Label>{attribute.name}</Label>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            role="combobox"
+            aria-label={`${attribute.name} filter`}
+            className="w-full justify-between font-normal"
+          >
+            <span className="truncate">{summary}</span>
+            <ChevronsUpDown aria-hidden="true" className="opacity-50" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-72 p-0">
+          <Command shouldFilter={false} label={`${attribute.name} values`}>
+            <CommandInput
+              value={query}
+              onValueChange={setQuery}
+              placeholder={`Search ${attribute.name.toLowerCase()} by name or code`}
+            />
+            <CommandList className="max-h-56">
+              <CommandGroup>
+                {matches.items.map((value) => {
+                  const selected = chosen.has(value.id);
+                  return (
+                    <CommandItem
+                      key={value.id}
+                      value={value.id}
+                      aria-checked={selected}
+                      onSelect={() => toggle(value.id)}
+                    >
+                      <Check
+                        aria-hidden="true"
+                        className={cn(selected ? 'opacity-100' : 'opacity-0')}
+                      />
+                      <span className="min-w-0 truncate">{value.label}</span>
+                      <span className="ml-auto font-mono text-xs text-muted-foreground">
+                        {value.code}
+                      </span>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+              <PickerFooter
+                shown={matches.items.length}
+                total={matches.total}
+                searching={deferredQuery.trim() !== ''}
+                noun="values"
+              />
+            </CommandList>
+          </Command>
+          {chosen.size === 0 ? null : (
+            <div className="flex justify-end border-t p-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => controller.setFilterValues(attribute.attributeId, undefined)}
+              >
+                Any {attribute.name.toLowerCase()}
+              </Button>
+            </div>
+          )}
+        </PopoverContent>
+      </Popover>
     </>
   );
 }

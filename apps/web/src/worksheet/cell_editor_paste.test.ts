@@ -1,15 +1,15 @@
-import type { CellEditRequest, CellEditResult } from '@demandpro/domain';
-import type { MeasureRow } from '@demandpro/hierarchy';
+import type { AttributeCellEditRequest, CellEditResult } from '@demandpro/domain';
+import type { MeasureRowOfPath } from '@demandpro/hierarchy';
 import { describe, expect, it, vi } from 'vitest';
 import {
   INTERSECTIONS,
   MODEL,
   PRODUCT_ID,
   PRODUCT_MEMBERS,
-  TIME_ID,
   TIME_MEMBERS,
   WORKSHEET_FIXTURE,
   answerCells,
+  lastValueOf,
 } from './api_fixtures';
 import { EDIT_REQUEST_FAILED, addressKey } from './cell_editor';
 import { createWorksheetRuntime } from './runtime';
@@ -27,9 +27,9 @@ const edited = (indexes: readonly number[]): CellEditResult => ({
   rejected: [],
 });
 
-/** The unit plan with Laptops 200 / 300 and Desktops 400 / 600; Desktops is read-only unless said. */
+/** The unit plan with Laptops 300 / 600 and Desktops 400 / 800; Desktops is read-only unless said. */
 async function setup(
-  cellsEdit: (request: CellEditRequest) => Promise<CellEditResult>,
+  cellsEdit: (request: AttributeCellEditRequest) => Promise<CellEditResult>,
   options: { desktopsEditable?: boolean } = {},
 ) {
   const cellsQuery = vi.fn((query: Parameters<typeof answerCells>[0]) => {
@@ -38,8 +38,9 @@ async function setup(
       ...result,
       meta: result.meta.map((row, r) =>
         row.map(() =>
-          query.rows[r]?.members[PRODUCT_ID] === 'p-desktops' && options.desktopsEditable !== true
-            ? { editable: false, reason: 'level_not_editable' as const }
+          lastValueOf(query.rows[r]?.path ?? []) === 'c-desktops' &&
+          options.desktopsEditable !== true
+            ? { editable: false, reason: 'not_spreadable' as const }
             : { editable: true },
         ),
       ),
@@ -49,10 +50,8 @@ async function setup(
   const runtime = createWorksheetRuntime({
     worksheet: WORKSHEET_FIXTURE,
     model: MODEL,
-    members: new Map([
-      [PRODUCT_ID, PRODUCT_MEMBERS],
-      [TIME_ID, TIME_MEMBERS],
-    ]),
+    members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]),
+    time: TIME_MEMBERS,
     intersections: new Map([['cube-demand', INTERSECTIONS]]),
     fetcher: { cellsQuery, versions: vi.fn() },
     storage: createMemoryStorage(),
@@ -62,16 +61,15 @@ async function setup(
   const model = runtime.controller.getViewModel();
   await runtime.cache.request({
     scenarioId: model.scenarioId,
-    slicers: model.slicers,
     rows: model.rows,
     columns: model.columns,
   });
-  const address = (memberId: string, periodId: string) => ({
+  const address = (valueId: string, periodId: string) => ({
     rowKey: (
       model.rows.find(
-        (row): row is MeasureRow =>
-          row.kind === 'measure' && row.path.at(-1)?.memberId === memberId,
-      ) as MeasureRow
+        (row): row is MeasureRowOfPath =>
+          row.kind === 'measure' && lastValueOf(row.path) === valueId,
+      ) as MeasureRowOfPath
     ).key,
     columnKey: model.columns.find((column) => column.periodId === periodId)?.key as string,
   });
@@ -81,26 +79,26 @@ async function setup(
 describe('CellEditor range copy', () => {
   it('copies the selection as tab-separated raw values, row by row', async () => {
     const { runtime, editor, address } = await setup(() => Promise.reject(new Error('unused')));
-    runtime.interaction.getState().selectCell(address('p-laptops', 'q1'));
-    runtime.interaction.getState().extendSelection(address('p-desktops', 'q2'));
-    expect(editor.copy(runtime.interaction.getState().selection)).toBe('200\t300\n400\t600');
+    runtime.interaction.getState().selectCell(address('c-laptops', 'q1'));
+    runtime.interaction.getState().extendSelection(address('c-desktops', 'q2'));
+    expect(editor.copy(runtime.interaction.getState().selection)).toBe('300\t600\n400\t800');
   });
 
   it('copies an empty cell as empty text and a single cell as its value', async () => {
     const { runtime, editor, address } = await setup(() => Promise.reject(new Error('unused')));
-    runtime.interaction.getState().selectCell(address('p-laptops', 'q2'));
-    expect(editor.copy(runtime.interaction.getState().selection)).toBe('300');
+    runtime.interaction.getState().selectCell(address('c-laptops', 'q2'));
+    expect(editor.copy(runtime.interaction.getState().selection)).toBe('600');
     expect(editor.copy(undefined)).toBeUndefined();
   });
 
   it('sums the numbers of the selection and counts them', async () => {
     const { runtime, editor, address } = await setup(() => Promise.reject(new Error('unused')));
-    runtime.interaction.getState().selectCell(address('p-laptops', 'q1'));
-    runtime.interaction.getState().extendSelection(address('p-desktops', 'q2'));
+    runtime.interaction.getState().selectCell(address('c-laptops', 'q1'));
+    runtime.interaction.getState().extendSelection(address('c-desktops', 'q2'));
     expect(editor.stats(runtime.interaction.getState().selection)).toEqual({
       cells: 4,
       numeric: 4,
-      sum: 1500,
+      sum: 2100,
       loading: false,
     });
   });
@@ -114,24 +112,24 @@ describe('CellEditor paste', () => {
         desktopsEditable: true,
       },
     );
-    const summary = await editor.paste(address('p-laptops', 'q1'), '10\t20\n30\t40');
+    const summary = await editor.paste(address('c-laptops', 'q1'), '10\t20\n30\t40');
     expect(summary).toEqual({ applied: 4, skipped: 0, rejected: 0 });
     expect(edit).toHaveBeenCalledTimes(1);
-    const request = edit.mock.calls[0]?.[0] as CellEditRequest;
+    const request = edit.mock.calls[0]?.[0] as AttributeCellEditRequest;
     expect(request.dryRun).toBeUndefined();
     expect(
       request.edits.map((entry) => [entry.periodId, entry.value, entry.expectedValue]),
     ).toEqual([
-      ['q1', 10, 200],
-      ['q2', 20, 300],
+      ['q1', 10, 300],
+      ['q2', 20, 600],
       ['q1', 30, 400],
-      ['q2', 40, 600],
+      ['q2', 40, 800],
     ]);
-    expect(request.edits.map((entry) => entry.members[PRODUCT_ID])).toEqual([
-      'p-laptops',
-      'p-laptops',
-      'p-desktops',
-      'p-desktops',
+    expect(request.edits.map((entry) => lastValueOf(entry.path))).toEqual([
+      'c-laptops',
+      'c-laptops',
+      'c-desktops',
+      'c-desktops',
     ]);
     expect(editor.session.getState().pending).toEqual({});
     expect(runtime.interaction.getState().edit).toBeUndefined();
@@ -139,31 +137,31 @@ describe('CellEditor paste', () => {
 
   it('never sends a cell the server marks read-only, and counts it as skipped', async () => {
     const { editor, edit, address } = await setup(() => Promise.resolve(edited([0, 1])));
-    const summary = await editor.paste(address('p-laptops', 'q1'), '10\t20\n30\t40');
+    const summary = await editor.paste(address('c-laptops', 'q1'), '10\t20\n30\t40');
     expect(summary).toEqual({ applied: 2, skipped: 2, rejected: 0 });
-    const request = edit.mock.calls[0]?.[0] as CellEditRequest;
-    expect(request.edits.map((entry) => entry.members[PRODUCT_ID])).toEqual([
-      'p-laptops',
-      'p-laptops',
+    const request = edit.mock.calls[0]?.[0] as AttributeCellEditRequest;
+    expect(request.edits.map((entry) => lastValueOf(entry.path))).toEqual([
+      'c-laptops',
+      'c-laptops',
     ]);
   });
 
   it('skips values that are not numbers, that change nothing, or that fall outside the grid', async () => {
     const { editor, edit, address } = await setup(() => Promise.resolve(edited([0])));
-    // Laptops q1 changes; q2 already holds 300; the third column and the rows below do not exist.
-    const summary = await editor.paste(address('p-laptops', 'q1'), '10\t300\t5\nabc\tx\t1\n7');
+    // Laptops q1 changes; q2 already holds 600; the third column and the rows below do not exist.
+    const summary = await editor.paste(address('c-laptops', 'q1'), '10\t600\t5\nabc\tx\t1\n7');
     expect(summary).toEqual({ applied: 1, skipped: 6, rejected: 0 });
-    expect((edit.mock.calls[0]?.[0] as CellEditRequest).edits).toHaveLength(1);
+    expect((edit.mock.calls[0]?.[0] as AttributeCellEditRequest).edits).toHaveLength(1);
   });
 
   it('sends nothing when no value can be applied', async () => {
     const { editor, edit, address } = await setup(() => Promise.reject(new Error('unused')));
-    expect(await editor.paste(address('p-desktops', 'q1'), '1\t2')).toEqual({
+    expect(await editor.paste(address('c-desktops', 'q1'), '1\t2')).toEqual({
       applied: 0,
       skipped: 2,
       rejected: 0,
     });
-    expect(await editor.paste(address('p-laptops', 'q1'), '')).toEqual({
+    expect(await editor.paste(address('c-laptops', 'q1'), '')).toEqual({
       applied: 0,
       skipped: 0,
       rejected: 0,
@@ -173,16 +171,16 @@ describe('CellEditor paste', () => {
 
   it('pastes an empty value as a cleared cell', async () => {
     const { editor, edit, address } = await setup(() => Promise.resolve(edited([0])));
-    await editor.paste(address('p-laptops', 'q1'), '\t');
-    const request = edit.mock.calls[0]?.[0] as CellEditRequest;
-    expect(request.edits[0]).toMatchObject({ value: null, expectedValue: 200 });
+    await editor.paste(address('c-laptops', 'q1'), '\t');
+    const request = edit.mock.calls[0]?.[0] as AttributeCellEditRequest;
+    expect(request.edits[0]).toMatchObject({ value: null, expectedValue: 300 });
   });
 
   it('shows pasted values at once and rolls a refused one back with the reason', async () => {
     let answer: (result: CellEditResult) => void = () => undefined;
     const { editor, address } = await setup(() => new Promise((resolve) => (answer = resolve)));
-    const first = address('p-laptops', 'q1');
-    const second = address('p-laptops', 'q2');
+    const first = address('c-laptops', 'q1');
+    const second = address('c-laptops', 'q2');
     const done = editor.paste(first, '10\t20');
     await vi.waitFor(() => expect(Object.keys(editor.session.getState().pending)).toHaveLength(2));
     expect(editor.session.getState().pending[addressKey(first)]).toEqual({ value: 10 });
@@ -203,7 +201,7 @@ describe('CellEditor paste', () => {
 
   it('reports every edit as rejected when the request fails', async () => {
     const { editor, address } = await setup(() => Promise.reject(new Error('offline')));
-    const summary = await editor.paste(address('p-laptops', 'q1'), '10\t20');
+    const summary = await editor.paste(address('c-laptops', 'q1'), '10\t20');
     expect(summary).toEqual({ applied: 0, skipped: 0, rejected: 2 });
     const state = editor.session.getState();
     expect(state.pending).toEqual({});
@@ -219,11 +217,11 @@ describe('CellEditor paste', () => {
       order.push(String(request.edits[0]?.value));
       return Promise.resolve(edited([0]));
     });
-    const cell = address('p-laptops', 'q1');
+    const cell = address('c-laptops', 'q1');
     editor.begin(cell);
     runtime.interaction.getState().updateDraft('5');
     const saving = editor.commit();
-    const pasting = editor.paste(address('p-laptops', 'q2'), '6');
+    const pasting = editor.paste(address('c-laptops', 'q2'), '6');
     await Promise.all([saving, pasting]);
     expect(order).toEqual(['5', '6']);
   });

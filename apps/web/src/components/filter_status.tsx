@@ -1,12 +1,28 @@
 import { useCallback, useSyncExternalStore, type ReactNode } from 'react';
-import type { WorksheetController } from '../worksheet/worksheet_controller';
+import type { AttributeWorksheetViewModel } from '../worksheet/view_model';
+import type { AttributeWorksheetController } from '../worksheet/attribute_worksheet_controller';
 import { FilterBanner } from './filter_banner';
 import { FilterEmpty } from './filter_empty';
 
 export interface FilterStatusProps {
-  readonly controller: WorksheetController;
+  readonly controller: AttributeWorksheetController;
   /** The grid. */
   readonly children: ReactNode;
+}
+
+/**
+ * True when the filter leaves no row below All: no group row is shown under it, and All is not
+ * merely collapsed over rows it still has.
+ */
+function isEmpty(model: AttributeWorksheetViewModel): boolean {
+  const all = model.rows[0];
+  if (all?.kind !== 'group') {
+    return true;
+  }
+  if (model.rows.some((row) => row.kind === 'group' && row.level > 0)) {
+    return false;
+  }
+  return !all.hasChildren || all.expanded;
 }
 
 /**
@@ -19,7 +35,7 @@ export function FilterStatus({ controller, children }: FilterStatusProps) {
     [controller],
   );
   const filtered = useSyncExternalStore(subscribe, () => controller.getViewModel().filtered);
-  const empty = useSyncExternalStore(subscribe, () => controller.getViewModel().rows.length === 0);
+  const empty = useSyncExternalStore(subscribe, () => isEmpty(controller.getViewModel()));
   const clear = () => controller.clearFilters();
   return (
     <>

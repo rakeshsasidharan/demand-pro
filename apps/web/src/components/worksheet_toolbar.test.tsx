@@ -7,64 +7,27 @@ import {
   MODEL,
   PRODUCT_ID,
   PRODUCT_MEMBERS,
-  TIME_ID,
   TIME_MEMBERS,
   WORKSHEET_FIXTURE,
   answerCells,
 } from '../worksheet/api_fixtures';
+import { attributeSetup as setup } from '../worksheet/attribute_test_support';
 import { WorksheetGridView } from '../worksheet/grid/worksheet_grid_view';
 import { createWorksheetRuntime, type WorksheetToolbarOptions } from '../worksheet/runtime';
 import { createMemoryStorage } from '../worksheet/storage';
-import { setup, setupSlicerSheet } from '../worksheet/test_support';
 import { WorksheetToolbar } from './worksheet_toolbar';
 
 const OPTIONS: WorksheetToolbarOptions = {
-  rowDepths: [
-    {
-      dimensionId: 'product',
-      name: 'Product',
-      options: [
-        { depth: 0, label: 'All products' },
-        { depth: 1, label: 'Category' },
-        { depth: 2, label: 'Item' },
-      ],
-    },
-    {
-      dimensionId: 'location',
-      name: 'Location',
-      options: [
-        { depth: 0, label: 'All locations' },
-        { depth: 1, label: 'Region' },
-        { depth: 2, label: 'Site' },
-      ],
-    },
-  ],
   timeDepths: [
     { depth: 0, label: 'Year' },
     { depth: 1, label: 'Quarter' },
     { depth: 2, label: 'Week' },
   ],
-  slicers: [],
-  filters: [],
   scenarios: [{ id: 's-plan', name: 'Plan' }],
+  dimensionNames: { server: 'Server', site: 'Site' },
 };
 
-const SLICER_OPTIONS: WorksheetToolbarOptions = {
-  ...OPTIONS,
-  rowDepths: [OPTIONS.rowDepths[0] as WorksheetToolbarOptions['rowDepths'][number]],
-  slicers: [
-    {
-      dimensionId: 'location',
-      name: 'Location',
-      allLabel: 'All locations',
-      members: [
-        { id: 'east', name: 'East', code: 'EAST', depth: 0, path: '' },
-        { id: 'x', name: 'Site X', code: 'X', depth: 1, path: 'East' },
-        { id: 'west', name: 'West', code: 'WEST', depth: 0, path: '' },
-      ],
-    },
-  ],
-};
+const TURIN = [{ attributeId: 'family', valueId: 'turin' }];
 
 function mount(world: ReturnType<typeof setup>, options: WorksheetToolbarOptions = OPTIONS) {
   render(
@@ -77,10 +40,13 @@ function mount(world: ReturnType<typeof setup>, options: WorksheetToolbarOptions
 
 const periods = (world: ReturnType<typeof setup>) =>
   world.controller.getViewModel().columns.map((column) => column.periodId);
+/** The group rows as `attribute:value`, `all` for the All row. */
 const rows = (world: ReturnType<typeof setup>) =>
   world.controller
     .getViewModel()
-    .rows.flatMap((row) => (row.kind === 'member' ? [`${row.dimensionId}:${row.memberId}`] : []));
+    .rows.flatMap((row) =>
+      row.kind === 'group' ? [row.level === 0 ? 'all' : `${row.attributeId}:${row.valueId}`] : [],
+    );
 
 async function choose(user: ReturnType<typeof userEvent.setup>, label: string, option: string) {
   await user.click(screen.getByRole('combobox', { name: label }));
@@ -88,43 +54,60 @@ async function choose(user: ReturnType<typeof userEvent.setup>, label: string, o
 }
 
 describe('WorksheetToolbar', () => {
-  it('shows the current depth of each row dimension and of time', () => {
+  it('shows the row depth and the time depth, and no slicer', () => {
     mount(setup());
     expect(screen.getByRole('toolbar', { name: 'Worksheet view' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Product depth' })).toHaveTextContent('Category');
-    expect(screen.getByRole('combobox', { name: 'Location depth' })).toHaveTextContent('Region');
+    expect(screen.getByRole('combobox', { name: 'Row depth' })).toHaveTextContent('Family');
     expect(screen.getByRole('combobox', { name: 'Time depth' })).toHaveTextContent('Quarter');
+    expect(screen.getAllByRole('combobox')).toHaveLength(2);
   });
 
-  it('changes one row dimension depth, clears only its overrides and leaves time alone (D4)', async () => {
+  it('offers All, then each row attribute, as the row depth', async () => {
+    const user = userEvent.setup();
+    mount(setup());
+    await user.click(screen.getByRole('combobox', { name: 'Row depth' }));
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'All',
+      'Family',
+      'Vendor',
+      'Server Type',
+      'Region',
+    ]);
+  });
+
+  it('changes the row depth, clears the row overrides and leaves time alone (D4)', async () => {
     const user = userEvent.setup();
     const world = mount(setup());
-    const laptops = world.controller
-      .getViewModel()
-      .rows.find((row) => row.kind === 'member' && row.memberId === 'laptops');
-    if (laptops?.kind !== 'member') throw new Error('laptops row expected');
-    act(() => world.controller.toggleMember(laptops.path));
-    const east = world.controller
-      .getViewModel()
-      .rows.find((row) => row.kind === 'member' && row.memberId === 'east');
-    if (east?.kind !== 'member') throw new Error('east row expected');
-    act(() => world.controller.toggleMember(east.path));
-    expect(world.store.getState().rowExpansion.overrides.size).toBe(2);
+    act(() => world.controller.toggleRow(TURIN));
+    expect(world.store.getState().rowExpansion.overrides.size).toBe(1);
     const time = world.store.getState().timeExpansion;
     const columns = periods(world);
 
-    await choose(user, 'Product depth', 'Item');
+    await choose(user, 'Row depth', 'Vendor');
 
     const state = world.store.getState();
-    expect(state.rowExpansion.globalDepth.product).toBe(2);
-    // The location override stays; the product one is gone.
-    expect([...state.rowExpansion.overrides.keys()]).toEqual([
-      expect.stringMatching(/location:east$/),
-    ]);
+    expect(state.rowExpansion.globalDepth).toBe(2);
+    expect(state.rowExpansion.overrides.size).toBe(0);
     expect(state.timeExpansion).toBe(time);
     expect(periods(world)).toEqual(columns);
-    expect(rows(world)).toContain('product:a');
-    expect(screen.getByRole('combobox', { name: 'Product depth' })).toHaveTextContent('Item');
+    expect(rows(world)).toEqual([
+      'all',
+      'family:turin',
+      'vendor:altos',
+      'vendor:beta',
+      'family:genoa',
+      'vendor:altos',
+    ]);
+    expect(screen.getByRole('combobox', { name: 'Row depth' })).toHaveTextContent('Vendor');
+
+    await choose(user, 'Row depth', 'All');
+    expect(rows(world)).toEqual(['all']);
+    // The measures sit under the collapsed All row, with no extra row.
+    expect(world.controller.getViewModel().rows.map((row) => row.key)).toEqual([
+      '',
+      '#units',
+      '#capacity',
+    ]);
   });
 
   it('changes the time depth without affecting the rows', async () => {
@@ -144,14 +127,13 @@ describe('WorksheetToolbar', () => {
     const world = mount(setup());
     const time = world.store.getState().timeExpansion;
     await user.click(screen.getByRole('button', { name: 'Expand all rows' }));
-    expect(rows(world)).toEqual(expect.arrayContaining(['product:a', 'location:x']));
-    expect(screen.getByRole('combobox', { name: 'Product depth' })).toHaveTextContent('Item');
-    await user.click(screen.getByRole('button', { name: 'Collapse all rows' }));
-    // A collapsed product root is terminal, so the collapsed location root nests under it.
-    expect(rows(world)).toEqual(['product:all', 'location:all']);
-    expect(screen.getByRole('combobox', { name: 'Location depth' })).toHaveTextContent(
-      'All locations',
+    expect(rows(world)).toEqual(
+      expect.arrayContaining(['server.main:t1', 'region:emea', 'region:americas']),
     );
+    expect(screen.getByRole('combobox', { name: 'Row depth' })).toHaveTextContent('Region');
+    await user.click(screen.getByRole('button', { name: 'Collapse all rows' }));
+    expect(rows(world)).toEqual(['all']);
+    expect(screen.getByRole('combobox', { name: 'Row depth' })).toHaveTextContent('All');
     expect(world.store.getState().timeExpansion).toBe(time);
   });
 
@@ -191,41 +173,11 @@ describe('WorksheetToolbar', () => {
     expect(world.store.getState().showTotals).toBe(false);
   });
 
-  it('offers no row controls for a worksheet whose rows have no depth choices', () => {
-    mount(setup(), { ...OPTIONS, rowDepths: [] });
-    expect(screen.queryByRole('button', { name: 'Expand all rows' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Expand all periods' })).toBeInTheDocument();
-  });
-});
-
-describe('WorksheetToolbar slicers', () => {
-  it('defaults each slicer to All (D10)', () => {
-    mount(setupSlicerSheet(), SLICER_OPTIONS);
-    expect(screen.getByRole('combobox', { name: 'Location' })).toHaveTextContent('All locations');
-  });
-
-  it('slices by a member and back to All, leaving the expansion alone', async () => {
-    const user = userEvent.setup();
-    const world = mount(setupSlicerSheet(), SLICER_OPTIONS);
-    const { rowExpansion, timeExpansion } = world.store.getState();
-    await user.click(screen.getByRole('combobox', { name: 'Location' }));
-    await user.click(await screen.findByRole('option', { name: /^Site X/ }));
-    expect(world.store.getState().slicers).toEqual({ location: 'x' });
-    expect(world.controller.getViewModel().slicers).toEqual({ location: 'x' });
-    expect(world.store.getState().rowExpansion).toBe(rowExpansion);
-    expect(world.store.getState().timeExpansion).toBe(timeExpansion);
-    expect(screen.getByRole('combobox', { name: 'Location' })).toHaveTextContent('Site X');
-
-    await user.click(screen.getByRole('combobox', { name: 'Location' }));
-    await user.click(await screen.findByRole('option', { name: 'All locations' }));
-    expect(world.store.getState().slicers).toEqual({});
-  });
-
-  it('shows All for a saved member that is no longer in the dimension', () => {
-    const world = setupSlicerSheet();
-    world.store.getState().setSlicer('location', 'gone');
-    mount(world, SLICER_OPTIONS);
-    expect(screen.getByRole('combobox', { name: 'Location' })).toHaveTextContent('All locations');
+  it('has the search, the filter and the keyboard help', () => {
+    mount(setup());
+    expect(screen.getByRole('button', { name: /Search/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Keyboard/ })).toBeInTheDocument();
   });
 });
 
@@ -246,10 +198,8 @@ describe('WorksheetToolbar with the grid', () => {
     const runtime = createWorksheetRuntime({
       worksheet: WORKSHEET_FIXTURE,
       model: MODEL,
-      members: new Map([
-        [PRODUCT_ID, PRODUCT_MEMBERS],
-        [TIME_ID, TIME_MEMBERS],
-      ]),
+      members: new Map([[PRODUCT_ID, PRODUCT_MEMBERS]]),
+      time: TIME_MEMBERS,
       intersections: new Map([['cube-demand', INTERSECTIONS]]),
       fetcher: {
         cellsQuery: vi.fn((query) => Promise.resolve(answerCells(query))),
@@ -270,7 +220,6 @@ describe('WorksheetToolbar with the grid', () => {
           interaction={runtime.interaction}
           dimensions={runtime.dimensions}
           dimensionNames={runtime.dimensionNames}
-          rowDimensionIds={WORKSHEET_FIXTURE.rowDimensionIds}
           timeIndex={runtime.timeIndex}
           measures={runtime.measures}
         />

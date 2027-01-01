@@ -3,7 +3,7 @@ import { SearchIcon, SearchXIcon, TableIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useEndpoints } from '../api/api_context';
-import { MODEL_KEY } from '../admin/use_admin_mutation';
+import { ANY_MODEL_KEY } from './use_worksheet_data';
 import { ErrorPage } from '../components/error_page';
 import { LinkCard } from '../components/link_card';
 import { PageContainer } from '../components/page_container';
@@ -46,14 +46,14 @@ export function WorksheetListPage() {
   const openedAt = useWorksheetOpenedAt();
   const [search, setSearch] = useState('');
   const query = useQuery({
-    queryKey: ['worksheets'],
-    queryFn: ({ signal }) => endpoints.worksheets(signal),
+    queryKey: ['worksheets', 'any'],
+    queryFn: ({ signal }) => endpoints.anyWorksheets(signal),
   });
   // The cube is a nicety of the description: the cards do not wait for it, and a failure is not
   // reported.
   const model = useQuery({
-    queryKey: MODEL_KEY,
-    queryFn: ({ signal }) => endpoints.model(signal),
+    queryKey: ANY_MODEL_KEY,
+    queryFn: ({ signal }) => endpoints.anyModel(signal),
     retry: false,
   });
   const cubeOf = useMemo(() => {

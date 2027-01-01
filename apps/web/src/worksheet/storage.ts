@@ -5,11 +5,6 @@ export interface ViewStateStorage {
   removeItem(key: string): void;
 }
 
-/** The persisted view state of one worksheet. The version in the key lets a format change start clean. */
-export function viewStateKey(worksheetId: string): string {
-  return `demandpro:worksheet-view:v1:${worksheetId}`;
-}
-
 /**
  * The persisted view state of a worksheet grouped by attributes, keyed by the worksheet and a hash
  * of its row attributes (tech spec §10.1, §4.6): when the rows change, the saved paths no longer

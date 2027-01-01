@@ -29,7 +29,7 @@ function useCrumbNames(pathname: string): CrumbNames {
   const needsModel = /^\/admin\/(dimensions|cubes|measures|worksheets)\/[^/]+$/.test(pathname);
   const worksheet = useQuery({
     queryKey: ['worksheet', worksheetId === undefined ? '' : decodeURIComponent(worksheetId)],
-    queryFn: ({ signal }) => endpoints.worksheet(decodeURIComponent(worksheetId ?? ''), signal),
+    queryFn: ({ signal }) => endpoints.anyWorksheet(decodeURIComponent(worksheetId ?? ''), signal),
     enabled: worksheetId !== undefined,
   });
   const model = useQuery({
