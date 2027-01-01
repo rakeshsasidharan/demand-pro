@@ -99,7 +99,7 @@ test.describe('worksheet cell editing', () => {
     await expect(header).toBeVisible();
     await expect(header.locator('svg.lucide-lock')).toBeVisible();
     const closed = page.getByRole('gridcell', {
-      name: /^Units for .*, Q3 2024: [\d,]+, read-only$/,
+      name: /^Units for .*, Q3 2024: [\d,]+, locked, read-only$/,
     });
     const cell = closed.first();
     await expect(cell).toBeVisible();

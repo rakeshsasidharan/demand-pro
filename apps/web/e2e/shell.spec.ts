@@ -133,7 +133,13 @@ test.describe('admin group', () => {
   test('is shown to an admin above Planning, in the order of the UI spec', async ({ page }) => {
     await openShell(page);
     const admin = page.getByRole('list', { name: 'Admin' });
-    await expect(admin.getByRole('link')).toHaveText(['Dimensions', 'Time', 'Cubes', 'Measures']);
+    await expect(admin.getByRole('link')).toHaveText([
+      'Dimensions',
+      'Time',
+      'Cubes',
+      'Measures',
+      'Reason codes',
+    ]);
     const planning = page.getByRole('list', { name: 'Planning' });
     await expect(planning.getByRole('link')).toHaveText([
       'Worksheets',
