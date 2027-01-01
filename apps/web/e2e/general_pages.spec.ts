@@ -238,7 +238,7 @@ test.describe('at 1024 px', () => {
     await expect(rename).toBeInViewport();
   });
 
-  test('the dimension items of a cube have one height, with truncated level names', async ({
+  test('the dimension items of a cube have one height, with a truncated main item name', async ({
     page,
   }) => {
     await open(page, 'cube-long');

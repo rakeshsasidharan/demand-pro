@@ -2,7 +2,7 @@ import { encodeIntersections } from '@demandpro/domain';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ADMIN, json, renderApp } from '../test_utils';
+import { ADMIN, errorResponse, json, renderApp } from '../test_utils';
 import {
   ATTRIBUTE_MODEL,
   ATTRIBUTE_WORKSHEET,
@@ -187,6 +187,113 @@ describe('attribute dimension list', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Delete dimension' }));
     await waitFor(() => expect(remove).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
+  it('shows a retryable error when the model cannot be loaded', async () => {
+    renderApp({
+      route: '/admin/dimensions',
+      routes: { ...READS, 'GET /api/model': errorResponse(500, 'internal_error', 'Boom') },
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Dimensions could not be loaded' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('shows an empty state with the primary action when there are no dimensions', async () => {
+    renderApp({
+      route: '/admin/dimensions',
+      routes: { ...READS, 'GET /api/model': json({ ...ATTRIBUTE_MODEL, dimensions: [] }) },
+    });
+    expect(await screen.findByText('No dimensions yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'New dimension' })).toHaveLength(2);
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('keeps the delete dialog open with the blocking data when the server refuses (D16)', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/dimensions',
+      routes: { ...READS, 'DELETE /api/admin/dimensions/1': BLOCKED },
+    });
+    await choose(user, 'Server', 'Delete');
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete dimension' }));
+    expect(await within(dialog).findByRole('list', { name: 'Blocking data' })).toHaveTextContent(
+      'Worksheet Hardware demand groups by Vendor',
+    );
+    expect(within(dialog).getByRole('button', { name: 'Delete dimension' })).toBeDisabled();
+  });
+});
+
+describe('a model that is not converted yet (tech spec §4.6)', () => {
+  const TREE_MODEL = {
+    modelVersion: 4,
+    dimensions: [
+      {
+        id: '1',
+        code: 'PRODUCT',
+        name: 'Product',
+        kind: 'standard',
+        levels: [{ id: '11', name: 'Item', depth: 0 }],
+      },
+      {
+        id: '9',
+        code: 'TIME',
+        name: 'Time',
+        kind: 'time',
+        levels: [1, 2, 3, 4].map((n) => ({ id: `9${n}`, name: `L${n}`, depth: n - 1 })),
+      },
+    ],
+    cubes: [{ id: '5', code: 'SALES', name: 'Sales', dimensionIds: ['1'] }],
+    measures: [
+      {
+        id: '70',
+        code: 'UNITS',
+        name: 'Units',
+        cubeId: '5',
+        displayOrder: 1,
+        aggregation: { default: 'sum' },
+        editable: true,
+        spreadFallback: 'equal',
+        numberFormat: {
+          decimals: 0,
+          thousandsSeparator: true,
+          negativeStyle: 'minus',
+          nullDisplay: '—',
+        },
+      },
+    ],
+    timeConfiguration: null,
+    scenarios: [],
+  };
+  const TREE_WORKSHEET = {
+    id: '7',
+    name: 'Demand review',
+    rowDimensionIds: ['1'],
+    slicerDimensionIds: [],
+    measureIds: ['70'],
+    horizon: { startPeriodId: '103', endPeriodId: '104' },
+    defaultView: { rowDepths: { '1': 1 }, timeDepth: 2 },
+    hideNonDimensionedMeasures: false,
+  };
+  const TREE_READS = {
+    ...READS,
+    'GET /api/model': json(TREE_MODEL),
+    'GET /api/worksheets': json([TREE_WORKSHEET]),
+  };
+
+  it.each([
+    ['/admin/dimensions', 'Dimensions cannot open yet'],
+    ['/admin/dimensions/1', 'This dimension cannot open yet'],
+    ['/admin/cubes/5', 'This cube cannot open yet'],
+    ['/admin/measures/70', 'This measure cannot open yet'],
+    ['/admin/worksheets', 'Worksheets cannot open yet'],
+    ['/admin/worksheets/7', 'This worksheet cannot open yet'],
+  ])('%s asks for the conversion instead of showing tree pages', async (route, title) => {
+    renderApp({ route, routes: TREE_READS });
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByText(/The model is still in the tree format/)).toBeInTheDocument();
   });
 });
 
@@ -583,6 +690,105 @@ describe('main items', () => {
     expect(issues).toHaveTextContent('VENDOR');
     expect(issues).toHaveTextContent('value NEW-CO is not in the list of attribute VENDOR');
     expect(within(issues).getByRole('cell', { name: '4' })).toBeInTheDocument();
+  });
+});
+
+describe('the import panel', () => {
+  const PENDING = { id: 'abc', type: 'items', status: 'running', report: null };
+  const upload = async (user: User) => {
+    await user.upload(
+      await screen.findByLabelText('Main items CSV file'),
+      new File(['code,name\n'], 'items.csv', { type: 'text/csv' }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Upload and import' }));
+  };
+
+  it('uploads the file, shows progress, then the validation report with row numbers', async () => {
+    const user = userEvent.setup();
+    const statuses = [
+      PENDING,
+      {
+        ...PENDING,
+        status: 'failed',
+        report: {
+          type: 'items',
+          ok: false,
+          issues: [{ file: 'items.csv', row: 7, column: 'code', reason: 'duplicate code X' }],
+          totalIssues: 3,
+          truncated: true,
+          stats: { itemsRead: 20 },
+        },
+      },
+    ];
+    const poll = vi.fn(() => json(statuses.shift() ?? statuses[0]));
+    const put = vi.fn(() => new Response(null, { status: 202 }));
+    const { calls } = renderApp({
+      route: '/admin/dimensions/1?tab=import',
+      routes: {
+        ...READS,
+        'POST /api/admin/imports': json(
+          { importId: 'abc', uploadUrl: '/api/admin/imports/abc/upload' },
+          201,
+        ),
+        'PUT /api/admin/imports/abc/upload': put,
+        'GET /api/admin/imports/abc': poll,
+      },
+    });
+    await upload(user);
+    expect(await screen.findByRole('progressbar', { name: 'Import progress' })).toBeInTheDocument();
+    const issues = await screen.findByRole('table', { name: 'Import issues' }, { timeout: 5000 });
+    expect(issues).toHaveTextContent('duplicate code X');
+    expect(within(issues).getByRole('cell', { name: '7' })).toBeInTheDocument();
+    expect(screen.getByText(/3 problems found; the first 1 are listed/)).toBeInTheDocument();
+    expect(screen.getByText('Import failed validation')).toBeInTheDocument();
+    expect(screen.getByLabelText('Import counts')).toHaveTextContent('Items read: 20');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(bodyOf(calls, 'POST /api/admin/imports')).toMatchObject({
+      type: 'items',
+      fileName: 'items.csv',
+    });
+    expect(put).toHaveBeenCalled();
+  });
+
+  it('reports a successful import with its counts', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/dimensions/1?tab=import',
+      routes: {
+        ...READS,
+        'POST /api/admin/imports': json({ importId: 'abc', uploadUrl: '/up' }, 201),
+        'PUT /up': new Response(null, { status: 202 }),
+        'GET /api/admin/imports/abc': json({
+          ...PENDING,
+          status: 'succeeded',
+          report: {
+            type: 'items',
+            ok: true,
+            issues: [],
+            totalIssues: 0,
+            truncated: false,
+            stats: { itemsCreated: 5 },
+          },
+        }),
+      },
+    });
+    await upload(user);
+    expect(await screen.findByText('Import completed')).toBeInTheDocument();
+    expect(screen.getByLabelText('Import counts')).toHaveTextContent('Items created: 5');
+    expect(screen.queryByRole('table', { name: 'Import issues' })).toBeNull();
+  });
+
+  it('shows the server message when the upload cannot start', async () => {
+    const user = userEvent.setup();
+    renderApp({
+      route: '/admin/dimensions/1?tab=import',
+      routes: {
+        ...READS,
+        'POST /api/admin/imports': errorResponse(413, 'too_large', 'The file is too large'),
+      },
+    });
+    await upload(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The file is too large');
   });
 });
 

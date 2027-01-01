@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { useEndpoints } from '../api/api_context';
 import { blockingData, MutationError } from '../admin/blocking_errors';
-import { returnFocusTo } from '../admin/dimension_dialogs';
+import { returnFocusTo } from '../admin/dialog_helpers';
 import { TextField } from '../admin/form_fields';
 import {
   attributesByName,

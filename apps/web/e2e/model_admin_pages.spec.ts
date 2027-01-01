@@ -5,16 +5,16 @@ import {
   LONG_MEASURE_NAME,
   LONG_SCENARIO_NAME,
   LONG_WORKSHEET_NAME,
-  SHORT_NAMES_MODEL,
-  SHORT_NAMES_WORKSHEETS,
   useModelAdmin,
 } from './support/model_admin';
 import { expect, test } from './support/test';
 
 /**
- * The measure, worksheet and scenario admin pages (#119, UI spec §10.10): the three lists and
- * the two long forms. Layout checks at 1024 px, keyboard routes, an axe scan of each, and
- * screenshots at 1280 and 1024 px in light and dark mode.
+ * The measure, worksheet and scenario admin pages (#119, UI spec §10.10) on an attribute-format
+ * model: the three lists and the measure form. The worksheet form is covered by
+ * `attribute_admin_pages.spec.ts`; here only its header is checked with a long name. Layout
+ * checks at 1024 px, keyboard routes, an axe scan of each, and screenshots at 1280 and 1024 px in
+ * light and dark mode.
  */
 
 const PAGES = {
@@ -30,10 +30,6 @@ const PAGES = {
     path: '/admin/worksheets',
     ready: (page: Page) => page.getByRole('table', { name: 'Worksheets' }),
   },
-  'worksheet-form': {
-    path: '/admin/worksheets/8',
-    ready: (page: Page) => page.getByRole('form', { name: 'Worksheet definition' }),
-  },
   'scenarios-list': {
     path: '/admin/scenarios',
     ready: (page: Page) => page.getByRole('table', { name: 'Scenarios' }),
@@ -42,12 +38,8 @@ const PAGES = {
 
 type PageName = keyof typeof PAGES;
 
-async function open(
-  page: Page,
-  name: PageName,
-  data: { model?: unknown; worksheets?: unknown } = {},
-): Promise<void> {
-  await useModelAdmin(page, data);
+async function open(page: Page, name: PageName): Promise<void> {
+  await useModelAdmin(page);
   await page.goto(PAGES[name].path);
   await expect(PAGES[name].ready(page)).toBeVisible();
 }
@@ -186,18 +178,12 @@ test.describe('at 1024 px', () => {
     await expect(actions).toBeInViewport();
   });
 
-  test('worksheet form: the nesting order rows share one height and truncate a long dimension', async ({
+  test('worksheet form: the header truncates a long name and keeps its actions beside it', async ({
     page,
   }) => {
-    await open(page, 'worksheet-form');
-    const items = page.getByRole('list', { name: 'Row nesting order' }).getByRole('listitem');
-    await expect(items).toHaveCount(3);
-    expect(new Set(await heights(items)).size).toBe(1);
-    expect(
-      await isTruncated(
-        items.filter({ hasText: LONG_DIMENSION_NAME }).locator('[data-slot="item-title"] span'),
-      ),
-    ).toBe(true);
+    await useModelAdmin(page);
+    await page.goto('/admin/worksheets/8');
+    await expect(page.getByRole('form', { name: 'Worksheet definition' })).toBeVisible();
     const title = page.getByRole('heading', { level: 1 });
     expect(await isTruncated(title)).toBe(true);
     const openLink = page.getByRole('link', { name: 'Open this worksheet' });
@@ -295,13 +281,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       for (const name of Object.keys(PAGES) as PageName[]) {
         test(`${name} looks as designed`, async ({ page }) => {
-          await open(
-            page,
-            name,
-            name === 'worksheet-form'
-              ? { model: SHORT_NAMES_MODEL, worksheets: SHORT_NAMES_WORKSHEETS }
-              : {},
-          );
+          await open(page, name);
           await page.evaluate(() => document.fonts.ready);
           await page.mouse.move(width - 20, 790);
           await page.waitForTimeout(300);

@@ -10,11 +10,10 @@ import {
 } from '@demandpro/aggregation';
 import {
   CreateAttributeMeasureSchema,
-  CreateMeasureSchema,
   createMeasureDefinitionSchema,
   type AggregationRule,
-  type CreateMeasure,
-  type MeasureDefinition,
+  type AttributeMeasure,
+  type CreateAttributeMeasure,
   type NumberFormat,
   type RegisteredAggregator,
   type ReadCube,
@@ -55,8 +54,6 @@ export interface MeasureDraft {
   weightMeasureId: string;
   customAggregator: string;
   editable: boolean;
-  /** Dimension id → level ids the measure may be edited at. Missing or empty means any level. */
-  editableLevels: Record<string, string[]>;
   spreadFallback: SpreadFallback;
   min: string;
   max: string;
@@ -69,29 +66,20 @@ export interface MeasureDraft {
   nullDisplay: string;
 }
 
-/**
- * A dimension as the measure form needs it, in either model format: a tree dimension has levels
- * (which `editableLevels` may name); an attribute dimension has none (D28).
- */
+/** A dimension as the measure form needs it. */
 export interface MeasureDimension {
   readonly id: string;
   readonly name: string;
   readonly kind: 'standard' | 'time';
-  readonly levels?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
 }
 
 export interface MeasureContext {
   cubes: readonly ReadCube[];
   dimensions: readonly MeasureDimension[];
   /** Every measure in the model; the one being edited is `editingId`. */
-  measures: readonly MeasureDefinition[];
+  measures: readonly AttributeMeasure[];
   editingId?: string | undefined;
   registry?: AggregatorRegistry;
-  /**
-   * The model is in the attribute format (D27): a measure is editable at every grouping, so the
-   * body has no `editableLevels` (D28).
-   */
-  attributeFormat?: boolean;
 }
 
 /**
@@ -139,7 +127,6 @@ export function emptyDraft(cubeId: string): MeasureDraft {
     weightMeasureId: '',
     customAggregator: '',
     editable: true,
-    editableLevels: {},
     spreadFallback: 'equal',
     min: '',
     max: '',
@@ -153,7 +140,7 @@ export function emptyDraft(cubeId: string): MeasureDraft {
   };
 }
 
-export function draftFromMeasure(measure: MeasureDefinition): MeasureDraft {
+export function draftFromMeasure(measure: AttributeMeasure): MeasureDraft {
   const { aggregation, validation, numberFormat } = measure;
   return {
     code: measure.code,
@@ -165,9 +152,6 @@ export function draftFromMeasure(measure: MeasureDefinition): MeasureDraft {
     weightMeasureId: aggregation.weightMeasureId ?? '',
     customAggregator: aggregation.customAggregator ?? '',
     editable: measure.editable,
-    editableLevels: Object.fromEntries(
-      Object.entries(measure.editableLevels ?? {}).map(([id, levels]) => [id, [...levels]]),
-    ),
     spreadFallback: measure.spreadFallback,
     min: validation?.min === undefined ? '' : String(validation.min),
     max: validation?.max === undefined ? '' : String(validation.max),
@@ -194,8 +178,11 @@ function toNumber(text: string): number | undefined {
   return text.trim() === '' ? undefined : Number(text);
 }
 
-/** The request body the draft describes; fields the form cannot express are left to validation. */
-export function draftToPayload(draft: MeasureDraft, attributeFormat = false): unknown {
+/**
+ * The request body the draft describes; fields the form cannot express are left to validation. A
+ * measure is editable at every grouping, so the body has no `editableLevels` (D28).
+ */
+export function draftToPayload(draft: MeasureDraft): unknown {
   const used = [draft.defaultRule, ...draft.overrides.map((override) => override.rule)];
   const min = toNumber(draft.min);
   const max = toNumber(draft.max);
@@ -204,9 +191,6 @@ export function draftToPayload(draft: MeasureDraft, attributeFormat = false): un
     ...(max === undefined ? {} : { max }),
     ...(draft.integer ? { integer: true } : {}),
   };
-  const editableLevels = Object.fromEntries(
-    Object.entries(draft.editableLevels).filter(([, levels]) => levels.length > 0),
-  );
   return {
     code: draft.code.trim(),
     name: draft.name.trim(),
@@ -223,7 +207,6 @@ export function draftToPayload(draft: MeasureDraft, attributeFormat = false): un
         : {}),
     },
     editable: draft.editable,
-    ...(attributeFormat ? {} : { editableLevels: draft.editable ? editableLevels : {} }),
     spreadFallback: draft.spreadFallback,
     validation,
     numberFormat: {
@@ -240,12 +223,12 @@ export function draftToPayload(draft: MeasureDraft, attributeFormat = false): un
 export interface DraftCheck {
   problems: string[];
   /** The validated request body; undefined while there are problems. */
-  payload: CreateMeasure | undefined;
+  payload: CreateAttributeMeasure | undefined;
 }
 
 /**
  * Checks a draft the way the server will: the request schema, the cube relationships, the
- * aggregator registry, weight chains and editable levels. Every problem is an explanation.
+ * aggregator registry and weight chains. Every problem is an explanation.
  */
 export function checkDraft(draft: MeasureDraft, context: MeasureContext): DraftCheck {
   const registry = context.registry ?? createAggregatorRegistry();
@@ -258,10 +241,7 @@ export function checkDraft(draft: MeasureDraft, context: MeasureContext): DraftC
   if (time === undefined) {
     problems.push('Time has not been configured yet. Configure it under Admin › Time first.');
   }
-  const body = draftToPayload(draft, context.attributeFormat === true);
-  const parsed = (
-    context.attributeFormat === true ? CreateAttributeMeasureSchema : CreateMeasureSchema
-  ).safeParse(body);
+  const parsed = CreateAttributeMeasureSchema.safeParse(draftToPayload(draft));
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
       problems.push(
@@ -308,14 +288,6 @@ export function checkDraft(draft: MeasureDraft, context: MeasureContext): DraftC
       dimensionIds.every((id) => draft.order?.includes(id));
     if (!complete) {
       problems.push('The evaluation order must list every dimension of the cube, and time, once.');
-    }
-  }
-  const levelRestrictions =
-    context.attributeFormat === true ? [] : Object.entries(draft.editableLevels);
-  for (const [dimensionId, levelIds] of levelRestrictions) {
-    const dimension = context.dimensions.find((candidate) => candidate.id === dimensionId);
-    if (levelIds.some((id) => dimension?.levels?.every((level) => level.id !== id) ?? true)) {
-      problems.push('An editable level does not belong to its dimension.');
     }
   }
   const sameCode = context.measures.find(

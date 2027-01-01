@@ -4,8 +4,9 @@ import { Link, useParams } from 'react-router';
 import { ApiError } from '../api/api_error';
 import { useEndpoints } from '../api/api_context';
 import { ErrorPage } from '../components/error_page';
+import { NotConverted } from '../components/not_converted';
 import { PageSkeleton } from '../components/page_skeleton';
-import { NotConverted, WorksheetView } from './worksheet_view';
+import { WorksheetView } from './worksheet_view';
 import { recordWorksheetOpened } from '../shell/recent_worksheets';
 
 export function WorksheetPage() {
@@ -47,7 +48,11 @@ export function WorksheetPage() {
   return (
     <section aria-labelledby="worksheet-heading">
       <h2 id="worksheet-heading">{query.data.name}</h2>
-      {'rows' in query.data ? <WorksheetView worksheet={query.data} /> : <NotConverted />}
+      {'rows' in query.data ? (
+        <WorksheetView worksheet={query.data} />
+      ) : (
+        <NotConverted title="This worksheet cannot open yet" opens="Worksheets" />
+      )}
     </section>
   );
 }

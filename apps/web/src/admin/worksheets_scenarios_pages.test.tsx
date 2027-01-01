@@ -8,12 +8,12 @@ const dim = (id: string, name: string, time = false) => ({
   code: name.toUpperCase(),
   name,
   kind: time ? 'time' : 'standard',
-  levels: time
-    ? [0, 1, 2, 3].map((depth) => ({ id: `${id}${depth}`, name: `T${depth}`, depth }))
-    : [
-        { id: `${id}1`, name: 'Group', depth: 0 },
-        { id: `${id}2`, name: 'Item', depth: 1 },
-      ],
+  ...(time
+    ? {}
+    : {
+        mainItem: { attributeId: `${id}0`, name },
+        attributes: [{ id: `${id}1`, dimensionId: id, code: 'GROUP', name: `${name} group` }],
+      }),
 });
 const FORMAT = { decimals: 0, thousandsSeparator: true, negativeStyle: 'minus', nullDisplay: '—' };
 const measure = (id: string, name: string, cubeId: string) => ({
@@ -33,6 +33,7 @@ const scenarios = [
   { id: '3', code: 'old', name: 'Old plan', isDefault: false, status: 'archived' },
 ];
 const MODEL = {
+  format: 2,
   modelVersion: 4,
   dimensions: [dim('1', 'Product'), dim('2', 'Location'), dim('9', 'Time', true)],
   cubes: [
@@ -40,7 +41,12 @@ const MODEL = {
     { id: '6', code: 'PRICES', name: 'Prices', dimensionIds: ['1'] },
   ],
   measures: [measure('70', 'Units', '5'), measure('71', 'Price', '6')],
-  timeConfiguration: null,
+  timeConfiguration: {
+    type: 'gregorian_iso',
+    weekStartDay: 1,
+    horizonStartYear: 2026,
+    horizonEndYear: 2027,
+  },
   scenarios,
 };
 // Time members: All(1) > 2026 (year) > Jan, Feb 2026 (months)
@@ -64,11 +70,13 @@ const TIME = {
 const WORKSHEET = {
   id: '7',
   name: 'Demand review',
-  rowDimensionIds: ['1', '2'],
-  slicerDimensionIds: [],
+  rows: [
+    { dimensionId: '1', attributeId: '10' },
+    { dimensionId: '2', attributeId: '20' },
+  ],
   measureIds: ['70'],
   horizon: { startPeriodId: '103', endPeriodId: '104' },
-  defaultView: { rowDepths: { '1': 1, '2': 2 }, timeDepth: 2 },
+  defaultView: { rowDepth: 2, timeDepth: 2 },
   hideNonDimensionedMeasures: false,
 };
 const READS = {
@@ -209,11 +217,11 @@ describe('worksheet list', () => {
 });
 
 describe('worksheet form', () => {
-  const rowGroup = () => within(screen.getByRole('group', { name: /Row dimensions/ }));
   async function fill(user: ReturnType<typeof userEvent.setup>) {
     await user.type(await screen.findByLabelText('Worksheet name'), 'Plan');
-    await user.click(rowGroup().getByLabelText('Product'));
     await user.click(screen.getByLabelText(/^Units/));
+    await user.click(screen.getByRole('button', { name: 'Add row attribute' }));
+    await user.click(await screen.findByRole('option', { name: /^ProductMain item/ }));
     await user.selectOptions(screen.getByLabelText('First period'), '103');
     await user.selectOptions(screen.getByLabelText('Last period'), '104');
   }
@@ -236,64 +244,13 @@ describe('worksheet form', () => {
     );
     expect(bodyOf(calls, 'POST /api/admin/worksheets')).toEqual({
       name: 'Plan',
-      rowDimensionIds: ['1'],
-      slicerDimensionIds: [],
+      rows: [{ dimensionId: '1', attributeId: '10' }],
       measureIds: ['70'],
       horizon: { startPeriodId: '103', endPeriodId: '104' },
-      defaultView: { rowDepths: { '1': 1 }, timeDepth: 3 },
+      defaultView: { rowDepth: 1, timeDepth: 3 },
       hideNonDimensionedMeasures: false,
     });
     expect(await screen.findByRole('heading', { name: 'Worksheets' })).toBeInTheDocument();
-  });
-
-  it('orders row dimensions, moves a dimension from slicer to row and sets default depths', async () => {
-    const user = userEvent.setup();
-    const { calls } = renderApp({
-      route: '/admin/worksheets/new',
-      routes: { ...READS, 'POST /api/admin/worksheets': json({ data: {}, modelVersion: 5 }, 201) },
-    });
-    await fill(user);
-    await user.click(rowGroup().getByLabelText('Location'));
-    await choose(user, 'Location', 'Move up');
-    expect(
-      within(screen.getByRole('list', { name: 'Row nesting order' }))
-        .getAllByRole('listitem')
-        .map((li) => li.textContent),
-    ).toEqual(['1Location', '2Product']);
-    await user.selectOptions(screen.getByLabelText('Product shows down to'), 'Item');
-    await user.selectOptions(screen.getByLabelText('Time shows down to'), 'Month');
-    await user.click(screen.getByRole('button', { name: 'Save worksheet' }));
-    await waitFor(() =>
-      expect(calls.some((c) => c.key === 'POST /api/admin/worksheets')).toBe(true),
-    );
-    expect(bodyOf(calls, 'POST /api/admin/worksheets')).toMatchObject({
-      rowDimensionIds: ['2', '1'],
-      defaultView: { rowDepths: { '1': 2, '2': 1 }, timeDepth: 3 },
-    });
-  });
-
-  it('offers slicers only for dimensions that are not rows', async () => {
-    const user = userEvent.setup();
-    renderApp({ route: '/admin/worksheets/new', routes: READS });
-    await screen.findByLabelText('Worksheet name');
-    await user.click(rowGroup().getByLabelText('Product'));
-    const slicers = screen.getByRole('group', { name: /Slicers/ });
-    expect(within(slicers).queryByLabelText('Product')).not.toBeInTheDocument();
-    await user.click(within(slicers).getByLabelText('Location'));
-    expect(within(slicers).getByLabelText('Location')).toBeChecked();
-  });
-
-  it('explains a measure that is not defined over a row dimension (D15)', async () => {
-    const user = userEvent.setup();
-    renderApp({ route: '/admin/worksheets/new', routes: READS });
-    await screen.findByLabelText('Worksheet name');
-    await user.click(rowGroup().getByLabelText('Location'));
-    await user.click(screen.getByLabelText(/^Price/));
-    expect(screen.getByText(/Not by Location/)).toBeInTheDocument();
-    await user.click(
-      screen.getByLabelText('Hide measures that are not defined over a row dimension'),
-    );
-    expect(screen.getByText(/hidden by the option below/)).toBeInTheDocument();
   });
 
   it('explains an inverted horizon', async () => {
@@ -350,17 +307,7 @@ describe('worksheet form', () => {
     await screen.findByLabelText('Worksheet name');
     expect(
       screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
-    ).toEqual(['General', 'Rows and slicers', 'Measures', 'Horizon', 'Default view']);
-  });
-
-  it('shows the cube of each measure and lets the default view follow the rows', async () => {
-    const user = userEvent.setup();
-    renderApp({ route: '/admin/worksheets/new', routes: READS });
-    await screen.findByLabelText('Worksheet name');
-    expect(screen.getByText('Prices')).toBeInTheDocument();
-    expect(screen.getByText('Choose row dimensions to set their default depth.')).toBeVisible();
-    await user.click(rowGroup().getByLabelText('Product'));
-    expect(screen.getByLabelText('Product shows down to')).toHaveValue('1');
+    ).toEqual(['General', 'Measures', 'Rows', 'Horizon', 'Default view']);
   });
 
   it('says Unsaved changes once edited, and Cancel returns to the list', async () => {

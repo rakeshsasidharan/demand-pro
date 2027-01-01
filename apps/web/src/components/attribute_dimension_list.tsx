@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useEndpoints } from '../api/api_context';
 import { attributeMembersKey } from '../admin/admin_model';
-import { plural } from '../admin/dimension_dialogs';
+import { plural } from '../admin/dialog_helpers';
 import { attributesByName } from '../admin/main_items';
 import { CodeBadge } from './code_badge';
 import { DataTable, type DataTableColumn } from './data_table';

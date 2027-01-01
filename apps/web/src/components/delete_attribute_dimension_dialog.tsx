@@ -2,7 +2,7 @@ import type { AttributeDimension } from '@demandpro/domain';
 import { toast } from 'sonner';
 import { useEndpoints } from '../api/api_context';
 import { blockingData, MutationError } from '../admin/blocking_errors';
-import { plural } from '../admin/dimension_dialogs';
+import { plural } from '../admin/dialog_helpers';
 import { useAdminMutation } from '../admin/use_admin_mutation';
 import { ConfirmDialog } from './confirm_dialog';
 

@@ -3,7 +3,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { useEndpoints } from '../api/api_context';
 import { MutationError } from '../admin/blocking_errors';
-import { returnFocusTo } from '../admin/dimension_dialogs';
+import { returnFocusTo } from '../admin/dialog_helpers';
 import { TextField } from '../admin/form_fields';
 import type { ValueRow } from '../admin/attribute_values';
 import { useAdminMutation } from '../admin/use_admin_mutation';

@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { useEndpoints } from '../api/api_context';
 import { valueRows, valuesCsv, valuesFileName, type ValueRow } from '../admin/attribute_values';
 import { blockingData, MutationError } from '../admin/blocking_errors';
-import { plural } from '../admin/dimension_dialogs';
+import { plural } from '../admin/dialog_helpers';
 import type { AttributeColumn, MainItems } from '../admin/main_items';
 import { useAdminMutation } from '../admin/use_admin_mutation';
 import { ConfirmDialog } from './confirm_dialog';

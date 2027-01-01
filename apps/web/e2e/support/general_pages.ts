@@ -1,12 +1,12 @@
 import type { Page } from '@playwright/test';
+import { encodeIntersections } from '@demandpro/domain';
 import { SECOND_WORKSHEET } from './fake_backend';
-import { DIMENSION_MODEL, useDimensionModel } from './dimension_admin';
 import { WORKSHEET } from '../../src/test_fixtures';
 
 /**
- * Representative data for the time, cube and general pages (#118): a configured calendar with
- * 53-week years, cubes with long names and many dimensions, intersections, and a worksheet list
- * with a name long enough that it must truncate.
+ * Representative data for the time, cube and general pages (#118) on an attribute-format model:
+ * a configured calendar with 53-week years, cubes with long names and many dimensions,
+ * intersections, and a worksheet list with a name long enough that it must truncate.
  */
 
 export const LONG_CUBE_NAME =
@@ -14,8 +14,33 @@ export const LONG_CUBE_NAME =
 export const LONG_WORKSHEET_NAME =
   'Quarterly demand and supply review for the European wholesale and retail distribution network';
 
+export const LONG_MAIN_ITEM_NAME =
+  'Segment group by trading region, sales channel, the size of the customer account and the contract renewal cycle agreed with the account manager';
+
+/** A standard dimension whose main item is `mainItem`, with one attribute. */
+const standard = (id: string, code: string, name: string, mainItem: string) => ({
+  id,
+  code,
+  name,
+  kind: 'standard',
+  mainItem: { attributeId: `${id}-item`, name: mainItem },
+  attributes: [{ id: `${id}-group`, dimensionId: id, code: 'GROUP', name: 'Group' }],
+});
+
 export const GENERAL_MODEL = {
-  ...DIMENSION_MODEL,
+  format: 2,
+  modelVersion: 1,
+  dimensions: [
+    standard('product', 'PRODUCT', 'Product', 'Item'),
+    standard('location', 'LOCATION', 'Location', 'Store'),
+    standard(
+      'segment',
+      'CUSTOMER_SEGMENT_EUROPE_WHOLESALE_AND_RETAIL',
+      'Customer segment for the European wholesale and retail distribution network',
+      LONG_MAIN_ITEM_NAME,
+    ),
+    { id: 'time', code: 'TIME', name: 'Time', kind: 'time' },
+  ],
   cubes: [
     { id: 'demand', code: 'DEMAND', name: 'Demand', dimensionIds: ['product', 'location'] },
     {
@@ -70,11 +95,55 @@ const INTERSECTIONS: Record<string, { dimensionIds: string[]; positions: number[
   supply: { dimensionIds: ['product'], positions: [] },
 };
 
-/** Serves the model, the members and each cube's intersections over the fake backend's. */
+/** The main items of a dimension, with one value list for its only attribute. */
+function mainItems(dimensionId: string, mainItem: string, names: readonly string[]) {
+  return {
+    dimensionId,
+    mainItem: { attributeId: `${dimensionId}-item`, name: mainItem },
+    ids: names.map((_name, index) => `${dimensionId}-${index + 1}`),
+    codes: names.map((name) => name.toUpperCase().replaceAll(' ', '_')),
+    names,
+    sortOrder: names.map((_name, index) => index + 1),
+    attributes: [
+      {
+        id: `${dimensionId}-group`,
+        code: 'GROUP',
+        name: 'Group',
+        valueIndex: encodeIntersections(Int32Array.from(names.map(() => 0)), 1).data,
+        values: { ids: [`${dimensionId}-g0`], codes: ['-'], descriptions: ['-'], sortOrder: [0] },
+      },
+    ],
+  };
+}
+
+const MEMBERS: Record<string, unknown> = {
+  product: mainItems('product', 'Item', [
+    'Premium cold-pressed orange and mango juice, family size multipack of twelve',
+    'Apple juice 1 l',
+    'Lemon sparkling water 6-pack',
+    'Sea salt chips 200 g',
+    'Yoghurt',
+  ]),
+  location: mainItems('location', 'Store', ['Frankfurt 1']),
+  segment: mainItems('segment', LONG_MAIN_ITEM_NAME, ['Wholesale']),
+};
+
+/** Serves the model, the main items and each cube's intersections over the fake backend's. */
 export async function useGeneralModel(page: Page): Promise<void> {
-  await useDimensionModel(page);
   // Routes added later are tried first.
   await page.route('**/api/model', (route) => route.fulfill({ json: GENERAL_MODEL }));
+  await page.route(/\/api\/dimensions\/[^/]+\/members$/, (route) => {
+    const id = /\/api\/dimensions\/([^/]+)\/members$/.exec(
+      new URL(route.request().url()).pathname,
+    )?.[1];
+    const members = id === undefined ? undefined : MEMBERS[id];
+    return members === undefined
+      ? route.fulfill({
+          status: 404,
+          json: { error: { code: 'not_found', message: 'No such dimension' } },
+        })
+      : route.fulfill({ json: members });
+  });
   await page.route(/\/api\/cubes\/[^/]+\/intersections$/, (route) => {
     const id = /\/api\/cubes\/([^/]+)\/intersections$/.exec(
       new URL(route.request().url()).pathname,

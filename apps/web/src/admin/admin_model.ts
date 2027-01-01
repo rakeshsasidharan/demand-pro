@@ -4,9 +4,9 @@ import { MODEL_KEY, membersKey } from './use_admin_mutation';
 
 /**
  * The model as the admin pages read it, in the format of the head model (tech spec §8.1): the
- * tree payload, or the attribute payload with `format: 2`. It lives under {@link MODEL_KEY}, so
- * every admin change that refreshes the model refreshes it too, but in its own entry: the
- * worksheet pages read the tree payload under `MODEL_KEY` itself.
+ * attribute payload with `format: 2`, or the tree payload of a model that is not converted yet
+ * (§4.6), which the pages answer with a notice. It lives under {@link MODEL_KEY}, so
+ * every admin change that refreshes the model refreshes it too.
  */
 export const ADMIN_MODEL_KEY = [...MODEL_KEY, 'admin'] as const;
 /** The worksheet definitions in either format; refreshed with every `['worksheets']` query. */

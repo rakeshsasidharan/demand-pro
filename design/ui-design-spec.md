@@ -767,7 +767,7 @@ Spacing uses Tailwind's 4 px scale and only these steps:
 | Health gate (waking up) | centred, `max-w-sm` | A `Card` with a `Spinner`, "Waking up DemandPro…" and a muted line on why. It becomes an error `Alert` with Retry after the timeout. |
 | Legal pages | `narrow` | §3.5. |
 
-The admin layouts above are for the attribute model (`GET /model` with `format: 2`, TS D27). Until the seed and the acceptance suite move to it (#240, #234), the admin pages read the model in either format and show the older level and member-tree layouts for a tree model; those go once nothing serves a tree model.
+The admin layouts above are for the attribute model (`GET /model` with `format: 2`, TS D27). The level and member-tree layouts of the tree model are gone (#260). The pages that only make sense on an attribute model (dimensions, dimension detail, cube detail, measure and worksheet forms, worksheets) read the model in either format and, for a tree model that is not converted yet, show one `Alert` ("<Page> cannot open yet", and that an administrator converts the model to attribute dimensions first, TS §4.6) in place of the page.
 
 ### 10.11 Responsive and density
 

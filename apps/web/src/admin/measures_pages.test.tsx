@@ -8,12 +8,7 @@ const dim = (id: string, name: string, time = false) => ({
   code: name.toUpperCase(),
   name,
   kind: time ? 'time' : 'standard',
-  levels: time
-    ? [0, 1, 2, 3].map((depth) => ({ id: `${id}${depth}`, name: `T${depth}`, depth }))
-    : [
-        { id: `${id}1`, name: 'Group', depth: 0 },
-        { id: `${id}2`, name: 'Item', depth: 1 },
-      ],
+  ...(time ? {} : { mainItem: { attributeId: `${id}0`, name: 'Item' }, attributes: [] }),
 });
 const FORMAT = { decimals: 0, thousandsSeparator: true, negativeStyle: 'minus', nullDisplay: '—' };
 const UNITS = {
@@ -29,11 +24,17 @@ const UNITS = {
 };
 const model = (over: Record<string, unknown> = {}) =>
   json({
+    format: 2,
     modelVersion: 4,
     dimensions: [dim('1', 'Product'), dim('2', 'Location'), dim('9', 'Time', true)],
     cubes: [{ id: '5', code: 'SALES', name: 'Sales', dimensionIds: ['1', '2'] }],
     measures: [UNITS],
-    timeConfiguration: null,
+    timeConfiguration: {
+      type: 'gregorian_iso',
+      weekStartDay: 1,
+      horizonStartYear: 2026,
+      horizonEndYear: 2027,
+    },
     scenarios: [],
     ...over,
   });
@@ -362,7 +363,7 @@ describe('measure form', () => {
     expect(screen.getByText(/No overrides/)).toBeInTheDocument();
   });
 
-  it('restricts editing to chosen levels and sets the spread fallback', async () => {
+  it('sets the spread fallback and sends no editable levels (D28)', async () => {
     const user = userEvent.setup();
     const { calls } = renderApp({
       route: '/admin/measures/new',
@@ -370,15 +371,13 @@ describe('measure form', () => {
     });
     await user.type(await screen.findByLabelText('Measure code'), 'FC');
     await user.type(screen.getByLabelText('Measure name'), 'Forecast');
-    const product = screen.getByRole('group', { name: 'Product' });
-    await user.click(within(product).getByLabelText('Item'));
+    expect(screen.queryByText(/Levels where editing is allowed/)).not.toBeInTheDocument();
     await user.click(screen.getByLabelText('Reject the edit'));
     await user.click(screen.getByRole('button', { name: 'Save measure' }));
     await waitFor(() => expect(calls.some((c) => c.key === 'POST /api/admin/measures')).toBe(true));
-    expect(bodyOf(calls, 'POST /api/admin/measures')).toMatchObject({
-      editableLevels: { '1': ['12'] },
-      spreadFallback: 'reject',
-    });
+    const body = bodyOf(calls, 'POST /api/admin/measures');
+    expect(body).toMatchObject({ spreadFallback: 'reject' });
+    expect(body).not.toHaveProperty('editableLevels');
   });
 
   it('hides the editing settings when the measure is not editable', async () => {
@@ -388,7 +387,7 @@ describe('measure form', () => {
     expect(screen.queryByLabelText('Spread equally')).not.toBeInTheDocument();
   });
 
-  it('loads an existing measure and updates it, clearing removed restrictions', async () => {
+  it('loads an existing measure and updates it, clearing a removed validation', async () => {
     const user = userEvent.setup();
     const { calls } = renderApp({
       route: '/admin/measures/70',
@@ -404,7 +403,8 @@ describe('measure form', () => {
       expect(calls.some((c) => c.key === 'PATCH /api/admin/measures/70')).toBe(true),
     );
     const body = bodyOf(calls, 'PATCH /api/admin/measures/70');
-    expect(body).toMatchObject({ name: 'Unit sales', editableLevels: null, validation: null });
+    expect(body).toMatchObject({ name: 'Unit sales', validation: null });
+    expect(body).not.toHaveProperty('editableLevels');
   });
 
   it('says so for an unknown measure', async () => {

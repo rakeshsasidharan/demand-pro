@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { DataTable, type DataTableColumn } from '../components/data_table';
 import { ErrorPage } from '../components/error_page';
+import { NotConverted } from '../components/not_converted';
 import { PageContainer } from '../components/page_container';
 import { PageHeader } from '../components/page_header';
 import { PageSkeleton } from '../components/page_skeleton';
@@ -19,16 +20,17 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
-export const worksheetAdminPath = (worksheet: Pick<Worksheet, 'id'>): string =>
+export const worksheetAdminPath = (worksheet: Pick<AttributeWorksheet, 'id'>): string =>
   `/admin/worksheets/${encodeURIComponent(worksheet.id)}`;
 
-export const worksheetPath = (worksheet: Pick<Worksheet, 'id'>): string =>
+export const worksheetPath = (worksheet: Pick<AttributeWorksheet, 'id'>): string =>
   `/worksheets/${encodeURIComponent(worksheet.id)}`;
 
-/** A worksheet definition in either model format. */
-type AnyWorksheet = Worksheet | AttributeWorksheet;
+const isAttributeWorksheet = (
+  worksheet: Worksheet | AttributeWorksheet,
+): worksheet is AttributeWorksheet => 'rows' in worksheet;
 
-type Open = { worksheet: AnyWorksheet; trigger: HTMLButtonElement | null } | undefined;
+type Open = { worksheet: AttributeWorksheet; trigger: HTMLButtonElement | null } | undefined;
 
 /**
  * `/admin/worksheets` (UI spec §10.10): the worksheet definitions in a `DataTable`. A worksheet
@@ -62,21 +64,19 @@ export function WorksheetsAdminPage() {
       </PageContainer>
     );
   }
-  const names = new Map(model.data?.dimensions.map((dimension) => [dimension.id, dimension.name]));
-  const ready = (model.data?.measures.length ?? 0) > 0;
-  // On the attribute model rows are row attributes (D28); on a tree model, dimensions.
-  const rowNames =
-    model.data !== undefined && isAttributeModelResponse(model.data)
-      ? rowOptionsById(model.data.dimensions)
-      : undefined;
-  const rowsOf = (worksheet: AnyWorksheet): string =>
-    'rows' in worksheet
-      ? worksheet.rows
-          .map((row) => rowNames?.get(row.attributeId)?.name ?? row.attributeId)
-          .join(' › ')
-      : worksheet.rowDimensionIds.map((id) => names.get(id) ?? id).join(' › ');
+  if (model.data === undefined || !isAttributeModelResponse(model.data)) {
+    return (
+      <PageContainer>
+        <NotConverted title="Worksheets cannot open yet" opens="Worksheet definitions" />
+      </PageContainer>
+    );
+  }
+  const ready = model.data.measures.length > 0;
+  const rowNames = rowOptionsById(model.data.dimensions);
+  const rowsOf = (worksheet: AttributeWorksheet): string =>
+    worksheet.rows.map((row) => rowNames.get(row.attributeId)?.name ?? row.attributeId).join(' › ');
 
-  const columns: readonly DataTableColumn<AnyWorksheet>[] = [
+  const columns: readonly DataTableColumn<AttributeWorksheet>[] = [
     {
       id: 'rows',
       header: 'Rows',
@@ -110,11 +110,7 @@ export function WorksheetsAdminPage() {
     <PageContainer>
       <PageHeader
         title="Worksheets"
-        description={
-          rowNames === undefined
-            ? 'The views planners work in: rows, slicers, measures and the horizon.'
-            : 'The views planners work in: row attributes, measures and the horizon.'
-        }
+        description="The views planners work in: row attributes, measures and the horizon."
         actions={newWorksheet}
       />
       {ready ? null : (
@@ -131,7 +127,7 @@ export function WorksheetsAdminPage() {
       )}
       <DataTable
         label="Worksheets"
-        data={(worksheets.data ?? []) as readonly AnyWorksheet[]}
+        data={(worksheets.data ?? []).filter(isAttributeWorksheet)}
         getRowId={(worksheet) => worksheet.id}
         name={{ header: 'Name', value: (worksheet) => worksheet.name, href: worksheetAdminPath }}
         columns={columns}

@@ -3,6 +3,7 @@ import { CircleAlert } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { describeError, ErrorPage } from '../components/error_page';
+import { NotConverted } from '../components/not_converted';
 import { PageSkeleton } from '../components/page_skeleton';
 import { useEffect, useState } from 'react';
 import { useEndpoints } from '../api/api_context';
@@ -23,7 +24,7 @@ export function WorksheetView({ worksheet }: { worksheet: AttributeWorksheet }) 
     return <PageSkeleton label="Loading worksheet data" />;
   }
   if (state.status === 'not_converted') {
-    return <NotConverted />;
+    return <NotConverted title="This worksheet cannot open yet" opens="Worksheets" />;
   }
   if (state.status === 'error') {
     return (
@@ -38,23 +39,6 @@ export function WorksheetView({ worksheet }: { worksheet: AttributeWorksheet }) 
   // A new model version builds a new runtime, so the grid never shows structure from two versions.
   return (
     <LoadedWorksheet key={state.data.model.modelVersion} worksheet={worksheet} data={state.data} />
-  );
-}
-
-/**
- * The model is still in the tree format, which the worksheet page no longer reads: it opens once
- * the model is converted to attribute dimensions (tech spec §4.6, D31).
- */
-export function NotConverted() {
-  return (
-    <Alert>
-      <CircleAlert aria-hidden="true" />
-      <AlertTitle>This worksheet cannot open yet</AlertTitle>
-      <AlertDescription>
-        The model is still in the tree format. Worksheets open once an administrator converts it to
-        attribute dimensions.
-      </AlertDescription>
-    </Alert>
   );
 }
 

@@ -10,6 +10,7 @@ import {
   isNotByDimension,
   rowDimensionOrder,
   rowOptionsById,
+  TIME_LEVEL_NAMES,
   withRows,
   type AttributeWorksheetContext,
   type AttributeWorksheetDraft,
@@ -24,7 +25,6 @@ import {
   TextField,
 } from '../admin/form_fields';
 import { useAdminMutation } from '../admin/use_admin_mutation';
-import { TIME_LEVEL_NAMES } from '../admin/worksheet_rules';
 import { FormFooter } from './form_footer';
 import { PageContainer } from './page_container';
 import { PageHeader } from './page_header';

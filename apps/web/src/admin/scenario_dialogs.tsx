@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { z } from 'zod';
 import { useEndpoints } from '../api/api_context';
 import { MutationError } from './blocking_errors';
-import { returnFocusTo } from './dimension_dialogs';
+import { returnFocusTo } from './dialog_helpers';
 import { TextField } from './form_fields';
 import { useAdminMutation } from './use_admin_mutation';
 import { Button } from '@/components/ui/button';
