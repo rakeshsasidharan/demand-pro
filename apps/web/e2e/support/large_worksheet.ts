@@ -271,8 +271,8 @@ interface CellQueryBody {
   periodIds: string[];
 }
 
-/** The one period the fake backend reports as fully closed (D13): the second quarter of 2024. */
-export const CLOSED_PERIOD_ID = 'q-2024-2';
+/** The one period the fake backend reports as fully closed (D13): the third quarter of 2024. */
+export const CLOSED_PERIOD_ID = 'q-2024-3';
 
 /** Values depend on the row's place in the query; the price is read-only and has no value in 2027. */
 export function answerLargeCells(query: CellQueryBody) {

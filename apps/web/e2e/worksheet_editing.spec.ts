@@ -95,11 +95,11 @@ test.describe('worksheet cell editing', () => {
     backend,
   }) => {
     await openGrid(page);
-    const header = page.getByRole('columnheader', { name: /Q2 2024.*, closed period$/ }).first();
+    const header = page.getByRole('columnheader', { name: /Q3 2024.*, closed period$/ }).first();
     await expect(header).toBeVisible();
     await expect(header.locator('svg.lucide-lock')).toBeVisible();
     const closed = page.getByRole('gridcell', {
-      name: /^Units for .*, Q2 2024: [\d,]+, read-only$/,
+      name: /^Units for .*, Q3 2024: [\d,]+, read-only$/,
     });
     const cell = closed.first();
     await expect(cell).toBeVisible();
