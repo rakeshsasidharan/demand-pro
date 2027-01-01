@@ -665,6 +665,15 @@ fs.writeFileSync(p,JSON.stringify(s));'\n`,
     expect(readState().functions['demandpro-dev-api']?.alias).toBe('2');
   });
 
+  it('never converts the model: the one-off attribute conversion is run by hand (#275)', () => {
+    const result = run('deploy_environment.sh', ['dev', SHA_A], baseEnv());
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).not.toContain('Convert the model');
+    const pnpmCalls = readFileSync(join(stateDir, 'cdk.log'), 'utf8');
+    expect(pnpmCalls).not.toContain('convert:attributes');
+    expect(existsSync(join(SCRIPTS, 'convert_attributes.sh'))).toBe(false);
+  });
+
   it('refuses to run without the alert email, so budgets and alarms are never skipped', () => {
     const result = run('deploy_environment.sh', ['dev', SHA_A], {
       ...baseEnv(),
@@ -782,52 +791,5 @@ describe('decommission_cleanup.sh (design §19.3)', () => {
     const result = run('decommission_cleanup.sh', ['qa']);
     expect(result.status).not.toBe(0);
     expect(result.output).toContain('environment must be dev or prod');
-  });
-});
-
-describe('convert_attributes.sh (#227)', () => {
-  /** A fake `pnpm` that records the environment it was started with and answers as told. */
-  function fakePnpm(body: string): void {
-    writeFileSync(
-      join(binDir, 'pnpm'),
-      `#!/usr/bin/env bash\necho "pnpm $* table=$LOG_TABLE_NAME bucket=$DATA_BUCKET" >> "${join(stateDir, 'pnpm.log')}"\n${body}\n`,
-    );
-    chmodSync(join(binDir, 'pnpm'), 0o755);
-  }
-  const enabled = { DEMANDPRO_CONVERT_ATTRIBUTES: 'true', DEMANDPRO_REPO_ROOT: tmpdir() };
-
-  it('does nothing until the repository variable is true', () => {
-    fakePnpm('exit 1');
-    const result = run('convert_attributes.sh', ['dev']);
-    expect(result.status, result.output).toBe(0);
-    expect(result.output).toContain('Attribute conversion is off');
-    expect(existsSync(join(stateDir, 'pnpm.log'))).toBe(false);
-  });
-
-  it('converts the environment named by the standard table and bucket names', () => {
-    fakePnpm('echo converted');
-    const result = run('convert_attributes.sh', ['dev'], enabled);
-    expect(result.status, result.output).toBe(0);
-    expect(readFileSync(join(stateDir, 'pnpm.log'), 'utf8')).toContain(
-      `pnpm convert:attributes table=demandpro-dev-log bucket=demandpro-dev-data-${ACCOUNT}`,
-    );
-  });
-
-  it('warns and lets the deploy go on while the deploy role has no access', () => {
-    fakePnpm('echo "AccessDeniedException: not allowed" >&2; exit 1');
-    const result = run('convert_attributes.sh', ['dev'], enabled);
-    expect(result.status, result.output).toBe(0);
-    expect(result.output).toContain('::warning::');
-  });
-
-  it('fails the step on any other error', () => {
-    fakePnpm('echo "boom" >&2; exit 3');
-    const result = run('convert_attributes.sh', ['dev'], enabled);
-    expect(result.status).toBe(3);
-  });
-
-  it('rejects an environment that is not dev or prod', () => {
-    const result = run('convert_attributes.sh', ['staging'], enabled);
-    expect(result.status).not.toBe(0);
   });
 });
