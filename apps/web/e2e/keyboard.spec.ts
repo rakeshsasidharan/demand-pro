@@ -22,12 +22,13 @@ test.describe('keyboard', () => {
     }
     // Sidebar first (logo, the Admin group, then Planning with its sublinks, account menu), then
     // the top bar.
-    expect(order.slice(0, 9)).toEqual([
+    expect(order.slice(0, 10)).toEqual([
       'DemandPro dev',
       'Dimensions',
       'Time',
       'Cubes',
       'Measures',
+      'Reason codes',
       'Worksheets',
       'All worksheets',
       'Manage worksheets',
