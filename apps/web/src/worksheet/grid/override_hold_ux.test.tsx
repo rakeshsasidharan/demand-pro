@@ -1,4 +1,5 @@
 import type {
+  AttributeCellDetail,
   AttributeCellEditRequest,
   AttributeHoldRequest,
   AttributeHistoryResult,
@@ -58,6 +59,7 @@ interface MountOptions {
   flags?: Record<string, number>;
   edit?: (request: AttributeCellEditRequest) => CellEditResult;
   history?: (cursor: string | undefined) => AttributeHistoryResult;
+  detail?: (request: { measureId: string; periodId: string }) => AttributeCellDetail;
 }
 
 /** The fixture with an override measure (10% threshold) whose flags the test controls. */
@@ -89,6 +91,11 @@ function mount(options: MountOptions = {}) {
     });
   });
   const loadHistory = vi.fn(() => Promise.resolve(options.history?.(undefined) ?? { entries: [] }));
+  const loadCellDetail = vi.fn((request: { measureId: string; periodId: string }) =>
+    options.detail === undefined
+      ? Promise.reject(new Error('no detail'))
+      : Promise.resolve(options.detail(request)),
+  );
   const runtime = createWorksheetRuntime({
     worksheet: WORKSHEET_FIXTURE,
     model: {
@@ -124,11 +131,12 @@ function mount(options: MountOptions = {}) {
         measures={runtime.measures}
         locale="en-US"
         loadHistory={loadHistory}
+        loadCellDetail={loadCellDetail}
       />
       <Toaster />
     </TooltipProvider>,
   );
-  return { runtime, cellsEdit, cellsQuery, setHeld, loadHistory, flags };
+  return { runtime, cellsEdit, cellsQuery, setHeld, loadHistory, loadCellDetail, flags };
 }
 
 const cell = (name: RegExp) => screen.findByRole('gridcell', { name });
@@ -376,5 +384,93 @@ describe('history sheet', () => {
     const menu = await openMenu(user, await cell(LEAF));
     await user.click(within(menu).getByRole('menuitem', { name: 'Show history…' }));
     expect(await screen.findByText('No edits changed this cell yet')).toBeInTheDocument();
+  });
+});
+
+describe('override and hold tooltips with detail (#278)', () => {
+  const STAMP = { user: 'rakesh', at: '2026-12-12T12:00:00Z' };
+
+  it('asks for no detail while the grid renders, scrolls and is not hovered', async () => {
+    const { loadCellDetail } = mount({
+      flags: { 'p-d|q1': FLAG_SOME_OVERRIDDEN | FLAG_ALL_OVERRIDDEN },
+    });
+    await cell(LEAF);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(loadCellDetail).not.toHaveBeenCalled();
+  });
+
+  it('shows baseline, change, user, date and reason on a hovered overridden leaf', async () => {
+    const { loadCellDetail } = mount({
+      flags: { 'p-d|q1': FLAG_SOME_OVERRIDDEN | FLAG_ALL_OVERRIDDEN },
+      detail: () => ({
+        leafCount: 1,
+        overriddenCount: 1,
+        heldCount: 0,
+        value: 400,
+        baseline: 350,
+        override: { ...STAMP, reasonName: 'Promotion' },
+      }),
+    });
+    const target = await cell(LEAF);
+    expect(target).toHaveAttribute('title', 'Override: 400');
+    await userEvent.setup().hover(target);
+    await waitFor(() =>
+      expect(target).toHaveAttribute(
+        'title',
+        'Override: 400 (baseline 350, +14.3%) · rakesh · Dec 12 · Promotion',
+      ),
+    );
+    expect(loadCellDetail).toHaveBeenCalledTimes(1);
+  });
+
+  it('says how many of how many cells a partly overridden and partly held aggregate has', async () => {
+    mount({
+      flags: { 'c-laptops|q1': FLAG_SOME_OVERRIDDEN | FLAG_SOME_HELD },
+      detail: () => ({
+        leafCount: 26,
+        overriddenCount: 4,
+        heldCount: 3,
+        value: 300,
+        baseline: 280,
+        override: STAMP,
+        hold: STAMP,
+      }),
+    });
+    const target = await cell(AGGREGATE);
+    await userEvent.setup().hover(target);
+    await waitFor(() =>
+      expect(target).toHaveAttribute(
+        'title',
+        'Overrides on 4 of 26 cells · rakesh · Dec 12 · 3 of 26 cells held · rakesh · Dec 12',
+      ),
+    );
+  });
+
+  it('shows who held a fully held cell and when, on keyboard focus too', async () => {
+    mount({
+      flags: { 'p-d|q1': FLAG_SOME_HELD | FLAG_ALL_HELD },
+      detail: () => ({
+        leafCount: 1,
+        overriddenCount: 0,
+        heldCount: 1,
+        value: 400,
+        hold: STAMP,
+      }),
+    });
+    const target = await cell(LEAF);
+    target.focus();
+    await waitFor(() =>
+      expect(target).toHaveAttribute('title', 'Held: excluded from spreads · rakesh · Dec 12'),
+    );
+  });
+
+  it('keeps the flag wording when the detail cannot be loaded', async () => {
+    const { loadCellDetail } = mount({
+      flags: { 'p-d|q1': FLAG_SOME_HELD | FLAG_ALL_HELD },
+    });
+    const target = await cell(LEAF);
+    await userEvent.setup().hover(target);
+    await waitFor(() => expect(loadCellDetail).toHaveBeenCalled());
+    expect(target).toHaveAttribute('title', 'Held: excluded from spreads');
   });
 });

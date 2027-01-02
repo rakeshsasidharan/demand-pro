@@ -1,4 +1,5 @@
 export * from './admin';
+export * from './attribute_cell_detail';
 export * from './attribute_cells';
 export * from './cell_edit';
 export * from './cell_query';

@@ -1,4 +1,5 @@
 import type {
+  AttributeCellDetail,
   AttributeCellQueryResult,
   AttributeHistoryResult,
   AttributeWorksheet,
@@ -611,5 +612,120 @@ describe('isPathRequest', () => {
     expect(isPathRequest({ cells: [{ members: {} }] }, 'cells')).toBe(false);
     expect(isPathRequest(null, 'cells')).toBe(false);
     expect(isPathRequest({ cells: 'x' }, 'cells')).toBe(false);
+  });
+});
+
+describe('GET /cells/detail (#278)', () => {
+  async function detail(
+    h: AttributeHarness,
+    m: Model,
+    path: readonly PathStep[],
+    periodId: string,
+    measureId = m.forecastId,
+  ): Promise<{ status: number; body: AttributeCellDetail }> {
+    const search = new URLSearchParams({
+      scenarioId: h.scenarioId,
+      worksheetId: FAMILY_FIRST,
+      measureId,
+      periodId,
+      path: JSON.stringify(path),
+    });
+    const response = await h.app.inject({
+      method: 'GET',
+      url: `/api/cells/detail?${search.toString()}`,
+    });
+    return { status: response.statusCode, body: response.json() as AttributeCellDetail };
+  }
+
+  it('says baseline, user, date and reason for an overridden leaf', async () => {
+    const m = model();
+    const h = await start(m, { values: seededUnits(m) });
+    const item = m.altosItems[0] as string;
+    const path = [m.f.mainItem(item)];
+    const baseline = 10 + m.f.rowOf(item);
+    await patch(h, {
+      edits: [
+        {
+          path,
+          measureId: m.forecastId,
+          periodId: m.f.firstWeek,
+          value: baseline + 5,
+          expectedValue: baseline,
+          reasonCode: 'TEST',
+        },
+      ],
+    });
+    await h.project();
+    const answer = await detail(h, m, path, m.f.firstWeek);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({
+      leafCount: 1,
+      overriddenCount: 1,
+      heldCount: 0,
+      value: baseline + 5,
+      baseline,
+      override: { user: 'planner@example.test', reasonName: 'Test reason' },
+    });
+    expect(answer.body.override?.at).toEqual(expect.any(String));
+    expect(answer.body.hold).toBeUndefined();
+  });
+
+  it('counts the overridden and held leaves of a partly marked aggregate', async () => {
+    const m = model();
+    const h = await start(m, { values: seededUnits(m) });
+    const item = m.altosItems[0] as string;
+    const path = [m.f.mainItem(item)];
+    const baseline = 10 + m.f.rowOf(item);
+    await patch(h, {
+      edits: [
+        {
+          path,
+          measureId: m.forecastId,
+          periodId: m.f.firstWeek,
+          value: baseline + 5,
+          expectedValue: baseline,
+          reasonCode: 'TEST',
+        },
+      ],
+    });
+    await hold(h, [{ path, measureId: m.forecastId, periodId: m.f.firstWeek }], true);
+    await h.project();
+    const answer = await detail(h, m, [m.altos], m.f.firstWeek);
+    expect(answer.body).toMatchObject({
+      leafCount: 4,
+      overriddenCount: 1,
+      heldCount: 1,
+      hold: { user: 'planner@example.test' },
+    });
+    expect(answer.body.hold?.reasonName).toBeUndefined();
+  });
+
+  it('reads no history for a cell without markers and has no baseline', async () => {
+    const m = model();
+    const h = await start(m, { values: seededUnits(m) });
+    const answer = await detail(h, m, [m.altos], m.f.firstWeek);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      leafCount: 4,
+      overriddenCount: 0,
+      heldCount: 0,
+      value: expect.any(Number),
+    });
+  });
+
+  it('refuses a measure outside the worksheet, a bad path and an unknown scenario', async () => {
+    const m = model();
+    const h = await start(m);
+    expect((await detail(h, m, [m.altos], m.f.firstWeek, '999')).status).toBe(404);
+    const bad = await h.app.inject({
+      method: 'GET',
+      url: `/api/cells/detail?scenarioId=${h.scenarioId}&worksheetId=${FAMILY_FIRST}&measureId=${m.forecastId}&periodId=${m.f.firstWeek}&path=nope`,
+    });
+    expect(bad.statusCode).toBe(400);
+    const missing = await h.app.inject({
+      method: 'GET',
+      url: `/api/cells/detail?scenarioId=abc&worksheetId=${FAMILY_FIRST}&measureId=${m.forecastId}&periodId=${m.f.firstWeek}`,
+    });
+    expect(missing.statusCode).toBe(404);
   });
 });

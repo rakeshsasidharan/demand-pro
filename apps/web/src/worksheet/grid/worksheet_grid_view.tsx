@@ -1,4 +1,5 @@
 import type {
+  AttributeCellDetail,
   AttributeHistoryResult,
   AttributeNotEditableReason,
   NumberFormat,
@@ -12,10 +13,12 @@ import type {
 } from '@demandpro/hierarchy';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_LOCALE, formatMeasureValue, userLocale } from '../../format/number_format';
-import type { HistoryRequest } from '../../api/endpoints';
+import type { CellDetailRequest, HistoryRequest } from '../../api/endpoints';
 import { CellHistorySheet } from '../../components/cell_history_sheet';
 import { ConfirmDialog } from '../../components/confirm_dialog';
 import { canonicalPath, type CachedCell, type CellCache } from '../cell_cache';
+import type { CellDetailLoader } from '../cell_detail';
+import { detailTitles } from '../cell_flags';
 import type { CellMenuAction, GridMenu } from '../cell_menu';
 import { TREE_COLUMN_KEY, type CellAddress, type InteractionStore } from '../interaction_store';
 import type { AttributeWorksheetController } from '../attribute_worksheet_controller';
@@ -103,6 +106,12 @@ export interface WorksheetGridViewProps {
   readonly locale?: string;
   /** One page of `GET /cells/history`; without it the menu's "Show history…" has nothing to open. */
   readonly loadHistory?: ((request: HistoryRequest) => Promise<AttributeHistoryResult>) | undefined;
+  /**
+   * `GET /cells/detail` for one cell (UI spec §4.4); without it the marker tooltips say what the
+   * cell flags say. The grid calls it only for a marked cell that has been hovered or focused.
+   */
+  readonly loadCellDetail?:
+    ((request: Omit<CellDetailRequest, 'worksheetId'>) => Promise<AttributeCellDetail>) | undefined;
 }
 
 /** The menu of a grid without an editor: nothing can be changed. */
@@ -141,6 +150,7 @@ export function WorksheetGridView({
   measures,
   locale: localeProp,
   loadHistory,
+  loadCellDetail,
 }: WorksheetGridViewProps) {
   // The browser's locale is resolved once per mounted view: `userLocale` asks Intl which
   // locales it supports, which is too slow to repeat on every scroll frame (#127).
@@ -480,6 +490,35 @@ export function WorksheetGridView({
     [model.rows, model.columns, measures, scenarioId, labels],
   );
 
+  const dateFormat = useMemo(
+    () => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }),
+    [locale],
+  );
+  const loadDetail = useMemo<CellDetailLoader | undefined>(() => {
+    if (loadCellDetail === undefined || scenarioId === undefined) {
+      return undefined;
+    }
+    return (cell) => {
+      const row = model.rows.find((candidate) => candidate.key === cell.rowKey);
+      const column = model.columns.find((candidate) => candidate.key === cell.columnKey);
+      const measure = row?.kind === 'measure' ? measures.get(row.measureId) : undefined;
+      if (row?.kind !== 'measure' || column === undefined || measure === undefined) {
+        return undefined;
+      }
+      return loadCellDetail({
+        scenarioId,
+        measureId: row.measureId,
+        periodId: column.periodId,
+        path: canonicalPath(row.path),
+      }).then((detail) =>
+        detailTitles(detail, {
+          number: (value) => formatMeasureValue(value, measure.numberFormat, locale),
+          date: (iso) => dateFormat.format(new Date(iso)),
+        }),
+      );
+    };
+  }, [loadCellDetail, scenarioId, model.rows, model.columns, measures, locale, dateFormat]);
+
   const menu = useMemo<GridMenu>(
     () => ({
       stateAt: (cell) => editor?.menuState(cell) ?? READ_ONLY_MENU,
@@ -577,6 +616,7 @@ export function WorksheetGridView({
           editing={editing}
           closedPeriodIds={closedPeriodIds}
           menu={menu}
+          loadDetail={loadDetail}
         />
       </div>
       {history === undefined || historyPage === undefined ? null : (

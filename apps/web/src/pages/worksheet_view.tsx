@@ -7,7 +7,7 @@ import { NotConverted } from '../components/not_converted';
 import { PageSkeleton } from '../components/page_skeleton';
 import { useCallback, useEffect, useState } from 'react';
 import { useEndpoints } from '../api/api_context';
-import type { HistoryRequest } from '../api/endpoints';
+import type { CellDetailRequest, HistoryRequest } from '../api/endpoints';
 import { StalenessMonitor } from '../worksheet/cell_cache';
 import { createWorksheetRuntime } from '../worksheet/runtime';
 import { browserStorage } from '../worksheet/storage';
@@ -72,6 +72,12 @@ function LoadedWorksheet({
     (request: HistoryRequest) => endpoints.attribute.history(request),
     [endpoints],
   );
+  const worksheetId = worksheet.id;
+  const loadCellDetail = useCallback(
+    (request: Omit<CellDetailRequest, 'worksheetId'>) =>
+      endpoints.attribute.cellDetail({ ...request, worksheetId }),
+    [endpoints, worksheetId],
+  );
   useEffect(() => {
     const monitor = new StalenessMonitor({
       cache: runtime.cache,
@@ -128,6 +134,7 @@ function LoadedWorksheet({
           timeIndex={runtime.timeIndex}
           measures={runtime.measures}
           loadHistory={loadHistory}
+          loadCellDetail={loadCellDetail}
         />
       </FilterStatus>
     </div>

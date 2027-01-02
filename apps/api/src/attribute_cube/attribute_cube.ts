@@ -223,11 +223,8 @@ export class AttributeScenarioCube {
     return this.effective.has(measureId);
   }
 
-  /**
-   * The override bits of a cell (tech spec §8.3): 1 when some leaf in the scope and weeks is
-   * overridden, 3 when every leaf is, 0 when none is or the measure is no override.
-   */
-  public overrideFlags(measureId: string, scope: Scope, weekLo: number, weekHi: number): number {
+  /** How many leaves under a scope and weeks carry an override (D21); 0 for a measure with none. */
+  public overrideCount(measureId: string, scope: Scope, weekLo: number, weekHi: number): number {
     if (!this.effective.has(measureId)) {
       return 0;
     }
@@ -239,6 +236,15 @@ export class AttributeScenarioCube {
         overridden += Number.isNaN(stored[row * weekCount + week] as number) ? 0 : 1;
       }
     }
+    return overridden;
+  }
+
+  /**
+   * The override bits of a cell (tech spec §8.3): 1 when some leaf in the scope and weeks is
+   * overridden, 3 when every leaf is, 0 when none is or the measure is no override.
+   */
+  public overrideFlags(measureId: string, scope: Scope, weekLo: number, weekHi: number): number {
+    const overridden = this.overrideCount(measureId, scope, weekLo, weekHi);
     if (overridden === 0) {
       return 0;
     }
@@ -302,17 +308,23 @@ export class AttributeScenarioCube {
     }
   }
 
-  /**
-   * The hold bits of a cell (D23): 4 when some leaf in the scope and weeks is held, 12 when every
-   * leaf is, 0 when none is.
-   */
-  public holdFlags(measureId: string, scope: Scope, weekLo: number, weekHi: number): number {
+  /** How many leaves under a scope and weeks are held (D23). */
+  public holdCount(measureId: string, scope: Scope, weekLo: number, weekHi: number): number {
     let held = 0;
     for (const row of scope.rows) {
       for (let week = weekLo; week < weekHi; week += 1) {
         held += this.isHeld(measureId, row, week) ? 1 : 0;
       }
     }
+    return held;
+  }
+
+  /**
+   * The hold bits of a cell (D23): 4 when some leaf in the scope and weeks is held, 12 when every
+   * leaf is, 0 when none is.
+   */
+  public holdFlags(measureId: string, scope: Scope, weekLo: number, weekHi: number): number {
+    const held = this.holdCount(measureId, scope, weekLo, weekHi);
     if (held === 0) {
       return 0;
     }

@@ -5,6 +5,7 @@ import { requireAdmin } from './auth/authorization';
 import { AttributeHistoryService } from './attribute_history/history_service';
 import {
   AttributeCellEditService,
+  AttributeCellDetailService,
   AttributeCellQueryService,
   AttributeHoldService,
   DocumentOverrideService,
@@ -148,12 +149,24 @@ export function registerDocumentRoutes(
     log: logEvent,
   });
   const attributeHolds = new AttributeHoldService(scenarios, { log: logEvent });
+  const attributeHistory = new AttributeHistoryService(
+    {
+      document: (scenarioId) =>
+        SCENARIO_ID.test(scenarioId)
+          ? scenarios.read(scenarioId, (view) => attributeStateOf(view.state).document)
+          : Promise.resolve(undefined),
+    },
+    stores.audit,
+    blobs,
+    reasons,
+  );
   void app.register(cellRoutes, {
     prefix: '/api',
     service: new ReplicaCellQueryService(scenarios, options.aggregators),
     ...userOf,
     editService: new ReplicaCellEditService(scenarios, reasons, { ...registry, log: logEvent }),
     holdService: new ReplicaHoldService(scenarios),
+    detailService: new AttributeCellDetailService(scenarios, attributeHistory),
     // Row paths (D28): the same endpoints on a model in the attribute format.
     attributeService: {
       query: (query) => attributeQueries.query(query),
@@ -164,17 +177,7 @@ export function registerDocumentRoutes(
   void app.register(overrideRoutes, {
     prefix: '/api',
     service: new DocumentOverrideService(scenarios, reasons, stores.audit),
-    attributeHistory: new AttributeHistoryService(
-      {
-        document: (scenarioId) =>
-          SCENARIO_ID.test(scenarioId)
-            ? scenarios.read(scenarioId, (view) => attributeStateOf(view.state).document)
-            : Promise.resolve(undefined),
-      },
-      stores.audit,
-      blobs,
-      reasons,
-    ),
+    attributeHistory,
     adminPreHandler: requireAdmin,
   });
   void app.register(adminModelRoutes, {

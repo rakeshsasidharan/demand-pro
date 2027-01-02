@@ -17,6 +17,7 @@ import {
   AttributeCellQueryService,
   AttributeHoldService,
 } from './attribute_cell_services';
+import { AttributeCellDetailService } from './attribute_cell_detail';
 import { cellRoutes } from './cell_routes';
 import type { OverridePort } from './document_override_service';
 import { overrideRoutes } from './override_routes';
@@ -101,11 +102,18 @@ export async function attributeHarness(
   const edits = new AttributeCellEditService(registry, activeReasons, limits);
   const holds = new AttributeHoldService(registry, limits);
   const app = Fastify();
+  const attributeHistory = new AttributeHistoryService(
+    { document: () => Promise.resolve(document) },
+    audit,
+    blobs,
+    { namesByCode: () => Promise.resolve(new Map([['TEST', 'Test reason']])) },
+  );
   await app.register(cellRoutes, {
     prefix: '/api',
     service: { query: notUsed },
     editService: { edit: notUsed },
     holdService: { setHeld: notUsed },
+    detailService: new AttributeCellDetailService(registry, attributeHistory),
     attributeService: {
       query: (query) => queries.query(query),
       edit: (request, user) => edits.edit(request, user),
@@ -116,12 +124,7 @@ export async function attributeHarness(
   await app.register(overrideRoutes, {
     prefix: '/api',
     service: treeOnly,
-    attributeHistory: new AttributeHistoryService(
-      { document: () => Promise.resolve(document) },
-      audit,
-      blobs,
-      { namesByCode: () => Promise.resolve(new Map([['TEST', 'Test reason']])) },
-    ),
+    attributeHistory,
   });
   await app.ready();
   const projected = new Map<string, number>();

@@ -10,6 +10,7 @@ import {
   AttributeWorksheetSchema,
   AttributeWorksheetsResponseSchema,
   type AttributeCellEditRequest,
+  AttributeCellDetailSchema,
   type AttributeCellQuery,
   type AttributeHoldRequest,
   type CreateOverrideReason,
@@ -65,6 +66,15 @@ const GenerateResultSchema = z.object({
 const OverrideReasonsSchema = z.object({ reasons: z.array(OverrideReasonSchema) });
 /** What creating or renaming a reason code answers. */
 const OverrideReasonResultSchema = z.object({ data: OverrideReasonSchema });
+
+/** The cell `GET /cells/detail` is asked about: the history request plus the worksheet. */
+export interface CellDetailRequest {
+  readonly scenarioId: string;
+  readonly worksheetId: string;
+  readonly measureId: string;
+  readonly periodId: string;
+  readonly path: ReadonlyArray<{ readonly attributeId: string; readonly valueId: string }>;
+}
 
 /** The cell `GET /cells/history` is asked about; the row path is sent as JSON (tech spec §8.5). */
 export interface HistoryRequest {
@@ -184,6 +194,21 @@ export function createEndpoints(client: ApiClient) {
       /** `POST /holds` on row paths (§8.5): holds or releases the open leaves under each cell. */
       setHeld: (request: AttributeHoldRequest) =>
         client.postJson('/api/holds', request, HoldResultSchema),
+      /** `GET /cells/detail` (§8.3): the override and hold detail of one hovered or focused cell. */
+      cellDetail: (request: CellDetailRequest, signal?: AbortSignal) => {
+        const params = new URLSearchParams({
+          scenarioId: request.scenarioId,
+          worksheetId: request.worksheetId,
+          measureId: request.measureId,
+          periodId: request.periodId,
+          path: JSON.stringify(request.path),
+        });
+        return client.get(
+          `/api/cells/detail?${params.toString()}`,
+          AttributeCellDetailSchema,
+          signal,
+        );
+      },
       /** `GET /cells/history` for a row path (§8.5): one page of edits, newest first. */
       history: (request: HistoryRequest, signal?: AbortSignal) => {
         const params = new URLSearchParams({

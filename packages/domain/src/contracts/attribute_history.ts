@@ -14,25 +14,28 @@ import { MAX_HISTORY_LIMIT } from './override_reasons';
 /** The most audit rows one history page reads before it answers with a cursor (§8.5). */
 export const HISTORY_SCAN_LIMIT = 500;
 
+/** A row path sent as JSON in a query string (`[]` is the All row). */
+export const CellPathJsonSchema = z
+  .string()
+  .default('[]')
+  .transform((text, ctx) => {
+    try {
+      return CellPathSchema.parse(JSON.parse(text));
+    } catch {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'path must be a JSON array of { attributeId, valueId } steps',
+      });
+      return z.NEVER;
+    }
+  });
+
 export const AttributeHistoryQuerySchema = z.strictObject({
   scenarioId: IdSchema,
   measureId: IdSchema,
   periodId: IdSchema,
   /** The row's path as JSON (`[]` is the All row). */
-  path: z
-    .string()
-    .default('[]')
-    .transform((text, ctx) => {
-      try {
-        return CellPathSchema.parse(JSON.parse(text));
-      } catch {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'path must be a JSON array of { attributeId, valueId } steps',
-        });
-        return z.NEVER;
-      }
-    }),
+  path: CellPathJsonSchema,
   limit: z.coerce.number().int().min(1).max(MAX_HISTORY_LIMIT).default(MAX_HISTORY_LIMIT),
   /** The `next` of the previous page. */
   cursor: z.string().min(1).optional(),
