@@ -31,6 +31,8 @@ export interface CellFetcher {
 export interface CachedCell {
   readonly value: number | null;
   readonly meta: AttributeCellMeta;
+  /** The server's `cellFlags` bits: overridden and held leaves in scope (see `cell_flags.ts`). */
+  readonly flags: number;
 }
 
 interface Entry extends CachedCell {
@@ -296,12 +298,21 @@ export class CellCache {
         query.measureIds.forEach((measureId, measure) => {
           const meta = result.meta[row]?.[measure];
           const cells = result.values[row]?.[measure];
+          const flags = result.cellFlags[row]?.[measure];
           if (meta === undefined || cells === undefined) {
             return;
           }
           query.periodIds.forEach((periodId, period) => {
             this.store(
-              { scenarioId, measureId, periodId, values, value: cells[period] ?? null, meta },
+              {
+                scenarioId,
+                measureId,
+                periodId,
+                values,
+                value: cells[period] ?? null,
+                meta,
+                flags: flags?.[period] ?? 0,
+              },
               cellKey(scenarioId, path, measureId, periodId),
             );
           });

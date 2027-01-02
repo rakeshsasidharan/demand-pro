@@ -97,3 +97,44 @@ export function DeleteWorksheetDialog({
     />
   );
 }
+
+/**
+ * Delete a scenario through `ConfirmDialog` (UI spec §10.10). The default and the baseline
+ * scenario cannot be deleted; the server refuses them and the dialog shows why.
+ */
+export function DeleteScenarioDialog({
+  id,
+  name,
+  open,
+  onOpenChange,
+  returnFocus,
+  onDeleted,
+}: DeleteDialogProps) {
+  const endpoints = useEndpoints();
+  const remove = useAdminMutation(() => endpoints.admin.deleteScenario(id), {
+    onSuccess: () => {
+      onOpenChange(false);
+      toast.success(`Scenario ${name} deleted`);
+      onDeleted?.();
+    },
+  });
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          remove.reset();
+        }
+        onOpenChange(next);
+      }}
+      title={`Delete scenario ${name}?`}
+      description={`The scenario ${name} and its values will no longer be available to anyone. The default and the baseline scenario cannot be deleted. This cannot be undone.`}
+      confirmLabel="Delete scenario"
+      returnFocus={returnFocus}
+      pending={remove.isPending}
+      blocked={blockingData(remove.error).length > 0}
+      alert={<MutationError error={remove.error} />}
+      onConfirm={() => remove.mutate(undefined)}
+    />
+  );
+}

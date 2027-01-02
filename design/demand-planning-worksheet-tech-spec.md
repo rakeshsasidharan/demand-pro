@@ -517,7 +517,7 @@ Admins (D12) manage the model in a **Model Admin** area:
 | Cubes | Create with a dimension set. Manage intersections by CSV import or by generating all combinations of selected main items. |
 | Measures | Create or edit the definition (§4.2), with live validation of the rules |
 | Worksheets | Choose the row attributes and their order, measures, horizon, and default depths |
-| Scenarios | Create, copy from another scenario, archive |
+| Scenarios | Create, copy from another scenario, archive, delete (not the default, not the baseline; #223) |
 
 Every model change runs in three steps (SP §5.3, §13.4):
 
@@ -1098,7 +1098,7 @@ Errors look like `{ error: { code, message, details? } }`.
 | `POST/PATCH/DELETE /admin/cubes[/:id]`, `POST /admin/cubes/:id/intersections:generate` | Cube management |
 | `POST/PATCH/DELETE /admin/measures[/:id]` | Measure management |
 | `POST/PATCH/DELETE /admin/worksheets[/:id]` | Worksheet management |
-| `POST/PATCH /admin/scenarios[/:id]`, `POST /admin/scenarios/:id:copy` | Scenario management |
+| `POST/PATCH/DELETE /admin/scenarios[/:id]`, `POST /admin/scenarios/:id:copy` | Scenario management. `DELETE` (#223) is a model change like the others: every scenario is frozen, the scenario leaves the model document, and the change is logged (`entity scenario`, `action delete`, `{ code, name }`). It answers `409 model_constraint` with blocking kind `default_scenario` (make another scenario the default first) or `baseline_scenario` (the scenario coded `baseline`, the seed scenario of D7, in any letter case). Nothing else in the model references a scenario: worksheets are scenario-independent, and a copy is a complete base, not a link to its source. A browser's stored view state that names the deleted scenario falls back to the default scenario when the worksheet opens. The scenario's log and blobs are kept, unreachable from the model; its id is never issued again. Archiving stays the way to hide a scenario and keep its values |
 | **Later releases** (proposed, §18; not built) | |
 | `GET /admin/imports?limit&cursor` (release 2, D33) | Import jobs newest first with status and per-scenario progress, from the `JOBINDEX` partition (§18.3) |
 | `GET /ws` (WebSocket, release 2, D32) | Live updates and presence. Client messages: `subscribe { scenarioId, worksheetId }`, `ping`. Server messages: `version { scenario, version, epoch, scopes \| "many" }`, `presence { users }`. No cell values (§18.2) |

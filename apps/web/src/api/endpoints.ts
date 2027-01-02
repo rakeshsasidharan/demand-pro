@@ -2,12 +2,18 @@ import {
   AggregatorsResponseSchema,
   AnyModelResponseSchema,
   AttributeCellQueryResultSchema,
+  AttributeHistoryResultSchema,
+  HoldResultSchema,
+  OverrideReasonSchema,
   AttributeIntersectionsResponseSchema,
   AttributeMembersPayloadSchema,
   AttributeWorksheetSchema,
   AttributeWorksheetsResponseSchema,
   type AttributeCellEditRequest,
   type AttributeCellQuery,
+  type AttributeHoldRequest,
+  type CreateOverrideReason,
+  type UpdateOverrideReason,
   CellEditResultSchema,
   HealthResponseSchema,
   MembersResponseSchema,
@@ -54,6 +60,22 @@ const GenerateResultSchema = z.object({
   }),
   modelVersion: z.number().int(),
 });
+
+/** `GET /override-reasons` and `GET /admin/override-reasons`. */
+const OverrideReasonsSchema = z.object({ reasons: z.array(OverrideReasonSchema) });
+/** What creating or renaming a reason code answers. */
+const OverrideReasonResultSchema = z.object({ data: OverrideReasonSchema });
+
+/** The cell `GET /cells/history` is asked about; the row path is sent as JSON (tech spec §8.5). */
+export interface HistoryRequest {
+  readonly scenarioId: string;
+  readonly measureId: string;
+  readonly periodId: string;
+  readonly path: ReadonlyArray<{ readonly attributeId: string; readonly valueId: string }>;
+  /** The `next` of the page before. */
+  readonly cursor?: string | undefined;
+  readonly limit?: number | undefined;
+}
 
 const MutatedSchema = z.object({ data: z.unknown(), modelVersion: z.number().int() });
 
@@ -159,8 +181,54 @@ export function createEndpoints(client: ApiClient) {
       /** `PATCH /cells` on row paths (§8.4): an ordered edit batch, or its dry run. */
       cellsEdit: (request: AttributeCellEditRequest) =>
         client.sendJson('PATCH', '/api/cells', request, CellEditResultSchema),
+      /** `POST /holds` on row paths (§8.5): holds or releases the open leaves under each cell. */
+      setHeld: (request: AttributeHoldRequest) =>
+        client.postJson('/api/holds', request, HoldResultSchema),
+      /** `GET /cells/history` for a row path (§8.5): one page of edits, newest first. */
+      history: (request: HistoryRequest, signal?: AbortSignal) => {
+        const params = new URLSearchParams({
+          scenarioId: request.scenarioId,
+          measureId: request.measureId,
+          periodId: request.periodId,
+          path: JSON.stringify(request.path),
+        });
+        if (request.limit !== undefined) {
+          params.set('limit', String(request.limit));
+        }
+        if (request.cursor !== undefined) {
+          params.set('cursor', request.cursor);
+        }
+        return client.get(
+          `/api/cells/history?${params.toString()}`,
+          AttributeHistoryResultSchema,
+          signal,
+        );
+      },
     },
+    /** `GET /override-reasons` (§8.5): the active reason codes a planner can pick. */
+    overrideReasons: async (signal?: AbortSignal) =>
+      (await client.get('/api/override-reasons', OverrideReasonsSchema, signal)).reasons,
     admin: {
+      /** `GET /admin/override-reasons`: every reason code, active or not, in display order. */
+      overrideReasons: async (signal?: AbortSignal) =>
+        (await client.get('/api/admin/override-reasons', OverrideReasonsSchema, signal)).reasons,
+      createOverrideReason: (body: CreateOverrideReason) =>
+        client.postJson('/api/admin/override-reasons', body, OverrideReasonResultSchema),
+      /** Rename, reorder (`sortOrder`), deactivate or activate a reason code. */
+      updateOverrideReason: (id: string, body: UpdateOverrideReason) =>
+        client.sendJson(
+          'PATCH',
+          `/api/admin/override-reasons/${encodeURIComponent(id)}`,
+          body,
+          OverrideReasonResultSchema,
+        ),
+      deleteScenario: (id: string) =>
+        client.sendJson(
+          'DELETE',
+          `/api/admin/scenarios/${encodeURIComponent(id)}`,
+          undefined,
+          MutatedSchema,
+        ),
       deleteWorksheet: (id: string) =>
         client.sendJson(
           'DELETE',

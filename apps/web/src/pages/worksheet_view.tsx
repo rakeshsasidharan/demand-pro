@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button';
 import { describeError, ErrorPage } from '../components/error_page';
 import { NotConverted } from '../components/not_converted';
 import { PageSkeleton } from '../components/page_skeleton';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useEndpoints } from '../api/api_context';
+import type { HistoryRequest } from '../api/endpoints';
 import { StalenessMonitor } from '../worksheet/cell_cache';
 import { createWorksheetRuntime } from '../worksheet/runtime';
 import { browserStorage } from '../worksheet/storage';
@@ -59,9 +60,17 @@ function LoadedWorksheet({
       ...data,
       fetcher: { cellsQuery: endpoints.attribute.cellsQuery, versions: endpoints.versions },
       storage: browserStorage(),
-      editApi: { cellsEdit: endpoints.attribute.cellsEdit },
+      editApi: {
+        cellsEdit: endpoints.attribute.cellsEdit,
+        setHeld: endpoints.attribute.setHeld,
+        overrideReasons: () => endpoints.overrideReasons(),
+      },
       onCellError: setCellError,
     }),
+  );
+  const loadHistory = useCallback(
+    (request: HistoryRequest) => endpoints.attribute.history(request),
+    [endpoints],
   );
   useEffect(() => {
     const monitor = new StalenessMonitor({
@@ -118,6 +127,7 @@ function LoadedWorksheet({
           dimensionNames={runtime.dimensionNames}
           timeIndex={runtime.timeIndex}
           measures={runtime.measures}
+          loadHistory={loadHistory}
         />
       </FilterStatus>
     </div>

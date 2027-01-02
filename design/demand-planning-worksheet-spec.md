@@ -419,6 +419,10 @@ behaviour and the UI.
 The data model should allow a scenario/version dimension even if the
 first release exposes only one scenario.
 
+An administrator can delete a scenario that is neither the default scenario nor
+the baseline scenario. Deleting is permanent; archiving hides a scenario and
+keeps its values.
+
 Examples: - Baseline - Working Forecast - Approved Plan
 
 Do not bake scenario identity into product or period identifiers.

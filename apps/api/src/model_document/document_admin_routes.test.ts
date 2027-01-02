@@ -249,4 +249,34 @@ describe('admin routes over the model document', () => {
     const archived = await call('PATCH', `/api/admin/scenarios/${id}`, { status: 'archived' });
     expect(archived.status).toBe(409);
   });
+
+  it('deletes a scenario that is neither the default nor the baseline (#223)', async () => {
+    const created = await call('POST', '/api/admin/scenarios', { code: 'UPSIDE', name: 'Upside' });
+    const id = created.body.data?.id as string;
+    const version = created.body.modelVersion as number;
+    const deleted = await call('DELETE', `/api/admin/scenarios/${id}`);
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.modelVersion).toBe(version + 1);
+    const again = await call('DELETE', `/api/admin/scenarios/${id}`);
+    expect(again.status).toBe(404);
+  });
+
+  it('refuses to delete the default scenario with model_constraint (#223)', async () => {
+    const refused = await call('DELETE', `/api/admin/scenarios/${h.scenarioId}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error?.code).toBe('model_constraint');
+    expect(refused.body.error?.details).toMatchObject({
+      blocking: [{ kind: 'default_scenario', id: h.scenarioId }],
+    });
+  });
+
+  it('refuses to delete the baseline scenario when it is not the default (#223)', async () => {
+    const created = await call('POST', '/api/admin/scenarios', { code: 'baseline', name: 'Base' });
+    const id = created.body.data?.id as string;
+    const refused = await call('DELETE', `/api/admin/scenarios/${id}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error?.details).toMatchObject({
+      blocking: [{ kind: 'baseline_scenario', id }],
+    });
+  });
 });

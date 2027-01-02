@@ -4,10 +4,18 @@ import type {
   HistoryShare,
   NumberFormat,
 } from '@demandpro/domain';
+import { History } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty';
 import {
   Sheet,
   SheetContent,
@@ -31,6 +39,8 @@ export interface CellHistorySheetProps {
    */
   loadPage(cursor: string | undefined): Promise<AttributeHistoryResult>;
   readonly locale?: string;
+  /** Where focus goes when the sheet closes: the cell it was opened from (it has no trigger). */
+  readonly returnFocus?: HTMLElement | null;
 }
 
 const METHOD_LABELS: Record<AttributeHistoryEntry['method'], string> = {
@@ -209,9 +219,15 @@ function HistoryBody({
         </div>
       ) : null}
       {load.state === 'ready' && entries.length === 0 && next === undefined ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          No edits changed this cell yet. A new edit can take a second to appear.
-        </p>
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <History aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>No edits changed this cell yet</EmptyTitle>
+            <EmptyDescription>A new edit can take a second to appear.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : null}
       {load.state === 'failed' ? (
         <Alert variant="destructive" className="mt-3">
@@ -255,10 +271,20 @@ export function CellHistorySheet({
   numberFormat,
   loadPage,
   locale = DEFAULT_LOCALE,
+  returnFocus,
 }: CellHistorySheetProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full sm:max-w-[480px]">
+      <SheetContent
+        side="right"
+        className="w-full sm:max-w-120"
+        onCloseAutoFocus={(event) => {
+          if (returnFocus?.isConnected === true) {
+            event.preventDefault();
+            returnFocus.focus();
+          }
+        }}
+      >
         <SheetHeader>
           <SheetTitle>History</SheetTitle>
           <SheetDescription>{cellLabel}</SheetDescription>

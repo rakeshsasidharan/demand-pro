@@ -8,6 +8,7 @@ import { WorksheetFormPage } from './admin/worksheet_form_page';
 import { WorksheetsAdminPage } from './admin/worksheets_page';
 import { MeasureFormPage } from './admin/measure_form_page';
 import { MeasuresPage } from './admin/measures_page';
+import { ReasonCodesPage } from './admin/reason_codes_page';
 import { ScenariosPage } from './admin/scenarios_page';
 import { TimePage } from './admin/time_page';
 import { AdminGuard } from './components/admin_guard';
@@ -34,6 +35,7 @@ export function AppRoutes() {
           <Route path="worksheets/new" element={<WorksheetFormPage />} />
           <Route path="worksheets/:worksheetId" element={<WorksheetFormPage />} />
           <Route path="scenarios" element={<ScenariosPage />} />
+          <Route path="reason-codes" element={<ReasonCodesPage />} />
           <Route path="time" element={<TimePage />} />
           <Route path="dimensions" element={<DimensionsPage />} />
           <Route path="dimensions/:dimensionId" element={<DimensionDetailPage />} />

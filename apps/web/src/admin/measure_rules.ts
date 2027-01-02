@@ -55,6 +55,10 @@ export interface MeasureDraft {
   customAggregator: string;
   editable: boolean;
   spreadFallback: SpreadFallback;
+  /** The read-only baseline measure this one overrides (D21); empty for a measure that is none. */
+  baselineMeasureId: string;
+  /** The percentage from which an edit needs a reason (D22); empty for never. */
+  reasonThreshold: string;
   min: string;
   max: string;
   integer: boolean;
@@ -128,6 +132,8 @@ export function emptyDraft(cubeId: string): MeasureDraft {
     customAggregator: '',
     editable: true,
     spreadFallback: 'equal',
+    baselineMeasureId: '',
+    reasonThreshold: '',
     min: '',
     max: '',
     integer: false,
@@ -153,6 +159,11 @@ export function draftFromMeasure(measure: AttributeMeasure): MeasureDraft {
     customAggregator: aggregation.customAggregator ?? '',
     editable: measure.editable,
     spreadFallback: measure.spreadFallback,
+    baselineMeasureId: measure.override?.baselineMeasureId ?? '',
+    reasonThreshold:
+      measure.override?.reasonRequiredAbovePct === undefined
+        ? ''
+        : String(measure.override.reasonRequiredAbovePct),
     min: validation?.min === undefined ? '' : String(validation.min),
     max: validation?.max === undefined ? '' : String(validation.max),
     integer: validation?.integer ?? false,
@@ -208,6 +219,16 @@ export function draftToPayload(draft: MeasureDraft): unknown {
     },
     editable: draft.editable,
     spreadFallback: draft.spreadFallback,
+    ...(draft.baselineMeasureId === ''
+      ? {}
+      : {
+          override: {
+            baselineMeasureId: draft.baselineMeasureId,
+            ...(toNumber(draft.reasonThreshold) === undefined
+              ? {}
+              : { reasonRequiredAbovePct: toNumber(draft.reasonThreshold) }),
+          },
+        }),
     validation,
     numberFormat: {
       decimals: draft.decimals.trim() === '' ? Number.NaN : Number(draft.decimals),

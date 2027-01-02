@@ -54,6 +54,13 @@ async function choose(user: ReturnType<typeof userEvent.setup>, label: string, o
 }
 
 describe('WorksheetToolbar', () => {
+  it('has the cell legend next to the keyboard shortcuts', () => {
+    mount(setup());
+    const toolbar = screen.getByRole('toolbar', { name: 'Worksheet view' });
+    expect(within(toolbar).getByRole('button', { name: 'Cell legend' })).toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+  });
+
   it('shows the row depth and the time depth, and no slicer', () => {
     mount(setup());
     expect(screen.getByRole('toolbar', { name: 'Worksheet view' })).toBeInTheDocument();

@@ -234,6 +234,51 @@ describe('measure form', () => {
     expect(await screen.findByRole('heading', { name: 'Measures' })).toBeInTheDocument();
   });
 
+  it('makes a measure an override of a read-only baseline, with a reason threshold (D21, D22)', async () => {
+    const user = userEvent.setup();
+    const baseline = {
+      ...UNITS,
+      id: '71',
+      code: 'STAT',
+      name: 'Statistical forecast',
+      editable: false,
+    };
+    const already = {
+      ...UNITS,
+      id: '72',
+      code: 'OTHER',
+      name: 'Other override',
+      override: { baselineMeasureId: '71' },
+    };
+    const { calls } = renderApp({
+      route: '/admin/measures/new',
+      routes: {
+        ...READS,
+        'GET /api/model': model({ measures: [UNITS, baseline, already] }),
+        'POST /api/admin/measures': json({ data: { id: '73' }, modelVersion: 5 }, 201),
+      },
+    });
+    await user.type(await screen.findByLabelText('Measure code'), 'CONS');
+    await user.type(screen.getByLabelText('Measure name'), 'Consensus forecast');
+    // No threshold until a baseline is chosen; only a read-only measure that overrides nothing
+    // can be one.
+    expect(screen.queryByLabelText('Reason required from (%)')).not.toBeInTheDocument();
+    const select = screen.getByLabelText('Baseline measure');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['None: not an override', 'Statistical forecast']);
+    await user.selectOptions(select, '71');
+    await user.type(screen.getByLabelText('Reason required from (%)'), '10');
+    await user.click(screen.getByRole('button', { name: 'Save measure' }));
+    await waitFor(() => expect(called(calls, 'POST /api/admin/measures')).toBe(true));
+    expect(bodyOf(calls, 'POST /api/admin/measures')).toMatchObject({
+      code: 'CONS',
+      override: { baselineMeasureId: '71', reasonRequiredAbovePct: 10 },
+    });
+  });
+
   it('keeps Save disabled and explains every problem', async () => {
     renderApp({ route: '/admin/measures/new', routes: READS });
     expect(await screen.findByRole('button', { name: 'Save measure' })).toBeDisabled();
@@ -465,7 +510,7 @@ describe('measure form', () => {
     await screen.findByLabelText('Measure code');
     expect(
       screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent),
-    ).toEqual(['General', 'Aggregation', 'Editing', 'Validation', 'Number format']);
+    ).toEqual(['General', 'Aggregation', 'Editing', 'Overrides', 'Validation', 'Number format']);
   });
 
   it('says Unsaved changes in the footer once the form is edited, and Cancel leaves', async () => {

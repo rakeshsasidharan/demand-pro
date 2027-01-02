@@ -52,6 +52,7 @@ const LOADED: GridCell = {
   locked: false,
   rejection: undefined,
   pending: false,
+  flags: 0,
 };
 
 /** The grid wired to a real controller and interaction store, as the grid view wires it. */

@@ -1,4 +1,9 @@
-import type { AttributeNotEditableReason, NumberFormat, PathStep } from '@demandpro/domain';
+import type {
+  AttributeHistoryResult,
+  AttributeNotEditableReason,
+  NumberFormat,
+  PathStep,
+} from '@demandpro/domain';
 import type {
   AttributeDimensionIndex,
   DimensionIndex,
@@ -7,7 +12,11 @@ import type {
 } from '@demandpro/hierarchy';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { DEFAULT_LOCALE, formatMeasureValue, userLocale } from '../../format/number_format';
-import type { CachedCell, CellCache } from '../cell_cache';
+import type { HistoryRequest } from '../../api/endpoints';
+import { CellHistorySheet } from '../../components/cell_history_sheet';
+import { ConfirmDialog } from '../../components/confirm_dialog';
+import { canonicalPath, type CachedCell, type CellCache } from '../cell_cache';
+import type { CellMenuAction, GridMenu } from '../cell_menu';
 import { TREE_COLUMN_KEY, type CellAddress, type InteractionStore } from '../interaction_store';
 import type { AttributeWorksheetController } from '../attribute_worksheet_controller';
 import {
@@ -60,6 +69,11 @@ const NO_SESSION: EditSessionState = {
   confirmation: undefined,
   draftError: undefined,
   confirmAggregates: true,
+  reasonPrompt: undefined,
+  reasons: undefined,
+  reasonsError: undefined,
+  lastReason: undefined,
+  clearConfirmation: undefined,
 };
 const NO_SUBSCRIPTION = () => () => undefined;
 
@@ -87,6 +101,28 @@ export interface WorksheetGridViewProps {
   readonly measures: ReadonlyMap<string, GridMeasure>;
   /** The locale of the numbers; defaults to the browser's. */
   readonly locale?: string;
+  /** One page of `GET /cells/history`; without it the menu's "Show history…" has nothing to open. */
+  readonly loadHistory?: ((request: HistoryRequest) => Promise<AttributeHistoryResult>) | undefined;
+}
+
+/** The menu of a grid without an editor: nothing can be changed. */
+const READ_ONLY_MENU = {
+  editable: false,
+  clearOverride: 'hidden',
+  canHold: false,
+  canRelease: false,
+} as const;
+
+/** The cell whose history the sheet shows. */
+interface HistoryTarget {
+  readonly scenarioId: string;
+  readonly measureId: string;
+  readonly periodId: string;
+  readonly path: readonly PathStep[];
+  readonly label: string;
+  readonly numberFormat: NumberFormat;
+  /** The cell's element, which gets the keyboard back when the sheet closes. */
+  readonly origin: HTMLElement | null;
 }
 
 /**
@@ -104,6 +140,7 @@ export function WorksheetGridView({
   timeIndex,
   measures,
   locale: localeProp,
+  loadHistory,
 }: WorksheetGridViewProps) {
   // The browser's locale is resolved once per mounted view: `userLocale` asks Intl which
   // locales it supports, which is too slow to repeat on every scroll frame (#127).
@@ -234,6 +271,7 @@ export function WorksheetGridView({
           locked,
           rejection: rejection?.message,
           pending: pending !== undefined,
+          flags: cached?.flags ?? 0,
         };
       }
       if (cached === undefined) {
@@ -249,6 +287,7 @@ export function WorksheetGridView({
         locked,
         rejection: undefined,
         pending: false,
+        flags: cached.flags,
       }));
     };
   }, [
@@ -284,8 +323,30 @@ export function WorksheetGridView({
         : formatMeasureValue(value, measure.numberFormat, locale);
     };
     let notice: GridNotice | undefined;
-    const { confirmation } = session;
-    if (confirmation !== undefined) {
+    const { confirmation, reasonPrompt } = session;
+    if (reasonPrompt !== undefined) {
+      const paste = reasonPrompt.paste;
+      notice = {
+        kind: 'reason',
+        cell: reasonPrompt.cell,
+        title:
+          paste === undefined
+            ? 'Reason for this change'
+            : `Reason for ${plural(paste.count, 'pasted edit')}`,
+        message:
+          reasonPrompt.message ??
+          (paste === undefined
+            ? undefined
+            : 'It applies to every pasted edit that needs a reason.'),
+        required: reasonPrompt.required,
+        confirmLabel: paste === undefined ? 'Save edit' : 'Paste with reason',
+        reasons: session.reasons,
+        loadError: session.reasonsError,
+        initialCode: session.lastReason?.reasonCode,
+        onConfirm: (answer) => editor.answerReason(answer),
+        onCancel: () => editor.cancelReason(),
+      };
+    } else if (confirmation !== undefined) {
       notice = {
         kind: 'confirm',
         cell: confirmation.cell,
@@ -390,6 +451,108 @@ export function WorksheetGridView({
     [editor, interaction],
   );
 
+  // The cell whose history is open, and the element that gets the keyboard back from the
+  // confirmation of a clear.
+  const [history, setHistory] = useState<HistoryTarget | undefined>(undefined);
+  const [clearFocus, setClearFocus] = useState<HTMLElement | null>(null);
+
+  const openHistory = useCallback(
+    (cell: CellAddress, origin: HTMLElement | null) => {
+      const row = model.rows.find((candidate) => candidate.key === cell.rowKey);
+      const column = model.columns.find((candidate) => candidate.key === cell.columnKey);
+      const measure = row?.kind === 'measure' ? measures.get(row.measureId) : undefined;
+      if (row?.kind !== 'measure' || column === undefined || measure === undefined) {
+        return;
+      }
+      if (scenarioId === undefined) {
+        return;
+      }
+      setHistory({
+        scenarioId,
+        measureId: row.measureId,
+        periodId: column.periodId,
+        path: canonicalPath(row.path),
+        label: `${labels.pathName(row.path)}, ${labels.periodName(column)} · ${measure.name}`,
+        numberFormat: measure.numberFormat,
+        origin,
+      });
+    },
+    [model.rows, model.columns, measures, scenarioId, labels],
+  );
+
+  const menu = useMemo<GridMenu>(
+    () => ({
+      stateAt: (cell) => editor?.menuState(cell) ?? READ_ONLY_MENU,
+      onAction: (action: CellMenuAction, cell, origin) => {
+        switch (action) {
+          case 'edit_with_reason':
+            editor?.beginWithReason(cell);
+            break;
+          case 'clear_override':
+            setClearFocus(origin);
+            void editor?.beginClear(cell);
+            break;
+          case 'hold':
+          case 'release_hold': {
+            const held = action === 'hold';
+            void editor?.setHeld(cell, held).then((outcome) => {
+              if (!outcome.ok) {
+                toast.error(outcome.message);
+              } else if (outcome.leafCount === 0) {
+                toast.info('No open cells to change: closed periods cannot be held or released.');
+              } else {
+                toast.success(
+                  `${held ? 'Held' : 'Released'} ${plural(outcome.leafCount, 'cell')}${
+                    held ? '. Spreads keep their values.' : ''
+                  }`,
+                );
+              }
+            });
+            break;
+          }
+          case 'history':
+            openHistory(cell, origin);
+            break;
+          case 'copy': {
+            const text = editor?.copy(interaction.getState().selection);
+            if (text === undefined) {
+              toast.info('There is nothing to copy.');
+            } else {
+              void navigator.clipboard.writeText(text).then(
+                () => toast.success('Copied'),
+                () => toast.error('The browser blocked copying. Press Ctrl+C on the cell instead.'),
+              );
+            }
+            break;
+          }
+          case 'paste':
+            void navigator.clipboard.readText().then(
+              (text) => onPaste(cell, text),
+              () => toast.error('The browser blocked pasting. Press Ctrl+V on the cell instead.'),
+            );
+            break;
+        }
+      },
+    }),
+    [editor, interaction, onPaste, openHistory],
+  );
+
+  const historyPage = useMemo(
+    () =>
+      history === undefined || loadHistory === undefined
+        ? undefined
+        : (cursor: string | undefined) =>
+            loadHistory({
+              scenarioId: history.scenarioId,
+              measureId: history.measureId,
+              periodId: history.periodId,
+              path: history.path,
+              cursor,
+            }),
+    [history, loadHistory],
+  );
+  const clearing = session.clearConfirmation;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1">
@@ -413,8 +576,52 @@ export function WorksheetGridView({
           onCommand={(command, pageSize) => controller.runGridCommand(command, pageSize)}
           editing={editing}
           closedPeriodIds={closedPeriodIds}
+          menu={menu}
         />
       </div>
+      {history === undefined || historyPage === undefined ? null : (
+        <CellHistorySheet
+          open
+          onOpenChange={(open) => (open ? undefined : setHistory(undefined))}
+          cellLabel={history.label}
+          numberFormat={history.numberFormat}
+          loadPage={historyPage}
+          locale={locale}
+          returnFocus={history.origin}
+        />
+      )}
+      {clearing === undefined || editor === undefined ? null : (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => (open ? undefined : editor.declineClear())}
+          title={
+            clearing.aggregate
+              ? `Clear overrides on ${plural(clearing.leafCount, 'leaf cell')}?`
+              : 'Clear override on this cell?'
+          }
+          description={
+            clearing.aggregate
+              ? `Every override below this cell is removed and the baseline shows again.${
+                  clearing.heldCount === 0
+                    ? ''
+                    : ` ${plural(clearing.heldCount, 'held cell')} keep${
+                        clearing.heldCount === 1 ? 's' : ''
+                      } ${clearing.heldCount === 1 ? 'its' : 'their'} override.`
+                } This cannot be undone.`
+              : 'The override is removed and the baseline shows again. This cannot be undone.'
+          }
+          confirmLabel={clearing.aggregate ? 'Clear overrides' : 'Clear override'}
+          pending={clearing.pending}
+          returnFocus={clearFocus}
+          onConfirm={() =>
+            void editor.confirmClear().then((summary) => {
+              if (summary.cleared > 0) {
+                toast.success(`Cleared overrides on ${plural(summary.cleared, 'cell')}`);
+              }
+            })
+          }
+        />
+      )}
       <WorksheetStatusBar
         rowCount={measureRowCount}
         stats={stats}
