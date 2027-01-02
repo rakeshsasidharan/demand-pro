@@ -960,40 +960,47 @@ default and request confirmation where necessary.
 
 **Needs product-owner review.** Each item has a proposed default, used in
 the definition in §17. None is a decision until the product owner confirms
-it or gives another answer. Item 5 above is answered for v1 by D5 and is
-revisited for release 2 in items 15–16.
+it or gives another answer. Item 5 above is answered by D5. Collapsing measure
+rows was considered for release 2 (items 15–16) and withdrawn.
 
 *Release 2*
 
 11. **Live editing, presence (§17.3.1):** Should presence show only who has
     the worksheet open (proposed), or also which cell each person is editing?
+    **Answered 2027-01-01:** Presence shows who has the worksheet open, not which cell each person is editing.
 12. **Live editing, visibility:** May every planner see the names of the
     others on the worksheet (proposed), or only admins?
+    **Answered 2027-01-01:** Every planner sees the names of the others.
 13. **Live editing, conflicts:** Confirm that the first saved edit wins and
     the second is a conflict shown to its author (proposed, D9), with no
     merging and no automatic overwrite.
+    **Answered 2027-01-01:** **Last write wins.** An edit applies in the order the server receives it, even when the author's screen was out of date. History shows every edit with each cell's previous value. There is no note after saving and no conflict reply. Idempotency keys (#285, #298) ship first; the expected-value check is removed by #300.
 14. **Imports page (§17.3.2):** How long must import jobs and their reports
     stay visible? Should an admin be able to cancel a running job or re-run
     a failed one from the page? Proposed: all jobs stay listed, no cancel,
     and a re-run is a new upload.
-15. **Collapsible measure rows (§17.3.4):** What should a collapsed row
-    member show? Proposed: the worksheet's first measure in its own row.
-    The alternative is no values at all.
-16. **Collapsible measure rows:** Is the collapsed state personal and saved in
-    the browser (proposed, D8), or should an admin set a default per worksheet?
+    **Answered 2027-01-01:** Jobs stay listed for ever. An admin can cancel a running job, and cancelling undoes what the job already landed, but only in cells nobody has edited since. Cells edited since are kept and listed in the report. A failed job is re-run from the page. The full list of issues is kept as a file, and the job shows the first 200.
+15. **Collapsible measure rows: withdrawn.** The product owner does not want
+    this feature (2027-01-01). Items 15 and 16 are kept so later numbers stay valid.
+16. **Collapsible measure rows: withdrawn.** See item 15.
 17. **Conditional formatting (§17.3.5):** Are rules against constants enough
     (proposed), or are rules against another measure, a baseline or a
     percentage change needed? Should a threshold apply at aggregate levels,
     where values are larger, or only to leaf cells?
+    **Answered 2027-01-01:** Rules are defined by a **formula** that switches the style on or off (so they can compare with a baseline, another measure or a percentage change). Each rule chooses its level: leaf cells, totals or both. This moves conditional formatting to release 3, after formulas (D39).
 18. **Conditional formatting:** Is a fixed set of semantic styles enough
     (proposed), or must admins pick any colour?
+    **Answered 2027-01-01:** A fixed set of named styles (good, warning, bad, info, muted). No free colours.
 19. **Measures without time (§17.3.6):** Show the value in every period cell,
     muted (proposed, as D15), or in one fixed column beside the time columns?
+    **Answered 2027-01-01:** Moved to a later release. More specification is required. The owner wants the general feature: a measure is defined over any combination of attributes (its domain), and the user defines how it aggregates over the attributes outside its domain. A measure without time is one case of it.
 20. **Measures without time:** Are their values independent of closed periods
     (proposed)? Should an import of them need a scenario only, with no week?
+    **Answered 2027-01-01:** A value with no period is not locked by closed periods. Deferred with question 19.
 21. **Charts (§17.3.7):** Are line and column charts enough? For selections
     with several units, is one chart per unit acceptable (proposed)? Is saving,
     sharing or exporting a chart needed in a later release?
+    **Answered 2027-01-01:** Line and column charts only. A selection with two units uses two y-axes (left and right); three or more units are refused with a message. Columns of different time levels: only the most detailed level is plotted, with a note saying what was left out. Saving and sharing charts moves to a later release.
 
 *Release 3*
 
@@ -1107,13 +1114,13 @@ Each feature is defined in four steps:
 
 | Feature | Source | Today | Defined | Design | Build issues |
 |---|---|---|---|---|---|
-| **Live editing together:** other users' edits appear without a reload, presence, and how conflicts are shown | §3 | Each edit saves at once. The client polls every 60 s and on focus. A stale edit is rejected as a conflict (TS D9, §10.3). | §17.3.1 | TS D32, §18.2; UI §12.1 | #280, #281, #282 |
+| **Live editing together:** other users' edits appear without a reload, presence, and how conflicts are shown | §3 | Each edit saves at once. The client polls every 60 s and on focus. A stale edit is rejected as a conflict (TS D9, §10.3); last write wins replaces this (#300). | §17.3.1 | TS D32, §18.2; UI §12.1 | #280, #281, #282 |
 | **Admin › Imports page** (`/admin/imports`) | UI spec §3.1, §3.3 | The import API exists (#40). The route is listed, but the page had no layout and no issue. | §17.3.2 | TS D33, §18.3; UI §10.10 | #283, #284 |
 | **Server-read idempotency keys** on `PATCH /cells` and `POST /holds` | TS D26 (5), §6.4 | The API accepts the keys, but the HTTP layer does not read them. | §17.3.3 | TS D34, §18.4 | #285, #286 |
-| **Collapsible measure rows** under each row member | §15 (5), TS D5 | Measures are always visible in v1. | §17.3.4 | TS D35, §18.5; UI §12.2 | #287 |
-| **Conditional formatting** by measure | §6.3 | Not designed. | §17.3.5 | TS D36, §18.6; UI §12.3 | #288, #289 |
-| **Measures without a time dimension**, and how they show when columns are time | TS D14 | Every measure includes time. | §17.3.6 | TS D37, §18.7; UI §12.4 | #290, #291 |
-| **Charts** for a worksheet selection, smaller than a BI suite | §3 | Not designed. The theme already has chart tokens (UI spec §2). | §17.3.7 | TS D38, §18.8; UI §12.5 | #292 |
+| ~~Collapsible measure rows~~ under each row member | §15 (5), TS D5 | Withdrawn by the product owner (2027-01-01). Measures stay visible. | none | TS D35 (withdrawn) | #287 (closed) |
+| **Conditional formatting** by measure. **Moved to release 3**, after formulas (§17.2) | §6.3 | Not designed. | §17.3.5 | TS D36, §18.6; UI §12.3 | #288, #289 |
+| **Measures without a time dimension**. **Moved to a later release; more specification is required** (§17.2) | TS D14 | Every measure includes time. | §17.3.6 | TS D37, §18.7; UI §12.4 | #290, #291 |
+| **Charts** for a worksheet selection, smaller than a BI suite (view only; saving and sharing is in §17.2) | §3 | Not designed. The theme already has chart tokens (UI spec §2). | §17.3.7 | TS D38, §18.8; UI §12.5 | #292 |
 
 ### 17.2 Release 3
 
@@ -1127,6 +1134,9 @@ owner has answered their questions.
 | **Statistical forecasting:** generating a baseline measure | §3 | Baselines are imported (TS D21). | §17.4.2 | TS D40, §18.10; UI §12.7 |
 | **Drag-and-drop pivot:** moving dimensions between rows, columns and slicers per view | §3, TS D10 | Admins fix the rows per worksheet (D28). Columns are always time. | §17.4.3 | TS D41, §18.11; UI §12.8 |
 | **Split-week allocation** across months as an explicit calendar policy | §5.3, TS D3 | A week belongs wholly to one month. | §17.4.4 | TS D42, §18.12; UI §12.9 |
+| **Conditional formatting** by a formula (moved from release 2, answers 17–18) | §6.3 | Not designed. | §17.3.5 | TS D36, §18.6; UI §12.3 |
+| **General measure domains:** a measure is defined over any combination of attributes, and aggregates over the others by a rule the user sets. Measures without time are one case. **More specification is required** (moved from release 2, answers 19–20) | TS D14 | Every measure includes time. | §17.3.6 | TS D37, §18.7 |
+| **Saved and shared charts** per worksheet (moved from release 2, answer 21) | §3 | Charts are view only (§17.3.7). | §17.3.7 | TS D38, §18.8. **More specification is required** |
 | **Separate AWS accounts** per environment | TS D18, §17 | Dev and prod share one account, split by prefix and IAM. | §17.4.5 | TS D43, §18.13 |
 | **Reattribution:** record a change of a main item's attribute value with a **changeover date** | #225 | A changed attribute value applies to all weeks at once, and history shows today's value (#225). | §17.4.6 | TS D44, §18.14; UI §12.10 |
 
@@ -1148,14 +1158,15 @@ says otherwise.
 - **Users.** Planners and admins with the same worksheet and scenario open.
 - **Behaviour.** A cell another user changed updates within a few seconds
   without a reload, with a brief highlight and "Changed by <user>" in its
-  tooltip. The top bar shows who else has the worksheet open. If a user is
+  tooltip. The top bar shows who has the worksheet open, by name, to every planner (answers 11 and 12). It does not show which cell anyone is editing. If a user is
   editing a cell when someone else changes it, the draft is kept, the new
-  value and its author are shown in the editor, and saving follows the
-  existing expected-value rule: the edit is rejected as a conflict and shows
-  the current value with Retry. If the live connection is lost, the worksheet
+  value and its author are shown in the editor, and saving applies the
+  draft (last write wins, question 13). If the live connection is lost, the worksheet
   falls back to polling and says so.
-- **Rules.** No merging or last-write-wins: the first saved edit wins and the
-  second is a conflict (D9). Presence is shown for the same worksheet and
+- **Rules.** No merging. **Last write wins** (question 13, decided 2027-01-01): an
+  edit applies in the order the server receives it, even when the author's
+  screen was out of date, and history shows every edit with each cell's
+  previous value. There is no conflict reply and no Retry. Presence is shown for the same worksheet and
   scenario only. Live updates never change who may see or edit a value (D12).
   Presence and connection data are not kept after the session.
 - **Edge cases.** Two users edit the same cell at once; a model change or a
@@ -1163,8 +1174,9 @@ says otherwise.
   laptop wakes from sleep; a very large spread by another user (the client
   refetches the scenario instead of listing cells); three or more users.
 - **Acceptance criteria.** Another user's edit appears in under 3 s at p95.
-  An edit in progress is never overwritten. Conflicts show the other user's
-  value and name. Presence lists exactly the users on the worksheet and
+  An edit in progress is never overwritten by a push: its draft stays, and the
+  editor shows the other user's value and name. Saving applies the draft, and
+  history shows both edits. Presence lists exactly the users on the worksheet and
   scenario. With the connection down, updates still arrive within 60 s. The
   idle cost does not rise (TS §18.2).
 - **Open questions.** §15 items 11–13.
@@ -1178,12 +1190,18 @@ says otherwise.
   status, per-scenario progress, who and when). An admin starts an import by
   choosing a type (and a dimension for main items) and a file, watches it run
   and opens the report: counts and every issue with file row, column and
-  message, which can be downloaded as CSV.
+  message, which can be downloaded as CSV. The page shows the first 200 issues;
+  the CSV holds all of them, read from a report file stored with the job. Jobs stay
+  listed for ever. An admin can **cancel** a running job: the running scenario's
+  import is stopped and what the job already landed is **undone**, but only in cells
+  nobody has edited since (they keep their value and are listed in the report). An
+  admin can **re-run** a failed job from the page.
 - **Rules.** Admin only (D12). The page uses the existing import rules
   unchanged (§11, TS §5): validation first, nothing written when a row is
   invalid, atomic per scenario, resumable. It adds no new import type.
 - **Edge cases.** A job that is resumed after a crash; a report with more than
-  200 issues (shown as truncated); two admins upload at once; a job for a
+  200 issues (first 200 on the page, all in the CSV); a cancel while a scenario is
+  merging; cells edited after the import when the undo runs; two admins upload at once; a job for a
   dimension that was deleted; a closed-period import (allowed, D13).
 - **Acceptance criteria.** An admin can upload, follow and read a report
   without using the API directly. Planners cannot open the page. Job status
@@ -1193,15 +1211,16 @@ says otherwise.
 #### 17.3.3 Server-read idempotency keys
 
 - **Problem.** If the reply to an edit is lost, the client retries. The retry
-  may turn into a conflict against its own first attempt or repeat a hold
-  action. Users see a false error after a saved edit.
+  may repeat a hold action or, once last write wins (#300) is built, apply the
+  same edit twice and add a second history row. Until then it turns into a
+  conflict against its own first attempt and the user sees a false error.
 - **Users.** Every planner, indirectly. No visible control.
 - **Behaviour.** A retry of the same batch returns the original result and
   changes nothing twice.
 - **Rules.** The key identifies one batch for one user. The same key with a
   different request is refused. A key is honoured while its commit is still in
-  the log; after that a retry is a new request, and the expected-value check
-  still protects the data. Keys never widen access.
+  the log; after that a retry is a new request and applies again (the same absolute value, with a
+  second history row). Keys never widen access.
 - **Edge cases.** The reply is lost and the user edits the same cell again; the
   duplicate is in flight; the key is reused after compaction; a batch where
   every edit was rejected (nothing to replay).
@@ -1210,28 +1229,18 @@ says otherwise.
   A hold sent twice is the same as once.
 - **Open questions.** None. This is technical, and changes no business rule.
 
-#### 17.3.4 Collapsible measure rows
+#### 17.3.4 Collapsible measure rows: withdrawn
 
-- **Problem.** With many measures, the measure rows under each row member take
-  most of the screen. D5 decided they are always visible in v1.
-- **Users.** Planners.
-- **Behaviour.** A planner collapses the measure rows of one row member with a
-  chevron, or of all rows with a toolbar toggle. A collapsed member keeps its
-  own row, which then shows the worksheet's **first measure** (proposed), and
-  hides the others. Expanding shows them again.
-- **Rules.** Collapsing changes only what is displayed: totals, spreads and
-  history are unchanged. The global toggle clears the local choices, as a
-  global depth change does (D4). The state is saved per worksheet in the
-  browser (D8). The default stays "expanded".
-- **Edge cases.** A row member with one measure; a selection spanning collapsed
-  rows; search or filter hitting a hidden measure row (it expands the row);
-  keyboard focus on a row that collapses.
-- **Acceptance criteria.** Collapsing hides the measure rows and never changes
-  a value. The state survives a reload. Keyboard and screen reader users can
-  collapse and expand.
-- **Open questions.** §15 items 15–16.
+The product owner does not want measure rows to collapse (2027-01-01). D5 stands:
+measure rows are always visible. The section number is kept so references stay valid.
 
 #### 17.3.5 Conditional formatting
+
+**Moved to release 3 (2027-01-01).** The product owner wants rules defined by a
+formula, so this waits for formulas (§17.4.1). The answers so far: a rule is a
+formula that switches a style on or off; each rule chooses its level (leaf, totals
+or both); styles are a fixed named set. The text below is the earlier release 2
+proposal and is replaced when the feature is designed again.
 
 - **Problem.** Planners scan thousands of cells for the ones that matter, such
   as a forecast below a threshold. §6.3 left conditional formatting to "a
@@ -1256,6 +1265,12 @@ says otherwise.
 - **Open questions.** §15 items 17–18.
 
 #### 17.3.6 Measures without a time dimension
+
+**Moved to a later release; more specification is required (2027-01-01).** The
+owner wants the general feature: a user defines a measure over **any combination of
+attributes** (its domain) and defines how it **aggregates over the attributes
+outside its domain**. A measure without time is one case. The text below is the
+earlier narrow proposal and is replaced when the general feature is specified.
 
 - **Problem.** Some values do not vary by week, such as a unit cost per
   product. Today they have to be stored in every week (D14).
@@ -1287,8 +1302,12 @@ says otherwise.
   point per selected period column. It follows edits and live updates. A
   table view gives the same numbers.
 - **Rules.** Up to 8 series and 106 points; a larger selection asks the user
-  to narrow it. Series with different units are drawn in separate charts.
-  Nothing is saved, shared or exported in release 2. The chart shows values
+  to narrow it. Charts are line and column only. A selection with two units uses two y-axes (left
+  and right); three or more units are refused with a message. Selected columns of
+  different time levels: only the most detailed level is plotted, with a note
+  saying what was left out. Nothing is saved, shared or exported in release 2;
+  saving and sharing per worksheet moves to a later release, and more
+  specification is required. The chart shows values
   the user is allowed to see, and nothing more.
 - **Edge cases.** Selections with null cells (gaps); mixed levels (a total and
   its parts); a selection that includes closed periods; very wide time

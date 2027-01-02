@@ -149,16 +149,16 @@ questions are answered; then its status becomes Decided.
 | D2 | Aggregation | **Decided** | A measure aggregates across all of its dimensions. Each measure has a default rule and optional per-dimension overrides, with a defined evaluation order (§6). |
 | D3 | Time dimension | **Decided** | The system generates it from a **time configuration**. Supported types: Gregorian ISO weeks, where a week belongs to the month containing its Thursday, and fiscal 4-4-5 / 4-5-4 / 5-4-4 with a configurable start. Levels are fixed: Year → Quarter → Month → Week. Week is the base grain. |
 | D4 | Global-depth precedence | **Decided** (rows revised 2026-12-30, #225) | Changing the global depth of an axis clears that axis's local overrides. Rows have **one** depth over the worksheet's row attributes (D28); time has its own. Expand all and Collapse all are global-depth changes. |
-| D5 | Measure-group collapse | **Decided** | Measures are always visible in v1. Release 2 makes them collapsible (D35). |
+| D5 | Measure-group collapse | **Decided** | Measures are always visible. Collapsing them was considered for release 2 and withdrawn by the product owner (D35). |
 | D6 | Filter semantics | **Decided** | Aggregates always reflect all descendants. A banner reads "Filtered view — totals include all members". |
 | D7 | Scenarios | **Decided** | Every value is scoped by scenario. Seed data has a single `baseline` scenario. The selector shows when there is more than one scenario. |
 | D8 | View-state persistence | **Decided** | View state is saved per worksheet in browser `localStorage`. |
-| D9 | Save workflow | **Decided** | Each edit or paste batch saves immediately. The UI shows the new value optimistically and rolls it back on error. Conflicts are detected by expected value (§8.4). |
+| D9 | Save workflow | **Decided** | Each edit or paste batch saves immediately. The UI shows the new value optimistically and rolls it back on error. **Last write wins** (decided 2027-01-01): an edit applies in the order the server receives it, even when the author's screen was out of date, and history shows every edit with each cell's previous value. The expected-value check (§8.4) is removed by #300; until that ships, the code still refuses a stale edit with `conflict`. |
 | D10 | Worksheet axes | **Replaced by D28** (2026-12-30, #225) | Was: rows nest whole dimensions in a configured order, and dimensions on neither axis become slicers. Columns are still always time. |
 | D11 | Time total columns | **Decided** | An expanded period shows as a group header. A "Show period totals" toggle (default off) adds a total column for each expanded period. |
 | D12 | Authentication and roles | **Decided:** Google sign-in | An auth Lambda signs users in with **Google** (OAuth code flow with PKCE, §15.4). It issues a short-lived ES256 session JWT, which the API verifies with the public key. Locally, a dev-only identity stub is enabled by `AUTH_MODE=dev`. **Access is an explicit email allowlist** (decided). Planners on `allowed-emails` can view and edit values. Admins on `admin-emails` can also change the model. Anyone not listed is denied. |
 | D13 | Period status | **Decided** | Periods are `open` or `closed`. Admins set a "closed through" date. Leaves in closed weeks are locked against **worksheet edits** for every measure. **Admin imports may write to closed weeks**, so late-arriving actuals can still be loaded. Each such import is recorded in the scenario's log as a `base` entry with the importing user and the commit id `import:<jobId>:<scenario>`. |
-| D14 | Time on measures | **Decided** | Every measure includes time, because worksheet columns are time. Measures with no time dimension are deferred to release 2 (D37). |
+| D14 | Time on measures | **Decided** | Every measure includes time, because worksheet columns are time. Measures with no time dimension are deferred to a later release, as one case of general measure domains (D37). |
 | D15 | Measure not defined over a row dimension | **Decided** (reworded 2026-12-30, #225) | Example: Price is defined over Product × Time, and the worksheet rows group by Family › Region (Region is an attribute of Location). Price is shown under each Region row with its **value for the Product attributes on the row's path**, a "not by Location" indicator, and muted styling. Editing it edits that value. A worksheet option can hide such rows instead. |
 | D16 | Model changes once data exists | **Decided** (revised 2026-12-30, #225) | Allowed: renaming a dimension, attribute or main item, editing an attribute value's description, adding main items, attributes and attribute values, changing a main item's attribute value (D29), adding measures. **Blocked while values exist:** removing a dimension from a measure or cube, deleting a main item that has values, and changing the time configuration type. **Always blocked:** changing a code (dimension, attribute, attribute value, main item), deleting an attribute a worksheet uses, and deleting an attribute value a main item uses. Extending the time horizon is always allowed. |
 | D17 | Valid combinations | **Decided** (reworded 2026-12-30, #225) | Each cube stores an explicit **intersection set**: the valid main-item combinations, such as a product-location assortment. Only valid intersections hold values, appear in rows, and receive spread values. |
@@ -176,13 +176,13 @@ questions are answered; then its status becomes Decided.
 | D29 | Changing a main item's attribute value; import | **Decided** (2026-12-30, #225) | An admin can change a main item's value for an attribute, picking from that attribute's list. The change applies to **every week at once**: the item's values move to the new group, and history on grouped rows uses today's values (D30). Dated changes with a changeover date are **Reattribution**, a later feature (PS §17.2, added by #216). Main items and attribute values are imported in **one file per dimension** (§5); a value code must already be in the attribute's list: the main items file adds no values, and an unknown code is rejected with its row, column and code (#264). Values come from the attribute's value page or its own value file, one per attribute (#226, §5), so those are loaded first. |
 | D30 | History on grouped rows | **Decided** (2026-12-30, #225) | A row's history lists every edit that changed any cell in its scope, on whatever grouping it was made. Each entry shows **the whole edit** (the row it was made on, old → new, who, when, reason) and **this row's share**: the change to this row for a `sum` measure ("+40 to this row"), otherwise the number of this row's cells it changed. Shares come from a change summary the audit projection keeps per edit (§8.5). Holds and reason codes work as before. |
 | D31 | Conversion of tree models | **Decided** (2026-12-30, #225) | Existing models are converted once (§4.6). Leaf members become main items with the same ids, so values, holds and intersections stay as they are. Each level above the leaves becomes an attribute. Members of one level with the same name merge into **one value**, whose code is made from the name (upper case, every run of characters other than A–Z and 0–9 becomes `-`, no leading or trailing `-`, for example `ALTOS-COMPUTING`) and whose description is the name. Worksheets get their row dimensions' levels in today's order. |
-| D32 | Live editing | **Proposed** (release 2, #217) | Push, not polling: an **API Gateway WebSocket API** behind CloudFront (`/ws`) with a session-JWT authorizer. Connections are items in the log table (`CONN#<scenario>`, ttl 2 h). A `fanout` Lambda on the table's stream posts `{ scenario, version, epoch, scopes }` to the scenario's connections; it carries no values. The client invalidates by the overlap test (§6.3) and refetches. **Polling stays** as the fallback and reconciliation (60 s and on focus). Presence is worksheet-level and held on the connection items. Conflicts stay expected-value conflicts (D9). Nothing bills while nobody is connected. §18.2. |
-| D33 | Imports page | **Proposed** (release 2, #217) | `/admin/imports` over the existing import API, plus one new read: `GET /admin/imports`, served from an immutable `JOBINDEX` item written with each job (no scan, no index). The page polls a running job. No new import type. §18.3. |
-| D34 | Idempotency keys | **Proposed** (release 2, #217; completes D26 (5)) | `Idempotency-Key` and `If-Scenario-Version` are read by `PATCH /cells` and `POST /holds`. The commit id is `idem:<hash(user, key)>`. A retry looks for that commit id in the entries after the client's version (bounded at 1,000 entries) and replays the **reply stored in the delta**. A different body under the same key is `422`. §18.4. |
-| D35 | Collapsible measure rows | **Proposed** (release 2, #217; revisits D5) | A view-state option only (D8): worksheet-wide setting plus path-keyed overrides, cleared by the global setting. A collapsed row member emits no measure rows and shows the first measure in its own row (open question). No server change. §18.5. |
-| D36 | Conditional formatting | **Proposed** (release 2, #217) | Up to 5 rules per measure in the model document (`formatRules`): constant comparisons with a style from a fixed semantic set, first match wins, evaluated on the client on the displayed value. No effect on values or the log. §18.6. |
-| D37 | Measures without time | **Proposed** (release 2, #217; revisits D14) | A measure may omit time. It has one value per intersection, stored as a flat column (snapshot format bump, `week = null` in deltas). It is shown in every period cell, muted, like D15, and never aggregated or spread over time. §18.7. |
-| D38 | Charts | **Proposed** (release 2, #217) | A client-only panel over the cell cache and `cells/query`: line or column, at most 8 series × 106 points, one chart per unit, shadcn Chart lazy-loaded, styled by the theme's chart tokens (D19). No saved charts. §18.8. |
+| D32 | Live editing | **Proposed** (release 2, #217) | Push, not polling: an **API Gateway WebSocket API** behind CloudFront (`/ws`) with a session-JWT authorizer that reads the session cookie the browser sends on connect (CloudFront forwards it; no token goes in the URL). Connections are items in the log table (`CONN#<scenario>`, ttl 2 h). A `fanout` Lambda on the table's stream posts `{ scenario, version, epoch, scopes }` to the scenario's connections; it carries no values. The client invalidates by the overlap test (§6.3) and refetches. **Polling stays** as the fallback and reconciliation (60 s and on focus). Presence is worksheet-level and held on the connection items. Conflicts stay expected-value conflicts (D9). Nothing bills while nobody is connected. §18.2. |
+| D33 | Imports page | **Proposed** (release 2, #217) | `/admin/imports` over the existing import API, plus one new read: `GET /admin/imports`, served from an immutable `JOBINDEX` item written with each job (no scan, no index). The page polls a running job. No new import type. Admins can cancel a job (the import is stopped and what it landed is undone, except cells edited since) and re-run a failed one (#299). The page shows a job's first 200 issues, and the full list is a CSV file stored with the job. Jobs are kept for ever. §18.3. |
+| D34 | Idempotency keys | **Proposed** (release 2, #217; completes D26 (5)) | `Idempotency-Key` and `If-Scenario-Version` are read by `PATCH /cells` and `POST /holds`. The commit id is `idem:<hash(user, key)>`. A retry looks for that commit id in the entries after the client's version (bounded at 1,000 entries) and replays the **reply stored in the delta**. A different body under the same key is `422`. Readers ship first (#285), writers one release later (#298). §18.4. |
+| D35 | Collapsible measure rows | **Withdrawn** (2027-01-01, product owner) | Not wanted. D5 stands: measure rows stay visible. The number is kept so references stay valid. |
+| D36 | Conditional formatting | **Proposed**, moved to **release 3** after formulas (2027-01-01: a rule is a formula that switches a style on or off, each rule has a level (leaf, totals or both), styles are a fixed named set; **more specification is required**) | Earlier proposal: up to 5 rules per measure in the model document (`formatRules`): constant comparisons with a style from a fixed semantic set, first match wins, evaluated on the client on the displayed value. No effect on values or the log. §18.6. |
+| D37 | Measures without time | **Proposed**, moved to a **later release**; **more specification is required** (2027-01-01: a measure is defined over any combination of attributes and aggregates over the others by a rule the user sets; time is one case) | Earlier narrow proposal: a measure may omit time. It has one value per intersection, stored as a flat column (snapshot format bump, `week = null` in deltas). It is shown in every period cell, muted, like D15, and never aggregated or spread over time. §18.7. |
+| D38 | Charts | **Proposed** (release 2, #217) | A client-only panel over the cell cache and `cells/query`: line or column, at most 8 series × 106 points, line and column only, two y-axes for two units (three or more are refused), only the most detailed selected time level is plotted, shadcn Chart lazy-loaded, styled by the theme's chart tokens (D19). No saved charts in release 2: saving and sharing per worksheet move to a later release (more specification required). §18.8. |
 | D39 | Formulas | **Proposed** (release 3, #217) | **Calculated measures**, not cell formulas. An expression (arithmetic, a fixed function list, measure references) in the measure definition, parsed to a validated AST (no `eval`). Read-only. Each calculated measure declares `leaf` (evaluate per leaf cell, then aggregate with its rule) or `aggregate` (evaluate on aggregated inputs). Evaluated in the cube at query time: no stored values, no log effect. §18.9. |
 | D40 | Statistical forecasting | **Proposed** (release 3, #217) | A `forecast` job, run like an import (`JOB#<id>`, own Lambda, per scenario, resumable) that writes a read-only baseline measure as one `base` entry per scenario. Methods are a registry (`packages/forecast`). Only open future weeks; overrides and holds are untouched (D21, D23). §18.10. |
 | D41 | Drag-and-drop pivot | **Proposed** (release 3, #217; revisits D10 and D28) | A per-view layout (D8): reorder, add and remove row attributes (1 to 10) and pick a **slicer** value, with a keyboard alternative. Columns stay time. Scopes are already sets of attribute steps (§6.3), so the server needs no change for rows; slicers add fixed steps. §18.11. |
@@ -914,16 +914,17 @@ Work on one replica is serialised inside an instance.
    `thaw` first.
 4. If the replica's model version differs from the request's, return
    `409 model_changed`.
-5. Check `expectedValue` and compute the spread (§7) on the current state.
+5. Compute the spread (§7) on the current state. (Until #300 ships the code first checks `expectedValue`; after it, there is no such check: last write wins, D9.)
    If nothing changes, return `unchanged`.
 6. Put the delta blob in S3 first if the payload is over 64 KiB
    (`If-None-Match`).
 7. `PutItem` `V#<version + 1>`, conditional on the key not existing. If it
    wins, apply the change to the local cube and reply. If it loses, another
    writer took that version: back off (full jitter, at most 200 ms) and
-   start again at step 1. The planner then returns `conflict` for the edit
-   exactly as before, because the aggregate the user saw is no longer
-   current.
+   start again at step 1. The planner replans the edit on the state that now
+   includes the winner and applies it (last write wins, D9). Until #300 ships,
+   it returns `conflict` for the edit, because the aggregate the user saw is no
+   longer current.
 
 - **Ambiguous writes.** Each request has a commit id. Before it retries or
   gives up, an attempt reads back every version it may have landed on. A late
@@ -936,9 +937,10 @@ Work on one replica is serialised inside an instance.
   `Idempotency-Key` header (a UUID per batch, reused on every retry of that
   batch) and `If-Scenario-Version`, and the server uses the key as the commit
   id and returns the original result if it finds it. The lookup cannot see an
-  attempt that is still in flight; if both land, the required `expectedValue`
-  turns the second into a conflict, and a hold set twice has the same
-  effect as once. The headers are not yet sent or read by the HTTP layer.
+  attempt that is still in flight; if both land, a hold set twice has the same
+  effect as once, and an edit sets the same absolute value again (history shows
+  both). Until #300 ships, the required `expectedValue` turns the second into a
+  conflict. After it, this lookup is the only protection against a double apply. The headers are not yet sent or read by the HTTP layer.
 - **Cost.** One `PutItem` per commit (1 WCU per KB) and about 2 reads.
 - **Why strongly consistent reads:** an eventually consistent tail could be
   stale and make a writer race for a version already taken, and it could miss
@@ -978,14 +980,15 @@ audit trail, and only the projection consumer may write the projection.
 ### 7.1 Algorithm
 
 Input: a cell scope S (§6.1), a measure M, a target value T, and
-`expectedValue` (the aggregate the user saw).
+and, until #300 ships, `expectedValue` (the aggregate the user saw).
 
 1. **Eligibility.**
    - M is `editable`. It is then editable at every grouping (D28).
    - Every aggregator in M's rules is `homogeneous`. If not, the edit is
      rejected with `not_spreadable`.
-2. **Concurrency.** Compute the current aggregate A of S. If
-   `A ≠ expectedValue` at stored precision, return `conflict` with A.
+2. **Concurrency.** None after #300: last write wins (D9), and the spread uses
+   the current values. Until #300 ships: compute the current aggregate A of S and,
+   if `A ≠ expectedValue` at stored precision, return `conflict` with A.
 3. **Partition** the leaf cells in S:
    - **locked:** leaves in closed weeks (D13), and **held** leaves (D23)
    - **open:** all others
@@ -1030,7 +1033,7 @@ Input: a cell scope S (§6.1), a measure M, a target value T, and
 **Clear (D21).** An edit with `clear: true` on an override measure deletes
 the override values of every open leaf in S, so they show the baseline again.
 Held leaves keep their overrides. It is audited with method `clear` and
-needs no reason. `expectedValue` is checked as in step 2.
+needs no reason. Step 2 applies as for an edit.
 Closed leaves keep theirs too. A cleared override is stored as a null value
 in the delta, rather than as a missing one, so that instances catching up
 from the log (§6.4) see the clear. On an override measure, a blank entry on a single leaf is a clear of that
@@ -1199,7 +1202,7 @@ interface CellEditRequest {
     measureId: string;
     periodId: string;
     value: number | null;                        // null only on a single leaf
-    expectedValue: number | null;
+    expectedValue: number | null;                // removed by #300: optional and ignored
     clear?: boolean;                             // D21: remove overrides in scope; value ignored
     reasonCode?: string;                         // D22
     note?: string;                               // D22, ≤ 500 characters
@@ -1452,7 +1455,7 @@ rows only; aggregates still include every main item in the row's scope (D6).
 - **Optimistic update:** the edited cell shows the target immediately. On
   success, the client invalidates (§10.3) and refetches. On rejection, the
   cell rolls back and shows an inline message for the rejection reason.
-  `conflict` shows the current value and a Retry action.
+  Until #300 ships, `conflict` shows the current value and a Retry action; after it there is no conflict reply, and the last write wins.
 - **Copy / paste:** TSV in both directions. Paste builds an ordered edit
   batch (D1e) from the editable target cells and skips the rest. A toast
   summarizes "N applied, M skipped, K rejected", and adds "N cells in closed
@@ -1649,7 +1652,6 @@ grouping (#225).
 | Lambda cold start, including model document, base load and catch-up, at scale target | ≤ 5 s |
 | First request after idle | ≤ 5 s, as for any cold start. About 2 s is expected: Lambda init (about 0.6 s), the model document (about 25 ms to fetch, a few ms to load) and one scenario's base (about 1.5 s at the target), measured in SP §18.2. Nothing pauses, so nothing resumes. The "Loading" screen covers the wait. |
 | Push to visible update (release 2, D32), p95 | ≤ 3 s from commit to repaint |
-| Collapse or expand measure rows (release 2, D35) | ≤ 100 ms to repaint, as for expand/collapse |
 | Conditional formatting, scroll (release 2, D36) | No long task > 50 ms with rules on every measure |
 | Chart for a selection of 8 series × 106 points (release 2, D38) | ≤ 200 ms to draw after the data is loaded |
 | Calculated measure, `cells/query` (release 3, D39) | Same budgets as a stored measure; to be measured in its build issue |
@@ -1855,8 +1857,8 @@ stack.
   - On each request, the instance reads the log tail (one strongly consistent
     query). If it is behind, it applies the entries after its version, in
     pages of 100, fetching their blobs first.
-  - An edit syncs to the tail, checks `expectedValue` and computes the spread
-    on that state, then commits with a conditional put on the next version.
+  - An edit syncs to the tail, computes the spread
+    on that state (until #300, after checking `expectedValue`), then commits with a conditional put on the next version.
     A lost race replans on the state that now includes the winner, so
     conflicts and spreads are always computed on current data.
   - If the model version has changed, the replica **rebases** onto the new
@@ -2511,20 +2513,23 @@ a DynamoDB log plus immutable S3 blobs (see Phase 10 below):
 234. `[FEATURE]` Acceptance suite and benchmarks for attribute dimensions
 226. `[FEATURE]` Attribute value lists: view and edit each attribute's codes and descriptions, with separate value files (later)
 
-**Phase 12 — Release 2** (added by #217; D32–D38; P2; do not start a feature before its product spec §15 questions are answered)
+**Phase 12 — Release 2** (added by #217; D32–D34, D38; P2. #288–#291 moved out on 2027-01-01 and are P3: D36 to release 3, D37 to a later release; do not start a feature before its product spec §15 questions are answered)
 280. `[FEATURE]` Live editing: WebSocket API, connection registry and version push
-281. `[FEATURE]` Live editing: the web client applies pushes, shows remote edits and conflicts
+281. `[FEATURE]` Live editing: the web client applies pushes and shows remote edits
 282. `[FEATURE]` Live editing: presence of other users on the worksheet
 283. `[FEATURE]` Import job list endpoint for the Imports page
 284. `[FEATURE]` Admin › Imports page (`/admin/imports`)
 285. `[FEATURE]` Idempotency keys: the HTTP layer reads them and replays a landed commit
 286. `[FEATURE]` Idempotency keys: the web client sends a key per batch and reuses it on retry
-287. `[FEATURE]` Collapsible measure rows under each row member
+287. Withdrawn (D35): collapsible measure rows are not wanted. The issue is closed as not planned.
 288. `[FEATURE]` Conditional formatting: rules in the measure model and the admin form
 289. `[FEATURE]` Conditional formatting: worksheet rendering and legend
 290. `[FEATURE]` Measures without time: model, storage format, cube and spread
 291. `[FEATURE]` Measures without time: cell API, worksheet display and editing
 292. `[FEATURE]` Charts for a worksheet selection
+298. `[FEATURE]` Idempotency keys: writers store the reply and the switch is turned on
+299. `[FEATURE]` Imports: cancel a running job, undo what it landed, and re-run a failed job
+300. `[FEATURE]` Last write wins: remove the expected-value check from cell edits
 
 **Priorities.** Issues carry a `priority: P0`–`priority: P3` label. The issue
 routine works in priority order, then by issue number, and only on issues whose
@@ -2534,7 +2539,8 @@ routine works in priority order, then by issue number, and only on issues whose
 |---|---|
 | P0 | #101, #102, #103, #115, #116, #225–#234 (Phase 11) |
 | P1 | #10, #23, #104, #105, #107, #112, #114, #117, #118, #119 |
-| P2 | #24–#29, #33, #34, #106, #280–#292 (Phase 12) |
+| P2 | #24–#29, #33, #34, #106, #280–#286, #292, #298–#300 (Phase 12) |
+| P3 | #288–#291 (moved out of release 2) |
 | P3 | #35, #36, #92, #96 |
 
 **Dependencies.** This table matches the "Depends on" section of each GitHub issue.
@@ -2578,18 +2584,19 @@ routine works in priority order, then by issue number, and only on issues whose
 | #234 | #231, #232, #233 | | #226 | #225, #229, #233 |
 | #280 | none | | #281 | #280 |
 | #282 | #280, #281 | | #283 | none |
-| #284 | #283 | | #285 | none |
-| #286 | #285 | | #287 | none |
+| #284 | #283, #299 | | #285 | none |
+| #286 | #285, #298 | | #287 | withdrawn |
 | #288 | none | | #289 | #288 |
 | #290 | none | | #291 | #290 |
-| #292 | none | | | |
+| #292 | none | | #298 | #285 |
+| #299 | #283 | | #300 | #298 |
 
 **Critical path:**
 - **Backend:** #1 → #2 → #4 → #8 → #11 → #14 → #15 / #43 → #18 → #27
 - **Frontend:** #101 → #102 → #10 (needs product-owner sign-off) → #23 (also needs #103) → #27 → #106
 - **Overrides:** #101 → #104 → #105 → #106
 - **Attribute dimensions:** #225 → #227 → #228 / #230 → #232 → #234
-- **Release 2:** the five chains are independent: #280 → #281 → #282, #283 → #284, #285 → #286, #288 → #289, #290 → #291. #287 and #292 stand alone.
+- **Release 2:** the chains are independent: #280 → #281 → #282, #283 → #299 and #283 → #284 (with #299), #285 → #298 → #286 and #298 → #300. #292 stands alone. #287 is withdrawn. #288 → #289 (release 3, after formulas) and #290 → #291 (a later release, more specification required) are not release 2.
 
 #37 (infrastructure) can start in parallel right after #1. It must be done
 before anything is deployed to prod.
@@ -2646,11 +2653,11 @@ change how values are grouped, not where they are stored.
 | Decision | Feature | Release | Product spec | UI spec | Build issues |
 |---|---|---|---|---|---|
 | D32 | Live editing together | 2 | §17.3.1 | §12.1 | #280, #281, #282 |
-| D33 | Admin › Imports page | 2 | §17.3.2 | §10.10 | #283, #284 |
-| D34 | Idempotency keys | 2 | §17.3.3 | none | #285, #286 |
-| D35 | Collapsible measure rows | 2 | §17.3.4 | §12.2 | #287 |
-| D36 | Conditional formatting | 2 | §17.3.5 | §12.3 | #288, #289 |
-| D37 | Measures without time | 2 | §17.3.6 | §12.4 | #290, #291 |
+| D33 | Admin › Imports page | 2 | §17.3.2 | §10.10 | #283, #284, #299 |
+| D34 | Idempotency keys | 2 | §17.3.3 | none | #285, #298, #286 |
+| D35 | Collapsible measure rows | withdrawn | none | none | #287 (closed) |
+| D36 | Conditional formatting | 3 (moved) | §17.3.5 | §12.3 | #288, #289 (P3) |
+| D37 | Measures without time | later (moved; more specification required) | §17.3.6 | §12.4 | #290, #291 (P3) |
 | D38 | Charts | 2 | §17.3.7 | §12.5 | #292 |
 | D39 | Formulas | 3 | §17.4.1 | §12.6 | later |
 | D40 | Statistical forecasting | 3 | §17.4.2 | §12.7 | later |
@@ -2661,9 +2668,9 @@ change how values are grouped, not where they are stored.
 
 ### 18.1 Release 2 build order
 
-The five chains are independent (§16 dependencies). Suggested order: idempotency
-keys (small, no UI), the Imports page, collapsible rows, conditional formatting,
-measures without time, charts, then live editing (most infrastructure).
+The chains are independent (§16 dependencies). Suggested order: idempotency keys
+(small, no UI; the reader step first, the writer step one release later), the Imports
+page with cancel and undo, charts, then live editing (most infrastructure).
 
 ### 18.2 Live editing together (D32)
 
@@ -2684,8 +2691,7 @@ these items for a worksheet. It is never written to the scenario log.
 
 **Flow.**
 1. The browser opens `wss://<host>/ws` (CloudFront forwards it to the WebSocket
-   API, with the origin-verify header). A Lambda authorizer verifies the session
-   JWT and the allowlist (D12). `subscribe { scenarioId, worksheetId }` writes
+   API, with the origin-verify header). The browser sends the session cookie on connect (the socket is under the app's own origin, and CloudFront forwards the cookie on the upgrade), and a Lambda authorizer verifies the session JWT in it and the allowlist (D12). No token goes in the URL, so none reaches a log. `subscribe { scenarioId, worksheetId }` writes
    the connection item and returns the current presence list.
 2. The projection Lambda already reads the table's stream (§15.1). A second
    consumer, `fanout`, handles each new `V#` entry of kind `delta`, `base` or
@@ -2700,12 +2706,9 @@ these items for a worksheet. It is never written to the scenario log.
 4. Polling `/versions` stays (60 s and on focus). It runs alone while the
    socket is down and reconciles when it is up.
 
-**Conflicts.** Unchanged: an edit carries `expectedValue` (§8.4) and a stale one
-is a `conflict` with the current value. What is new is the display: a cell
-being edited keeps its draft and shows the other user's value and name when a
-push lands (UI spec §12.1), so the conflict is visible before Save.
+**Conflicts.** Decided 2027-01-01 (product spec §15, question 13): **last write wins**. An edit applies in the order the server receives it, and history shows both edits with each cell's previous value. The expected-value check is removed by #300, after the idempotency keys (#298). What live editing adds is the display: a cell being edited keeps its draft and shows the other user's value and name when a push lands (UI spec §12.1), so the author sees what saving will replace.
 
-**Presence.** Worksheet-level (open question 11). `presence` messages are
+**Presence.** Worksheet-level: who has the worksheet open, by name, shown to every planner (answers 11 and 12). `presence` messages are
 coalesced to one per user change per second.
 
 **Storage protocol.** No effect. The `fanout` Lambda only reads the stream. The
@@ -2743,6 +2746,9 @@ rate of 500 a second per account by default, far above need).
 - **Upload flow:** the page calls `POST /admin/imports`, PUTs the file to the
   presigned URL (browser progress), then polls the job every 2 s while it is
   `pending` or `running`. The report is the job's `report` (at most 200 issues).
+- **Report file:** a job keeps its first 200 issues in the job item. The full list is written as a CSV object next to the uploaded file, and its key is stored on the job. `GET /admin/imports/:id/report.csv` returns it. The page shows 200 and says so.
+- **Retention:** jobs and their `JOBINDEX` items are kept for ever (question 14).
+- **Cancel and undo (#299):** `POST /admin/imports/:id:cancel` stops the job at the next safe point: the scenario being merged finishes or does not start, and no later one starts. For each scenario already landed, the undo writes one compensating entry (commit id `undo:<jobId>:<scenario>`) that restores the replaced values only in cells that still hold the imported value. A cell edited since keeps its value and is listed in the report. The undo may write to closed weeks, as the import did (D13). Job states add `cancelling`, `cancelled` and `partly_undone`. `POST /admin/imports/:id:rerun` creates a new job from the same file for a failed or cancelled job.
 - **Performance:** one query and one batch read per page view. Negligible.
 - **Security:** admin only (D12). `JOBINDEX` joins the `api` role's leading keys
   (§14). The presigned URL rules are unchanged (15 minutes, 500 MB).
@@ -2767,28 +2773,24 @@ rate of 500 a second per account by default, far above need).
   entry and are recomputed, which gives the same answer.
 - **Protocol effect (SP §20):** the delta's new optional fields need the
   reader-first rollout used for entry format 2: readers accept them first, and
-  writers start to write them one release later.
+  writers start to write them one release later. #285 ships the readers and a switch that is off; #298 turns the writers on.
 - **Window:** a key works while its entry is in the log and within the bound
   (entries are kept at least 3 days after compaction, SP §7.1). After that a
-  retry is a new request, and `expectedValue` still prevents a double apply.
+  retry is a new request and applies again: the same absolute value, with a second history row.
 - **Performance:** no cost on the first attempt. A retry reads at most 10 pages.
 - **Security:** hashing with the user, no cross-user replay. Keys are not logged
   with values.
 - **Cost:** none.
 
-### 18.5 Collapsible measure rows (D35)
+### 18.5 Collapsible measure rows (D35): withdrawn
 
-- **Model:** none. View state (D8) gains `measureRows: 'expanded' | 'collapsed'`
-  and `measureCollapsed: pathKey[]` (path-keyed overrides, cleared when the
-  global setting changes, as in §9.2).
-- **Projection (§9.3):** a collapsed row emits no measure rows. The row itself shows
-  the worksheet's first measure (open question 15). The number of visible rows
-  drops, so `cells/query` asks for fewer cells.
-- **UI:** UI spec §12.2. **API:** none. **Protocol:** none.
-- **Performance:** removal of rows only; repaint ≤ 100 ms (§12).
-- **Security and cost:** none.
+The product owner does not want measure rows to collapse (2027-01-01). D5 stands:
+measure rows are always visible. Nothing is built. The section number is kept
+so references stay valid.
 
 ### 18.6 Conditional formatting (D36)
+
+**Moved to release 3 (2027-01-01). More specification is required.** The product owner wants a rule to be a **formula** that switches a style on or off (so it can compare with a baseline, another measure or a percentage change), each rule to choose its level (leaf cells, totals or both), and the styles to stay a fixed named set. This waits for formulas (§18.9). The design below is the earlier release 2 proposal and is replaced when the feature is designed again.
 
 - **Model:** the measure gets an optional `formatRules` (at most 5):
   `{ op: 'lt' | 'lte' | 'gt' | 'gte' | 'eq' | 'between' | 'empty', value?, valueTo?,
@@ -2807,6 +2809,8 @@ rate of 500 a second per account by default, far above need).
   (§12). **Security and cost:** none.
 
 ### 18.7 Measures without time (D37)
+
+**Moved to a later release (2027-01-01). More specification is required.** The product owner wants the general feature: a user defines a measure over **any combination of attributes** (its domain) and defines how it **aggregates over the attributes outside its domain**. A measure without time is one case. A value with no period is not locked by closed periods (question 20). The design below is the earlier narrow proposal and is replaced when the general feature is specified.
 
 - **Model (§4.2):** a measure's dimension list may omit the time dimension. An
   override and its baseline must agree (D21). D16 blocks changing it while values
@@ -2835,9 +2839,11 @@ rate of 500 a second per account by default, far above need).
 - **Model, storage, API:** none new. The panel reads the cell cache and calls
   `cells/query` for selected cells that are not cached.
 - **UI:** UI spec §12.5. A selection becomes series (one per selected row and
-  measure) × points (one per selected period). Limit 8 × 106. A selection with
-  several units becomes one chart per unit (open question 21). A timeless
-  measure (D37) is drawn flat.
+  measure) × points (one per selected period). Limit 8 × 106. Line and column only.
+  Two units use two y-axes (left and right); three or more units are refused with
+  a message. Columns of different time levels: only the most detailed level is
+  plotted, with a note of what was left out. Saving and sharing charts move to a
+  later release (more specification is required).
 - **Library:** shadcn Chart (Recharts), lazy-loaded so the worksheet's initial
   bundle grows by no more than 5 KB gzipped. Colours come from `--chart-1`–`--chart-5`
   (D19), then dash patterns. A table view gives the same data, and the chart has
