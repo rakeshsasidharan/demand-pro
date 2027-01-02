@@ -92,6 +92,27 @@ describe('accessible names', () => {
         editable: false,
       }),
     ).toBe('Forecast for Turin, EMEA, Q2 2027: 1,250, read-only');
+    // The override, hold and lock words come between the value and the editability (UI spec §7).
+    expect(
+      cellName({
+        measure: 'Consensus Forecast',
+        path: 'Laptops, EMEA',
+        period: 'Q2 2027',
+        value: '1,250',
+        editable: true,
+        states: ['overridden', 'held'],
+      }),
+    ).toBe('Consensus Forecast for Laptops, EMEA, Q2 2027: 1,250, overridden, held, editable');
+    expect(
+      cellName({
+        measure: 'Forecast',
+        path: 'Turin',
+        period: 'Q1',
+        value: '5',
+        editable: false,
+        states: ['partly overridden', 'partly held', 'locked'],
+      }),
+    ).toBe('Forecast for Turin, Q1: 5, partly overridden, partly held, locked, read-only');
     expect(
       cellName({
         measure: 'Forecast',

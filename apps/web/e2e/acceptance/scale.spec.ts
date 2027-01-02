@@ -16,7 +16,9 @@ const MAX_DRAWN_ROWS = 150;
 const MAX_DRAWN_CELLS_PER_ROW = 40;
 
 const loadedCell = (page: Page) =>
-  grid(page).getByRole('gridcell', { name: /: (?:-?[\d,.]+|—), (?:editable|read-only)/ });
+  grid(page).getByRole('gridcell', {
+    name: /: (?:-?[\d,.]+|—)(?:, (?:overridden|partly overridden|held|partly held|locked))*, (?:editable|read-only)/,
+  });
 
 /** Scrolls the grid to a fraction of its size and times how long values take to show. */
 async function scrollAndTime(page: Page, top: number, left: number): Promise<number> {

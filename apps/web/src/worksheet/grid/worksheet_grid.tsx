@@ -8,7 +8,7 @@ import type {
 } from '@demandpro/hierarchy';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, ChevronRight, Info, Lock } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -17,8 +17,15 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context_menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { CellContextMenuContent } from '../../components/cell_context_menu';
+import { HoldGlyph, OverrideGlyph } from '../../components/cell_glyphs';
+import { ReasonForm } from '../../components/reason_form';
+import type { ReasonAnswer, ReasonChoice } from '../cell_editor';
+import { holdCoverage, markerTitles, overrideCoverage, stateWords } from '../cell_flags';
+import type { CellMenuAction, GridMenu } from '../cell_menu';
 import { TREE_COLUMN_KEY, type CellAddress, type RowReveal } from '../interaction_store';
 import { columnIndexOf, commandForKey, rowIndexOf, type GridCommand } from '../keyboard_navigation';
 import type { CellRange } from '../range';
@@ -56,6 +63,8 @@ export interface GridCell {
   readonly rejection: string | undefined;
   /** The text is the user's value, shown before the server has confirmed it. */
   readonly pending: boolean;
+  /** The server's `cellFlags` for the cell: overridden and held leaves in scope. */
+  readonly flags: number;
 }
 
 /** Everything a notice next to a cell needs to say and do (tech spec §10.4). */
@@ -71,6 +80,23 @@ export type GridNotice =
       onCancel(): void;
       /** The "do not ask again this session" checkbox. */
       onAskAgainChange(ask: boolean): void;
+    }
+  | {
+      /** The reason popover (UI spec §5.2): a reason `Select` and a note. */
+      readonly kind: 'reason';
+      readonly cell: CellAddress;
+      readonly title: string;
+      /** The server's explanation when it was the one that asked. */
+      readonly message: string | undefined;
+      readonly required: boolean;
+      readonly confirmLabel: string;
+      /** The active reason codes, or undefined while they load. */
+      readonly reasons: readonly ReasonChoice[] | undefined;
+      readonly loadError: string | undefined;
+      /** The reason used last, chosen again by default. */
+      readonly initialCode: string | undefined;
+      onConfirm(answer: ReasonAnswer): void;
+      onCancel(): void;
     }
   | {
       readonly kind: 'rejection';
@@ -154,6 +180,8 @@ export interface WorksheetGridProps {
   readonly editing?: GridEditing | undefined;
   /** Periods that are fully closed (D13); their headers show a lock. */
   readonly closedPeriodIds?: ReadonlySet<string> | undefined;
+  /** The cell context menu (UI spec §5.3); without it the grid has none. */
+  readonly menu?: GridMenu | undefined;
 }
 
 const DIMENSION_COLOURS = [
@@ -339,7 +367,8 @@ function sameCell(a: GridCell | undefined, b: GridCell | undefined): boolean {
       a.aggregate === b.aggregate &&
       a.locked === b.locked &&
       a.rejection === b.rejection &&
-      a.pending === b.pending)
+      a.pending === b.pending &&
+      a.flags === b.flags)
   );
 }
 
@@ -426,18 +455,27 @@ function InlineEditor({
 }
 
 /** The message popover of a cell: a draft error, the aggregate confirmation or a rejection. */
-function CellNotice({
+function CellNotice(props: { notice: GridNotice | undefined; error: string | undefined }) {
+  return props.notice === undefined && props.error === undefined ? null : (
+    <CellNoticePopover {...props} />
+  );
+}
+
+function CellNoticePopover({
   notice,
   error,
 }: {
   notice: GridNotice | undefined;
   error: string | undefined;
 }) {
-  if (notice === undefined && error === undefined) {
-    return null;
-  }
+  const anchor = useRef<HTMLSpanElement>(null);
+  // The cell the popover hangs on; read again when the popover has gone and the anchor with it.
+  const cellElement = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    cellElement.current = anchor.current?.closest<HTMLElement>('[data-cell]') ?? null;
+  }, []);
   const close = () => {
-    if (notice?.kind === 'confirm') {
+    if (notice?.kind === 'confirm' || notice?.kind === 'reason') {
       notice.onCancel();
     } else if (notice?.kind === 'rejection') {
       notice.onDismiss();
@@ -446,7 +484,7 @@ function CellNotice({
   return (
     <Popover open onOpenChange={(open) => (open ? undefined : close())}>
       <PopoverAnchor asChild>
-        <span aria-hidden="true" className="pointer-events-none absolute inset-0" />
+        <span ref={anchor} aria-hidden="true" className="pointer-events-none absolute inset-0" />
       </PopoverAnchor>
       <PopoverContent
         side="bottom"
@@ -454,12 +492,33 @@ function CellNotice({
         className="w-80 gap-3 text-sm"
         // The editor keeps the keyboard while its error is shown.
         onOpenAutoFocus={notice === undefined ? (event) => event.preventDefault() : undefined}
+        onCloseAutoFocus={(event) => {
+          // There is no trigger to return to: the cell takes the keyboard back, unless the
+          // answer opened something else (an editor, a dialog) that already has it.
+          event.preventDefault();
+          const active = document.activeElement;
+          if (active === null || active === document.body) {
+            cellElement.current?.focus({ preventScroll: true });
+          }
+        }}
       >
         {notice === undefined ? (
           <Alert id="cell-draft-error" variant="destructive">
             <AlertCircle aria-hidden="true" />
             <AlertDescription>{error}</AlertDescription>
           </Alert>
+        ) : notice.kind === 'reason' ? (
+          <ReasonForm
+            title={notice.title}
+            description={notice.message}
+            reasons={notice.reasons}
+            loadError={notice.loadError}
+            initialCode={notice.initialCode}
+            required={notice.required}
+            confirmLabel={notice.confirmLabel}
+            onConfirm={notice.onConfirm}
+            onCancel={notice.onCancel}
+          />
         ) : notice.kind === 'confirm' ? (
           <>
             <p>{notice.message}</p>
@@ -561,9 +620,16 @@ const ValueCell = memo(
       );
     }
     // A read-only measure says why; an editable one in a closed period says so (D13).
-    const title =
+    const why =
       cell.rejection ??
       (cell.editable ? (cell.locked ? CLOSED_PERIOD_LABEL : undefined) : cell.reason);
+    const title =
+      [
+        ...(why === undefined ? [] : [why]),
+        ...markerTitles(cell.flags, cell.text, cell.aggregate),
+      ].join(' · ') || undefined;
+    const override = overrideCoverage(cell.flags);
+    const hold = holdCoverage(cell.flags);
     const editing = editor !== undefined && handlers !== undefined;
     return (
       <div
@@ -584,6 +650,10 @@ const ValueCell = memo(
           (editing || cell.pending) && 'ring-2 ring-cell-edited-ring ring-inset',
         )}
       >
+        {override === 'none' ? null : (
+          <OverrideGlyph coverage={override} className="absolute top-0 right-0" />
+        )}
+        {hold === 'none' ? null : <HoldGlyph coverage={hold} className="absolute top-0 left-0.5" />}
         {!cell.editable || cell.locked ? (
           <Lock aria-hidden="true" className="absolute left-1 size-3 text-muted-foreground" />
         ) : null}
@@ -702,8 +772,13 @@ export function WorksheetGrid({
   onCommand,
   editing,
   closedPeriodIds,
+  menu,
 }: WorksheetGridProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The cell the context menu was opened on, and whether it is open.
+  const [menuTarget, setMenuTarget] = useState<CellAddress | undefined>(undefined);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const chosenAction = useRef<CellMenuAction | undefined>(undefined);
   // TanStack Virtual's functions are not memoizable; the grid does not use the React Compiler.
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
@@ -879,6 +954,24 @@ export function WorksheetGrid({
     }
     const inCell = address.columnKey !== TREE_COLUMN_KEY;
     if (
+      menu !== undefined &&
+      inCell &&
+      (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+    ) {
+      // The Menu key and Shift+F10 open the same menu as a right click, at the focused cell.
+      event.preventDefault();
+      const box = target.getBoundingClientRect();
+      target.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: box.left + box.width / 2,
+          clientY: box.top + box.height / 2,
+        }),
+      );
+      return;
+    }
+    if (
       inCell &&
       editing !== undefined &&
       editing.cell === undefined &&
@@ -908,6 +1001,27 @@ export function WorksheetGrid({
     if (onCommand(command, pageSize())) {
       event.preventDefault();
     }
+  };
+
+  /** A right click on a value cell selects it, unless it is in the selection, and opens the menu. */
+  const handleContextMenu = (event: React.MouseEvent<HTMLElement>) => {
+    const element = (event.target as HTMLElement).closest<HTMLElement>('[data-cell]');
+    const address = element === null ? undefined : addressOfElement(element);
+    if (element === null || address === undefined || element.getAttribute('aria-busy') === 'true') {
+      // Only a loaded value cell has a menu; the rest of the grid has none.
+      event.preventDefault();
+      return;
+    }
+    const inSelection =
+      selectedRange !== undefined &&
+      Number(element.dataset.rowIndex) >= selectedRange.rowFrom &&
+      Number(element.dataset.rowIndex) <= selectedRange.rowTo &&
+      Number(element.dataset.columnIndex) >= selectedRange.columnFrom &&
+      Number(element.dataset.columnIndex) <= selectedRange.columnTo;
+    if (!inSelection) {
+      takeFocus(address);
+    }
+    setMenuTarget(address);
   };
 
   const handleDoubleClick = useCallback(
@@ -1051,7 +1165,7 @@ export function WorksheetGrid({
         model.rows[focusRowIndex]?.kind === 'measure'));
   const fallbackStop = focusRendered ? undefined : model.rows[firstRow]?.key;
 
-  return (
+  const grid = (
     <div
       ref={scrollRef}
       role="grid"
@@ -1181,6 +1295,7 @@ export function WorksheetGrid({
                             value: cell?.text,
                             // A cell in a closed period is read-only to the user (D13).
                             editable: (cell?.editable ?? false) && !cell?.locked,
+                            states: stateWords(cell?.flags ?? 0, cell?.locked ?? false),
                           })}
                           cell={cell}
                           selected={
@@ -1224,5 +1339,42 @@ export function WorksheetGrid({
         </div>
       </div>
     </div>
+  );
+  if (menu === undefined) {
+    return grid;
+  }
+  return (
+    <ContextMenu
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        if (open) {
+          chosenAction.current = undefined;
+        }
+      }}
+    >
+      <ContextMenuTrigger asChild onContextMenu={handleContextMenu}>
+        {grid}
+      </ContextMenuTrigger>
+      {menuOpen && menuTarget !== undefined ? (
+        <CellContextMenuContent
+          state={menu.stateAt(menuTarget)}
+          onChoose={(action) => (chosenAction.current = action)}
+          onClosed={() => {
+            // Runs as the menu unmounts: the cell gets the keyboard back first, and then the
+            // action opens its editor, popover or dialog.
+            const action = chosenAction.current;
+            chosenAction.current = undefined;
+            focusElement(menuTarget);
+            const origin =
+              scrollRef.current?.querySelector<HTMLElement>(
+                `[data-row-key="${CSS.escape(menuTarget.rowKey)}"][data-column-key="${CSS.escape(menuTarget.columnKey)}"]`,
+              ) ?? null;
+            if (action !== undefined) {
+              menu.onAction(action, menuTarget, origin);
+            }
+          }}
+        />
+      ) : null}
+    </ContextMenu>
   );
 }

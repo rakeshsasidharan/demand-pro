@@ -188,6 +188,11 @@ export function createWorksheetRuntime(input: WorksheetRuntimeInput): WorksheetR
   const mainItems = new Map(
     [...dimensions.values()].map((dimension) => [dimension.id, dimension.mainItem.attributeId]),
   );
+  const overrides = new Map(
+    model.measures.flatMap((measure) =>
+      measure.override === undefined ? [] : [[measure.id, measure.override] as const],
+    ),
+  );
   const editor =
     input.editApi === undefined
       ? undefined
@@ -200,6 +205,8 @@ export function createWorksheetRuntime(input: WorksheetRuntimeInput): WorksheetR
           timeIndex,
           dependants: weightedDependants(model.measures),
           locale: input.locale ?? userLocale(),
+          reasonThreshold: (measureId) => overrides.get(measureId)?.reasonRequiredAbovePct,
+          isOverrideMeasure: (measureId) => overrides.has(measureId),
           isAggregate: (row, column) =>
             column.kind === 'total' ||
             column.hasChildren ||

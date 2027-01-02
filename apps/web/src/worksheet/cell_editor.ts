@@ -1,7 +1,10 @@
 import type {
   AttributeCellEditRequest,
+  AttributeHoldRequest,
   CellEditResult,
   EditRejectionReason,
+  HoldResult,
+  OverrideReason,
   RejectedEdit,
 } from '@demandpro/domain';
 import type { DimensionIndex, MeasureRowOfPath, TimeColumn } from '@demandpro/hierarchy';
@@ -13,10 +16,73 @@ import { formatEditText, parseEditText } from './edit_text';
 import type { CellAddress, CellSelection, InteractionStore } from './interaction_store';
 import { pasteTargets, rangeAddresses, rangeOf } from './range';
 import { summariseRange, type RangeStats } from './range_stats';
+import { FLAG_ALL_HELD, FLAG_SOME_HELD, FLAG_SOME_OVERRIDDEN } from './cell_flags';
 
 /** What the editor needs from the API. */
 export interface CellEditApi {
   cellsEdit(request: AttributeCellEditRequest): Promise<CellEditResult>;
+  /** `POST /holds`; without it the cells cannot be held or released. */
+  setHeld?(request: AttributeHoldRequest): Promise<HoldResult>;
+  /** `GET /override-reasons`: the active reason codes. Without it no reason can be chosen. */
+  overrideReasons?(): Promise<readonly OverrideReason[]>;
+}
+
+/** One reason code the user can pick. */
+export interface ReasonChoice {
+  readonly code: string;
+  readonly name: string;
+}
+
+/** What the user answered in the reason popover (UI spec §5.2). */
+export interface ReasonAnswer {
+  readonly reasonCode?: string;
+  readonly note?: string;
+}
+
+/** The reason popover that is open: which cell it hangs on and why it opened. */
+export interface ReasonPrompt {
+  readonly cell: CellAddress;
+  /** Without a reason the edit cannot be saved (D22). */
+  readonly required: boolean;
+  /** The server's explanation, when it was the server that asked. */
+  readonly message: string | undefined;
+  /** A paste asks once for every edit in it; `count` is how many need the reason. */
+  readonly paste: { readonly count: number } | undefined;
+}
+
+/** A clear of overrides waiting for the user's confirmation (D21). */
+export interface ClearConfirmation {
+  readonly cells: readonly CellAddress[];
+  /** Leaf cells in the cleared scopes, from the dry run. */
+  readonly leafCount: number;
+  /** Held leaves in those scopes that keep their overrides (D23). */
+  readonly heldCount: number;
+  /** Some cell is above a leaf: it clears every override below it. */
+  readonly aggregate: boolean;
+  readonly pending: boolean;
+}
+
+/** What the cell menu offers for a cell (UI spec §5.3). */
+export interface CellMenuState {
+  /** The cell can be edited, so "Edit with reason…" is offered. */
+  readonly editable: boolean;
+  /** "Clear override": only on an override measure; enabled when something is overridden. */
+  readonly clearOverride: 'hidden' | 'disabled' | 'enabled';
+  /** "Hold": some cell in scope is not held. */
+  readonly canHold: boolean;
+  /** "Release hold": some cell in scope is held. */
+  readonly canRelease: boolean;
+}
+
+/** What holding or releasing did. */
+export type HoldOutcome =
+  | { readonly ok: true; readonly leafCount: number }
+  | { readonly ok: false; readonly message: string };
+
+/** What clearing overrides did. */
+export interface ClearSummary {
+  readonly cleared: number;
+  readonly rejected: number;
 }
 
 /** The message of every rejection reason the server can give (tech spec §8.4). */
@@ -68,7 +134,8 @@ export interface PendingEdit {
 
 /** An edit the server refused. The cell shows its old value again and says why. */
 export interface CellRejection {
-  readonly reason: EditRejectionReason | 'request_failed';
+  /** `action_failed`: a clear the server refused or could not be sent; it has no value to retry. */
+  readonly reason: EditRejectionReason | 'request_failed' | 'action_failed';
   readonly message: string;
   /** The value the cell holds now, for a conflict. */
   readonly currentValue?: number | null;
@@ -83,6 +150,8 @@ export interface EditConfirmation {
   readonly leafCount: number;
   /** Held leaves in scope that keep their values (D23). */
   readonly heldCount: number;
+  /** The reason the user gave for this edit, sent again when they confirm. */
+  readonly reason?: ReasonAnswer | undefined;
 }
 
 /** What a paste did (tech spec §10.4): applied, never sent, and refused by the server. */
@@ -112,6 +181,15 @@ export interface EditSessionState {
   readonly draftError: DraftError | undefined;
   /** False once the user turned the aggregate confirmation off for this session. */
   readonly confirmAggregates: boolean;
+  /** The reason popover, while it is open. */
+  readonly reasonPrompt: ReasonPrompt | undefined;
+  /** The active reason codes once loaded; `undefined` until then. */
+  readonly reasons: readonly ReasonChoice[] | undefined;
+  /** Why the reason codes could not be loaded. */
+  readonly reasonsError: string | undefined;
+  /** The reason given last in this session, offered again by default and applied to pastes. */
+  readonly lastReason: ReasonAnswer | undefined;
+  readonly clearConfirmation: ClearConfirmation | undefined;
 }
 
 export type EditSessionStore = StoreApi<EditSessionState>;
@@ -139,6 +217,26 @@ export interface CellEditorOptions {
   readonly locale: string;
   /** A cell above the leaf on either axis (needs the confirmation of §10.4). */
   isAggregate(row: MeasureRowOfPath, column: TimeColumn): boolean;
+  /** The percentage from which an edit of this measure needs a reason (D22), when it has one. */
+  reasonThreshold?(measureId: string): number | undefined;
+  /** Whether the measure overrides a baseline (D21): only then can its overrides be cleared. */
+  isOverrideMeasure?(measureId: string): boolean;
+}
+
+/** Whether a change from `before` to `value` reaches the threshold; the server applies the same test. */
+export function reachesReasonThreshold(
+  before: number | null,
+  value: number | null,
+  threshold: number | undefined,
+): boolean {
+  if (threshold === undefined || value === null) {
+    return false;
+  }
+  return (
+    before === null ||
+    before === 0 ||
+    (Math.abs(value - before) / Math.abs(before)) * 100 >= threshold
+  );
 }
 
 /**
@@ -156,7 +254,19 @@ export class CellEditor {
     confirmation: undefined,
     draftError: undefined,
     confirmAggregates: true,
+    reasonPrompt: undefined,
+    reasons: undefined,
+    reasonsError: undefined,
+    lastReason: undefined,
+    clearConfirmation: undefined,
   }));
+  /** Resolves the reason popover that is open; undefined when it was cancelled. */
+  private reasonResolver: ((answer: ReasonAnswer | undefined) => void) | undefined;
+  /** The cell whose next commit offers the reason popover even when none is required. */
+  private reasonFor: string | undefined;
+  /** The reason each cell's last save was made with, for a retry. */
+  private readonly answers = new Map<string, ReasonAnswer>();
+  private reasonsLoad: Promise<void> | undefined;
   /** Saves run one after the other, so each edit's expected value is the previous one's result. */
   private queue: Promise<void> = Promise.resolve();
   private index:
@@ -230,8 +340,21 @@ export class CellEditor {
     return true;
   }
 
+  /**
+   * "Edit with reason…" (UI spec §5.2): opens the editor as {@link begin} does, and the next
+   * commit asks for a reason even when the measure does not require one.
+   */
+  beginWithReason(address: CellAddress): boolean {
+    if (!this.begin(address)) {
+      return false;
+    }
+    this.reasonFor = addressKey(address);
+    return true;
+  }
+
   /** Escape: closes the editor and drops what was typed. */
   cancel(): void {
+    this.reasonFor = undefined;
     this.options.interaction.getState().endEdit();
     this.session.setState({ draftError: undefined });
   }
@@ -259,16 +382,34 @@ export class CellEditor {
     const cell = this.cached(located);
     interaction.getState().endEdit();
     this.session.setState({ draftError: undefined });
+    const offered = this.reasonFor === addressKey(edit.cell);
+    this.reasonFor = undefined;
     if (cell === undefined || !cell.meta.editable || parsed.value === cell.value) {
       return;
+    }
+    let reason: ReasonAnswer | undefined;
+    const required = reachesReasonThreshold(
+      cell.value,
+      parsed.value,
+      this.options.reasonThreshold?.(located.row.measureId),
+    );
+    if (required || offered) {
+      // The value shows, in italics, while the popover is open; Esc drops the edit (UI spec §5.2).
+      const key = addressKey(located.address);
+      this.setPending(key, parsed.value);
+      reason = await this.askReason(located.address, { required });
+      if (reason === undefined) {
+        this.rollback(key);
+        return;
+      }
     }
     if (
       this.options.isAggregate(located.row, located.column) &&
       this.session.getState().confirmAggregates
     ) {
-      await this.preview(located, parsed.value);
+      await this.preview(located, parsed.value, reason);
     } else {
-      await this.save(located, parsed.value);
+      await this.save(located, parsed.value, undefined, reason);
     }
   }
 
@@ -360,21 +501,46 @@ export class CellEditor {
       return Promise.resolve({ applied: 0, skipped, closed, rejected: 0 });
     }
     this.dismissNotice();
-    const pending = { ...this.session.getState().pending };
-    for (const edit of batch) {
-      pending[addressKey(edit.located.address)] = { value: edit.value };
-    }
-    this.session.setState({ pending });
-    const run = async (): Promise<PasteSummary> => {
-      const summary = await this.sendBatch(batch);
-      return { ...summary, skipped, closed };
-    };
-    const next = this.queue.then(run, run);
-    this.queue = next.then(
-      () => undefined,
-      () => undefined,
+    const needing = batch.filter((edit) =>
+      reachesReasonThreshold(
+        edit.expected,
+        edit.value,
+        this.options.reasonThreshold?.(edit.located.row.measureId),
+      ),
     );
-    return next;
+    const start = async (): Promise<PasteSummary> => {
+      let reason = this.session.getState().lastReason;
+      if (needing.length > 0 && reason?.reasonCode === undefined) {
+        // Nothing to reuse: ask once for the whole paste (UI spec §5.2).
+        reason = await this.askReason(anchor, {
+          required: true,
+          paste: { count: needing.length },
+        });
+        if (reason === undefined) {
+          return { applied: 0, skipped: skipped + batch.length, closed, rejected: 0 };
+        }
+      }
+      const withReason = new Set(needing);
+      const sent = batch.map((edit) =>
+        withReason.has(edit) && reason !== undefined ? { ...edit, reason } : edit,
+      );
+      const pending = { ...this.session.getState().pending };
+      for (const edit of sent) {
+        pending[addressKey(edit.located.address)] = { value: edit.value };
+      }
+      this.session.setState({ pending });
+      const run = async (): Promise<PasteSummary> => {
+        const summary = await this.sendBatch(sent);
+        return { ...summary, skipped, closed };
+      };
+      const next = this.queue.then(run, run);
+      this.queue = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
+    };
+    return start();
   }
 
   /** Sends pasted edits in requests of at most {@link MAX_EDITS_PER_REQUEST}, in order. */
@@ -395,7 +561,9 @@ export class CellEditor {
     };
     for (let from = 0; from < batch.length; from += MAX_EDITS_PER_REQUEST) {
       const chunk = batch.slice(from, from + MAX_EDITS_PER_REQUEST);
-      const items = chunk.map((edit) => this.editItem(edit.located, edit.value, edit.expected));
+      const items = chunk.map((edit) =>
+        this.editItem(edit.located, edit.value, edit.expected, edit.reason),
+      );
       if (scenarioId === undefined || items.some((item) => item === undefined)) {
         for (const edit of batch.slice(from)) {
           settle(edit, failure(edit.value));
@@ -451,13 +619,17 @@ export class CellEditor {
   }
 
   /** Asks the server how many leaves an aggregate edit reaches, then waits for the user. */
-  private async preview(located: Located, value: number | null): Promise<void> {
+  private async preview(
+    located: Located,
+    value: number | null,
+    given?: ReasonAnswer,
+  ): Promise<void> {
     const key = addressKey(located.address);
     this.setPending(key, value);
-    const attempt = await this.send(located, value, true);
-    if (attempt.kind === 'rejected') {
-      this.rollback(key, attempt.rejection(value));
-    } else if (attempt.kind === 'failed') {
+    const { attempt, reason } = await this.sendAskingReason(located, value, true, undefined, given);
+    if (attempt === undefined) {
+      this.rollback(key);
+    } else if (attempt.kind !== 'applied') {
       this.rollback(key, attempt.rejection(value));
     } else {
       this.session.setState({
@@ -466,6 +638,7 @@ export class CellEditor {
           value,
           leafCount: attempt.applied.leafCount,
           heldCount: attempt.applied.heldCount,
+          reason,
         },
       });
     }
@@ -483,7 +656,7 @@ export class CellEditor {
       this.rollback(addressKey(confirmation.cell));
       return;
     }
-    await this.save(located, confirmation.value);
+    await this.save(located, confirmation.value, undefined, confirmation.reason);
   }
 
   /** The user declined the aggregate edit: the old value shows again. */
@@ -512,13 +685,353 @@ export class CellEditor {
       return;
     }
     // A conflict carries the value the server holds; the retry expects exactly that.
-    await this.save(located, rejection.attempted, rejection.currentValue);
+    await this.save(located, rejection.attempted, rejection.currentValue, this.answers.get(key));
   }
 
   /** Closes the message of a rejection. */
   dismiss(address: CellAddress): void {
     this.session.setState({
       rejections: omit(this.session.getState().rejections, addressKey(address)),
+    });
+  }
+
+  /** The active reason codes, loaded once; a failure is shown in the popover and retried on the next one. */
+  private ensureReasons(): Promise<void> {
+    if (this.session.getState().reasons !== undefined) {
+      return Promise.resolve();
+    }
+    const load = this.options.api.overrideReasons;
+    if (load === undefined) {
+      this.session.setState({ reasons: [] });
+      return Promise.resolve();
+    }
+    this.reasonsLoad ??= load
+      .call(this.options.api)
+      .then(
+        (reasons) => {
+          this.session.setState({
+            reasons: reasons
+              .filter((reason) => reason.active)
+              .sort((a, b) => a.sortOrder - b.sortOrder)
+              .map((reason) => ({ code: reason.code, name: reason.name })),
+            reasonsError: undefined,
+          });
+        },
+        () => {
+          this.session.setState({ reasonsError: 'The reasons could not be loaded. Try again.' });
+        },
+      )
+      .finally(() => {
+        this.reasonsLoad = undefined;
+      });
+    return this.reasonsLoad;
+  }
+
+  /**
+   * Opens the reason popover on a cell and waits for the answer: the reason and note, or
+   * `undefined` when the user cancelled (UI spec §5.2). A popover still open is cancelled.
+   */
+  private askReason(
+    cell: CellAddress,
+    options: {
+      required: boolean;
+      message?: string;
+      paste?: { count: number };
+    },
+  ): Promise<ReasonAnswer | undefined> {
+    this.reasonResolver?.(undefined);
+    return new Promise((resolve) => {
+      this.reasonResolver = resolve;
+      this.session.setState({
+        reasonPrompt: {
+          cell,
+          required: options.required,
+          message: options.message,
+          paste: options.paste,
+        },
+      });
+      void this.ensureReasons();
+    });
+  }
+
+  /** The user chose a reason and confirmed. */
+  answerReason(answer: ReasonAnswer): void {
+    const resolve = this.reasonResolver;
+    this.reasonResolver = undefined;
+    this.session.setState({
+      reasonPrompt: undefined,
+      ...(answer.reasonCode === undefined ? {} : { lastReason: answer }),
+    });
+    resolve?.(answer);
+  }
+
+  /** Esc or Cancel in the reason popover: the edit is dropped. */
+  cancelReason(): void {
+    const resolve = this.reasonResolver;
+    this.reasonResolver = undefined;
+    this.session.setState({ reasonPrompt: undefined });
+    resolve?.(undefined);
+  }
+
+  /**
+   * Sends an edit and, when the server wants a reason (a threshold the client did not know, or a
+   * reason that was deactivated meanwhile), asks for one and sends it again. `attempt` is
+   * `undefined` when the user cancelled the question.
+   */
+  private async sendAskingReason(
+    located: Located,
+    value: number | null,
+    dryRun: boolean,
+    expected: number | null | undefined,
+    given: ReasonAnswer | undefined,
+  ): Promise<{ attempt: SendOutcome | undefined; reason: ReasonAnswer | undefined }> {
+    let reason = given;
+    let attempt = await this.send(located, value, dryRun, expected, reason);
+    if (
+      attempt.kind === 'rejected' &&
+      (attempt.code === 'reason_required' || attempt.code === 'unknown_reason')
+    ) {
+      if (attempt.code === 'unknown_reason') {
+        this.session.setState({ reasons: undefined });
+      }
+      reason = await this.askReason(located.address, { required: true, message: attempt.message });
+      if (reason === undefined) {
+        return { attempt: undefined, reason: undefined };
+      }
+      attempt = await this.send(located, value, dryRun, expected, reason);
+    }
+    return { attempt, reason };
+  }
+
+  /**
+   * The cells a menu action on `address` reaches: the selected range when it holds the cell,
+   * otherwise the cell alone (UI spec §5.3).
+   */
+  private targets(address: CellAddress): Located[] {
+    const model = this.options.controller.getViewModel();
+    const range = rangeOf(model, this.options.interaction.getState().selection);
+    const inRange =
+      range === undefined
+        ? []
+        : rangeAddresses(model, range)
+            .flat()
+            .filter((candidate) => addressKey(candidate) === addressKey(address));
+    const addresses =
+      inRange.length > 0 && range !== undefined ? rangeAddresses(model, range).flat() : [address];
+    return addresses.flatMap((candidate) => {
+      const located = this.locate(candidate);
+      return located === undefined ? [] : [located];
+    });
+  }
+
+  /** What the cell menu offers for a cell and the selection it sits in. */
+  menuState(address: CellAddress): CellMenuState {
+    const targets = this.targets(address);
+    const flags = targets.map((target) => this.cached(target)?.flags ?? 0);
+    const first = this.locate(address);
+    const overrideMeasure =
+      first !== undefined && this.options.isOverrideMeasure?.(first.row.measureId) === true;
+    const editable = this.canEdit(address);
+    const anyOverridden = flags.some((value) => (value & FLAG_SOME_OVERRIDDEN) !== 0);
+    const canHoldAll = this.options.api.setHeld !== undefined && targets.length > 0;
+    return {
+      editable,
+      clearOverride: !overrideMeasure
+        ? 'hidden'
+        : editable && anyOverridden
+          ? 'enabled'
+          : 'disabled',
+      canHold: canHoldAll && flags.some((value) => (value & FLAG_ALL_HELD) === 0),
+      canRelease: canHoldAll && flags.some((value) => (value & FLAG_SOME_HELD) !== 0),
+    };
+  }
+
+  /** Holds or releases the open leaves under the target cells (D23) and refreshes their markers. */
+  async setHeld(address: CellAddress, held: boolean): Promise<HoldOutcome> {
+    const { scenarioId } = this.options.controller.getViewModel();
+    const targets = this.targets(address);
+    const api = this.options.api;
+    if (scenarioId === undefined || api.setHeld === undefined || targets.length === 0) {
+      return { ok: false, message: 'These cells cannot be held.' };
+    }
+    try {
+      const result = await api.setHeld({
+        scenarioId,
+        worksheetId: this.options.worksheetId,
+        cells: targets.map((target) => ({
+          path: [...target.row.path],
+          measureId: target.row.measureId,
+          periodId: target.column.periodId,
+        })),
+        held,
+      });
+      await this.options.cache.acknowledgeEdit(scenarioId, result.versions);
+      for (const target of targets) {
+        const scope = this.editedScope(target);
+        if (scope !== undefined) {
+          this.options.cache.invalidateOverlapping(
+            scope,
+            this.options.timeIndex,
+            this.options.dependants,
+          );
+        }
+      }
+      await this.options.cache.idle();
+      return { ok: true, leafCount: result.results.reduce((sum, item) => sum + item.leafCount, 0) };
+    } catch {
+      return {
+        ok: false,
+        message: held
+          ? 'The cells could not be held. Check your connection and retry.'
+          : 'The hold could not be released. Check your connection and retry.',
+      };
+    }
+  }
+
+  /** The clear request of the cells that hold an override, or undefined when there is none. */
+  private clearRequest(
+    targets: readonly Located[],
+    dryRun: boolean,
+  ): { request: AttributeCellEditRequest; cells: Located[] } | undefined {
+    const { scenarioId } = this.options.controller.getViewModel();
+    const cells = targets.filter((target) => {
+      const cell = this.cached(target);
+      return (
+        cell !== undefined &&
+        cell.meta.editable &&
+        (cell.flags & FLAG_SOME_OVERRIDDEN) !== 0 &&
+        this.options.isOverrideMeasure?.(target.row.measureId) === true &&
+        !this.inClosedPeriod(target)
+      );
+    });
+    if (scenarioId === undefined || cells.length === 0) {
+      return undefined;
+    }
+    return {
+      cells,
+      request: {
+        scenarioId,
+        worksheetId: this.options.worksheetId,
+        edits: cells.map((target) => ({
+          path: [...target.row.path],
+          measureId: target.row.measureId,
+          periodId: target.column.periodId,
+          value: null,
+          expectedValue: this.cached(target)?.value ?? null,
+          clear: true,
+        })),
+        ...(dryRun ? { dryRun: true } : {}),
+      },
+    };
+  }
+
+  /**
+   * "Clear override": asks the server, with a dry run, how many leaves the clear reaches, and
+   * waits for the user's confirmation (D21, UI spec §5.3). Returns false when no target cell
+   * holds an override or the server refused.
+   */
+  async beginClear(address: CellAddress): Promise<boolean> {
+    const prepared = this.clearRequest(this.targets(address), true);
+    if (prepared === undefined) {
+      return false;
+    }
+    let result: CellEditResult;
+    try {
+      result = await this.options.api.cellsEdit(prepared.request);
+    } catch {
+      this.showRejection(address, EDIT_REQUEST_FAILED);
+      return false;
+    }
+    const refused = result.rejected[0];
+    if (refused !== undefined) {
+      const cell = prepared.cells[refused.index]?.address ?? address;
+      this.showRejection(
+        cell,
+        refused.message === '' ? EDIT_REJECTION_MESSAGES[refused.reason] : refused.message,
+      );
+      return false;
+    }
+    this.session.setState({
+      clearConfirmation: {
+        cells: prepared.cells.map((cell) => cell.address),
+        leafCount: result.applied.reduce((sum, item) => sum + item.leafCount, 0),
+        heldCount: result.applied.reduce((sum, item) => sum + item.heldCount, 0),
+        aggregate: prepared.cells.some((cell) => this.options.isAggregate(cell.row, cell.column)),
+        pending: false,
+      },
+    });
+    return true;
+  }
+
+  /** The user confirmed: clears the overrides and waits for the cells to be fetched again. */
+  async confirmClear(): Promise<ClearSummary> {
+    const { clearConfirmation } = this.session.getState();
+    if (clearConfirmation === undefined) {
+      return { cleared: 0, rejected: 0 };
+    }
+    this.session.setState({ clearConfirmation: { ...clearConfirmation, pending: true } });
+    const targets = clearConfirmation.cells.flatMap((cell) => {
+      const located = this.locate(cell);
+      return located === undefined ? [] : [located];
+    });
+    const prepared = this.clearRequest(targets, false);
+    const done = (): void => this.session.setState({ clearConfirmation: undefined });
+    if (prepared === undefined) {
+      done();
+      return { cleared: 0, rejected: targets.length };
+    }
+    const { scenarioId } = prepared.request;
+    const run = async (): Promise<ClearSummary> => {
+      let result: CellEditResult;
+      try {
+        result = await this.options.api.cellsEdit(prepared.request);
+      } catch {
+        this.showRejection(clearConfirmation.cells[0] as CellAddress, EDIT_REQUEST_FAILED);
+        return { cleared: 0, rejected: prepared.cells.length };
+      }
+      const refused = result.rejected[0];
+      if (refused !== undefined) {
+        const cell = prepared.cells[refused.index]?.address ?? clearConfirmation.cells[0];
+        this.showRejection(
+          cell as CellAddress,
+          refused.message === '' ? EDIT_REJECTION_MESSAGES[refused.reason] : refused.message,
+        );
+      }
+      await this.options.cache.acknowledgeEdit(scenarioId, result.versions);
+      for (const entry of result.applied) {
+        const target = prepared.cells[entry.index];
+        const scope = target === undefined ? undefined : this.editedScope(target);
+        if (scope !== undefined) {
+          this.options.cache.invalidateOverlapping(
+            scope,
+            this.options.timeIndex,
+            this.options.dependants,
+          );
+        }
+      }
+      await this.options.cache.idle();
+      return { cleared: result.applied.length, rejected: result.rejected.length };
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    const summary = await next;
+    done();
+    return summary;
+  }
+
+  /** The user declined the clear. */
+  declineClear(): void {
+    this.session.setState({ clearConfirmation: undefined });
+  }
+
+  private showRejection(address: CellAddress, message: string): void {
+    const state = this.session.getState();
+    const refusal: CellRejection = { reason: 'action_failed', message, attempted: null };
+    this.session.setState({
+      rejections: { ...state.rejections, [addressKey(address)]: refusal },
     });
   }
 
@@ -547,6 +1060,7 @@ export class CellEditor {
     located: Located,
     value: number | null,
     expectedValue: number | null,
+    reason?: ReasonAnswer,
   ): AttributeCellEditRequest['edits'][number] | undefined {
     const { scenarioId } = this.options.controller.getViewModel();
     if (scenarioId === undefined) {
@@ -558,6 +1072,8 @@ export class CellEditor {
       periodId: located.column.periodId,
       value,
       expectedValue,
+      ...(reason?.reasonCode === undefined ? {} : { reasonCode: reason.reasonCode }),
+      ...(reason?.note === undefined ? {} : { note: reason.note }),
     };
   }
 
@@ -566,9 +1082,10 @@ export class CellEditor {
     value: number | null,
     expectedValue: number | null,
     dryRun: boolean,
+    reason?: ReasonAnswer,
   ): AttributeCellEditRequest | undefined {
     const { scenarioId } = this.options.controller.getViewModel();
-    const edit = this.editItem(located, value, expectedValue);
+    const edit = this.editItem(located, value, expectedValue, reason);
     if (scenarioId === undefined || edit === undefined) {
       return undefined;
     }
@@ -599,6 +1116,7 @@ export class CellEditor {
     value: number | null,
     dryRun: boolean,
     expected?: number | null,
+    reason?: ReasonAnswer,
   ): Promise<SendOutcome> {
     const cell = this.cached(located);
     const request = this.request(
@@ -606,6 +1124,7 @@ export class CellEditor {
       value,
       expected === undefined ? (cell?.value ?? null) : expected,
       dryRun,
+      reason,
     );
     if (request === undefined) {
       return { kind: 'failed', rejection: (attempted) => failure(attempted) };
@@ -614,7 +1133,12 @@ export class CellEditor {
       const result = await this.options.api.cellsEdit(request);
       const rejected = result.rejected.find((entry) => entry.index === 0);
       if (rejected !== undefined) {
-        return { kind: 'rejected', rejection: (attempted) => rejection(rejected, attempted) };
+        return {
+          kind: 'rejected',
+          code: rejected.reason,
+          message: rejected.message,
+          rejection: (attempted) => rejection(rejected, attempted),
+        };
       }
       const applied = result.applied.find((entry) => entry.index === 0);
       return applied === undefined
@@ -626,14 +1150,34 @@ export class CellEditor {
   }
 
   /** Saves an edit after the ones before it, showing the value at once. */
-  private save(located: Located, value: number | null, expected?: number | null): Promise<void> {
+  private save(
+    located: Located,
+    value: number | null,
+    expected?: number | null,
+    given?: ReasonAnswer,
+  ): Promise<void> {
     const key = addressKey(located.address);
     this.setPending(key, value);
     const run = async (): Promise<void> => {
-      const attempt = await this.send(located, value, false, expected);
+      const { attempt, reason } = await this.sendAskingReason(
+        located,
+        value,
+        false,
+        expected,
+        given,
+      );
+      if (attempt === undefined) {
+        this.rollback(key);
+        return;
+      }
       if (attempt.kind !== 'applied') {
         this.rollback(key, attempt.rejection(value));
         return;
+      }
+      if (reason === undefined) {
+        this.answers.delete(key);
+      } else {
+        this.answers.set(key, reason);
       }
       const edited = this.editedScope(located);
       if (edited !== undefined) {
@@ -659,11 +1203,17 @@ interface PastedEdit {
   readonly located: Located;
   readonly value: number | null;
   readonly expected: number | null;
+  readonly reason?: ReasonAnswer;
 }
 
 type SendOutcome =
   | { kind: 'applied'; applied: CellEditResult['applied'][number]; result: CellEditResult }
-  | { kind: 'rejected'; rejection: (attempted: number | null) => CellRejection }
+  | {
+      kind: 'rejected';
+      code: EditRejectionReason;
+      message: string;
+      rejection: (attempted: number | null) => CellRejection;
+    }
   | { kind: 'failed'; rejection: (attempted: number | null) => CellRejection };
 
 function rejection(entry: RejectedEdit, attempted: number | null): CellRejection {

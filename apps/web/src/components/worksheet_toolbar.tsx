@@ -16,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { AttributeWorksheetController } from '../worksheet/attribute_worksheet_controller';
 import type { AttributeWorksheetStore } from '../worksheet/attribute_worksheet_store';
 import type { DepthOption, WorksheetToolbarOptions } from '../worksheet/runtime';
+import { CellLegend } from './cell_legend';
 import { KeyboardHelp } from './keyboard_help';
 import { WorksheetFilter } from './worksheet_filter';
 import { WorksheetSearch } from './worksheet_search';
@@ -87,6 +88,7 @@ export function WorksheetToolbar({ controller, store, options }: WorksheetToolba
         filters={filters}
         dimensionNames={options.dimensionNames}
       />
+      <CellLegend />
       <KeyboardHelp />
     </div>
   );

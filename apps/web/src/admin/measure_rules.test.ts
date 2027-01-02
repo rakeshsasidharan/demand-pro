@@ -36,6 +36,13 @@ const MEASURE: AttributeMeasure = {
   spreadFallback: 'equal',
   numberFormat: NUMBER_FORMAT,
 };
+const BASELINE: AttributeMeasure = {
+  ...MEASURE,
+  id: '71',
+  code: 'STAT',
+  name: 'Statistical forecast',
+  editable: false,
+};
 const context = (extra: Partial<MeasureContext> = {}): MeasureContext => ({
   cubes: [CUBE],
   dimensions: DIMENSIONS,
@@ -71,6 +78,50 @@ describe('checkDraft', () => {
       editable: true,
       spreadFallback: 'equal',
     });
+  });
+
+  it('builds the override of a measure with a baseline and a reason threshold', () => {
+    const result = checkDraft(
+      draft({ baselineMeasureId: '71', reasonThreshold: '12.5' }),
+      context({ measures: [MEASURE, BASELINE] }),
+    );
+    expect(result.problems).toEqual([]);
+    expect(result.payload?.override).toEqual({
+      baselineMeasureId: '71',
+      reasonRequiredAbovePct: 12.5,
+    });
+  });
+
+  it('leaves the threshold out when it is empty, and the override out without a baseline', () => {
+    expect(
+      checkDraft(draft({ baselineMeasureId: '71' }), context({ measures: [MEASURE, BASELINE] }))
+        .payload?.override,
+    ).toEqual({
+      baselineMeasureId: '71',
+    });
+    expect(
+      checkDraft(draft({ reasonThreshold: '10' }), context({ measures: [MEASURE, BASELINE] }))
+        .payload?.override,
+    ).toBeUndefined();
+  });
+
+  it('refuses a threshold that is not above zero', () => {
+    const result = checkDraft(
+      draft({ baselineMeasureId: '71', reasonThreshold: '0' }),
+      context({ measures: [MEASURE, BASELINE] }),
+    );
+    expect(result.payload).toBeUndefined();
+    expect(result.problems.join(' ')).toMatch(/greater than 0/);
+  });
+
+  it('reads the override of a measure back into its draft', () => {
+    expect(
+      draftFromMeasure({
+        ...MEASURE,
+        override: { baselineMeasureId: '71', reasonRequiredAbovePct: 10 },
+      }),
+    ).toMatchObject({ baselineMeasureId: '71', reasonThreshold: '10' });
+    expect(draftFromMeasure(MEASURE)).toMatchObject({ baselineMeasureId: '', reasonThreshold: '' });
   });
 
   it('requires a cube and configured time', () => {

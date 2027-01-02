@@ -15,7 +15,7 @@ function escape(text: string): string {
 
 /**
  * One value cell, found by its accessible name: `<measure> for <values>, <period>: <value>,
- * editable|read-only`. `values` are the labels of the row's path, top first (tech spec §10.7).
+ * [overridden, held, locked,] editable|read-only`. `values` are the labels of the row's path, top first (tech spec §10.7).
  */
 export function cell(
   page: Page,
@@ -88,9 +88,14 @@ export async function reveal(target: Locator): Promise<Locator> {
 export async function valueOf(target: Locator): Promise<number | null> {
   await expect(target).toBeVisible();
   // A cell names its value once the values have arrived.
-  await expect(target).toHaveAccessibleName(/: (?:-?\$?[\d,.]+|—), (?:editable|read-only)/);
+  await expect(target).toHaveAccessibleName(
+    /: (?:-?\$?[\d,.]+|—)(?:, (?:overridden|partly overridden|held|partly held|locked))*, (?:editable|read-only)/,
+  );
   const name = (await target.getAttribute('aria-label')) ?? '';
-  const match = /: (.+), (?:editable|read-only)/.exec(name);
+  const match =
+    /: (-?\$?[\d,.]+|—)(?:, (?:overridden|partly overridden|held|partly held|locked))*, (?:editable|read-only)/.exec(
+      name,
+    );
   if (match === null) throw new Error(`Not a value cell: "${name}"`);
   const text = match[1] ?? '';
   if (text === '—') return null;

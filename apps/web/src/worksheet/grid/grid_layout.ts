@@ -67,7 +67,10 @@ export function groupRowName(
   return `${label}${place}${state === undefined ? '' : `, ${state}`}`;
 }
 
-/** The accessible name of a value cell (tech spec §10.8, UI spec §7). */
+/**
+ * The accessible name of a value cell (tech spec §10.8, UI spec §7), for example "Consensus
+ * Forecast for Laptops, EMEA, Q2 2027: 1,250, overridden, held, editable".
+ */
 export function cellName(input: {
   measure: string;
   path: string;
@@ -75,11 +78,14 @@ export function cellName(input: {
   /** Undefined while the cell is loading. */
   value: string | undefined;
   editable: boolean;
+  /** Override, hold and lock words (`stateWords`), between the value and editability. */
+  states?: readonly string[];
 }): string {
   if (input.value === undefined) {
     return `${input.measure} for ${input.path}, ${input.period}: loading`;
   }
-  return `${input.measure} for ${input.path}, ${input.period}: ${input.value}, ${
+  const states = (input.states ?? []).map((word) => `, ${word}`).join('');
+  return `${input.measure} for ${input.path}, ${input.period}: ${input.value}${states}, ${
     input.editable ? 'editable' : 'read-only'
   }`;
 }
