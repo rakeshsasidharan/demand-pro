@@ -767,7 +767,7 @@ Spacing uses Tailwind's 4 px scale and only these steps:
 | Cubes `/admin/cubes` and `/admin/cubes/:id` | `default` | List: `PageHeader` with "New cube" (`Dialog`) and a `DataTable` (Name, Dimensions as `Badge`s, Intersections count, `RowActions`). Detail: `PageHeader`, then `Card` "Dimensions" (`ItemGroup`), then `Card` "Intersections" (`DataTable`, with "Add intersections" opening the member picker in a `Dialog`), then `Card` "Danger zone" with a `destructive` outline button that opens a `ConfirmDialog`. |
 | Measures `/admin/measures`, `/admin/measures/:id` | list `default`, form `narrow` | List: `DataTable` (Name, Code, Cube, Rule `Badge`, Editable `Badge`, `RowActions`). Form: `PageHeader`, then `Card`s per `FieldSet`: General; Aggregation (default rule, per-dimension overrides as an `ItemGroup` with `RowActions`, evaluation order); Editing (editable `Switch`, spread fallback `RadioGroup`; an editable measure is editable at every grouping, TS D28); Validation; Number format (fields with a live preview in a muted box). Sticky `FormFooter`. |
 | Worksheets and scenarios `/admin/worksheets`, `/admin/scenarios` | list `default`, form `narrow` | Worksheets: `DataTable` and form pages as for measures (`Card`s: General, Measures, Rows, Horizon, Default view). **Rows** is an `ItemGroup` of the row attributes in order (ordinal in `ItemMedia`, attribute name, a dimension `Badge` in its colour, `RowActions`: Move up, Move down, Remove), with "Add row attribute" opening a `Command` in a `Popover` grouped by dimension (the main item first, then its attributes), offering only the dimensions of the chosen measures' cubes and hiding attributes already on the list; it is disabled with a `FieldDescription` at 10. **Default view** has the row depth `Select` ("All", then each row attribute) and the time depth. Scenarios: `DataTable` (Name, Based on, Created, `RowActions`: Rename, Copy, Make default, Archive or Restore, Delete), with "New scenario" in a `Dialog`. Delete confirms in an `AlertDialog` (`ConfirmDialog`); the default and the baseline scenario keep the item disabled, and its label says why ("Delete (the default scenario cannot be deleted)"). |
-| Imports `/admin/imports` (#283, #284) | `wide` | `PageHeader` "Imports" with "New import" as the primary action. A `DataTable` of jobs, newest first: Started, Type, File (truncated, full name in a `Tooltip`), Status (`Badge`: Pending, Running with a `Spinner`, Done, Failed, Partly done), Scenarios (for example "2 of 3 done"), By, and `RowActions` (View report, Download report CSV). Rows load 50 at a time with "Load more". The list refreshes every 15 s while a job is active. "New import" opens a `Dialog`: `Select` for the type, a dimension `Select` when the type is main items, a file `Field` with the expected columns in a `FieldDescription`, and "Upload and validate". While uploading it shows a `Progress`; afterwards the new job's row opens the report. A job's report opens in a right `Sheet` (560 px): a summary `Alert` (success, partly done or destructive) with the counts, a per-scenario list with a state `Badge` each, and a `DataTable` of row, column and message (first 200 issues, with a note when truncated). `Empty` when there are no jobs ("No imports yet", with the New import action). Planners get the admin guard; a missing job shows `MissingObject`. |
+| Imports `/admin/imports` (#283, #284) | `wide` | `PageHeader` "Imports" with "New import" as the primary action. A `DataTable` of jobs, newest first: Started, Type, File (truncated, full name in a `Tooltip`), Status (`Badge`: Pending, Running with a `Spinner`, Done, Failed, Partly done), Scenarios (for example "2 of 3 done"), By, and `RowActions` (View report, Download report CSV, Cancel while a job is active, Re-run for a failed or cancelled job). Rows load 50 at a time with "Load more". The list refreshes every 15 s while a job is active. "New import" opens a `Dialog`: `Select` for the type, a dimension `Select` when the type is main items, a file `Field` with the expected columns in a `FieldDescription`, and "Upload and validate". While uploading it shows a `Progress`; afterwards the new job's row opens the report. A job's report opens in a right `Sheet` (560 px): a summary `Alert` (success, partly done or destructive) with the counts, a per-scenario list with a state `Badge` each, and a `DataTable` of row, column and message (first 200 issues, with a note when truncated and a "Download all issues (CSV)" `Button` for the full list). **Cancel** opens a `ConfirmDialog`: "Stop this import and undo what it already landed? Cells edited since stay as they are." The report then lists the kept cells, and the job's `Badge` reads Cancelled or Partly undone. **Re-run** opens the New import dialog with the same file. `Empty` when there are no jobs ("No imports yet", with the New import action). Planners get the admin guard; a missing job shows `MissingObject`. |
 | Reason codes `/admin/reason-codes` (#106) | `default` | `DataTable` (Code, Name, Active `Badge`, order) with `RowActions` (Rename, Move up, Move down, Deactivate or Activate). "New reason code" opens a `Dialog`. |
 | Sign-in, not found, error | centred, `max-w-sm` | A `Card` with the product mark, title, one sentence and the action (Google sign-in `Button`, Back to worksheets, Retry). The legal links sit under the card (`text-xs text-muted-foreground`). |
 | Health gate (waking up) | centred, `max-w-sm` | A `Card` with a `Spinner`, "Waking up DemandPro…" and a muted line on why. It becomes an error `Alert` with Retry after the timeout. |
@@ -832,31 +832,26 @@ state is never shown by colour alone (§1).
   down). It has a `Tooltip` and is a polite live region that announces a change of state once.
 - **Presence:** an avatar stack (`Avatar`, at most 5, then "+N") to the left of the user menu.
   It opens a `Popover` with each person's name and email, and "You" marked. It lists people
-  on the same worksheet and scenario only. The `Popover` is keyboard reachable.
+  on the same worksheet and scenario only. Every planner sees the names (answer 12). The `Popover` is keyboard reachable.
 - **Remote change:** a cell another user changed gets a 1.5 s ring in `--cell-remote`
   (default `var(--chart-3)`, a new app token) and a small corner glyph until the next
   interaction. Its `Tooltip` says "Changed by <name>, <time>". With `prefers-reduced-motion`
   there is no fade, only the glyph. The cell's accessible name adds "changed by <name>".
 - **Editing a cell that changed:** the editor keeps the draft and shows a line under it,
-  "<name> changed this to 1,250. Saving will ask you to resolve it." Enter then follows the
-  existing conflict path: the value reverts, the cell shows the current value and the `Retry`
-  action (§4.4).
+  "<name> changed this to 1,250. Saving will replace it." Enter then saves the draft: last write
+  wins (product spec §15, question 13), and history shows both edits. There is no conflict
+  reply or `Retry` action for a stale value (#300).
 - **Many changes at once** (a large spread by someone else): one `Sonner` toast, "Updated by
   <name>", instead of a highlight on every cell.
 
-### 12.2 Collapsible measure rows (release 2, TS D35, #287)
+### 12.2 Collapsible measure rows: withdrawn
 
-- A chevron `Button` (ghost, `icon-xs`) in the row label cell of each row member, in front
-  of the first measure label (§4.2). Its name is "Collapse measure rows" or "Expand measure
-  rows" and it sets `aria-expanded`.
-- A collapsed row member shows the worksheet's first measure's values in its own row and a
-  count `Badge` "+3 measures" in the label cell.
-- A toolbar `ToggleGroup` "Measure rows": Expanded, Collapsed. Choosing one clears the local
-  choices, and a `Tooltip` says so.
-- Keyboard: Left and Right collapse and expand the focused row member's measure rows when the
-  focus is on its label. Focus stays on the row when it collapses.
+The product owner does not want measure rows to collapse (2027-01-01). Measure rows stay
+always visible (TS D5). The section number is kept so references stay valid.
 
-### 12.3 Conditional formatting (release 2, TS D36, #288, #289)
+### 12.3 Conditional formatting (release 3, moved 2027-01-01, TS D36, #288, #289)
+
+More specification is required: a rule is a formula that switches a style on or off, and each rule chooses its level (leaf cells, totals or both). The layout below is the earlier proposal.
 
 - **Measure form** (§10.10): a `Card` "Conditional formatting" under Number format. An
   `ItemGroup` of at most 5 rules in order, each with `RowActions` (Edit, Move up, Move down,
@@ -871,7 +866,9 @@ state is never shown by colour alone (§1).
   rule label. The toolbar has a "Rules" `Popover` with the legend (swatch, glyph, label,
   measure) for the visible measures.
 
-### 12.4 Measures without time (release 2, TS D37, #291)
+### 12.4 Measures without time (later release, moved 2027-01-01, TS D37, #291)
+
+More specification is required: the owner wants general measure domains, with a user-set aggregation over the attributes outside a measure's domain. The layout below is the earlier narrow proposal.
 
 - A timeless measure's row shows its value in every period cell in muted text, with a
   "not by time" glyph in the row label (the same treatment as "not by Location", D15) and a
@@ -887,8 +884,7 @@ state is never shown by colour alone (§1).
 - The panel header has a `ToggleGroup` (Line, Column), a "Table" `Toggle`, and Close. The chart
   is the shadcn `Chart` (lazy-loaded). Colours are `--chart-1` to `--chart-5`, then the same
   colours with dash patterns and markers. A legend names each series by row path and measure.
-- Several units give one small chart per unit (at most 4), each with its own axis and unit
-  label. Nulls leave a gap. A selection over 8 series or 106 points shows an `Alert` asking to
+- Two units use two y-axes (left and right), each labelled with its unit. Three or more units show an `Alert` asking for at most two. Columns of different time levels plot only the most detailed level, with a note of what was left out. Nulls leave a gap. A selection over 8 series or 106 points shows an `Alert` asking to
   narrow the selection.
 - Accessibility: a one-sentence summary above the chart ("3 series, Jan to Jun, Units; the
   highest is …"), the table view for the same data, and no information in colour alone.

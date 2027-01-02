@@ -1550,9 +1550,10 @@ format number for anything that changes a snapshot.
 | --- | --- | --- | --- |
 | Live editing (D32) | None written. A `fanout` consumer **reads** the table's stream, as the projection Lambda does. Connection items live under `CONN#<scenario>`, never under `SCN#`. | None | None. A push carries no values; a lost or duplicated push costs latency only, because clients fetch values from the log through the normal read (§5.1). |
 | Imports page (D33) | None. A `JOBINDEX` item is written with each `JOB#<id>` item, outside every scenario's log. | None | None |
-| Idempotency keys (D34) | The delta carries optional `reply` (applied and rejected lists, versions) and `reqHash`. The commit id becomes `idem:<hash(user, key)>`. | A delta over 64 KiB carries them in its blob | Invariant 2 already makes a commit id appear at most once. The lookup queries the entries after the client's version (at most 1,000) by key range, so it adds no index. New optional fields: readers first. |
-| Collapsible rows, conditional formatting, charts, pivot (D35, D36, D38, D41) | None | None | None. View state, or model document fields only (D36). |
-| Measures without time (D37) | A change to one has `week = null`. | The base snapshot has a flat section per timeless measure. | A new snapshot format number, readers first. Invariants 4 and 7 (convergence, exact bases) are extended to timeless measures and property-tested with mixed timed and timeless deltas. |
+| Import cancel and undo (D33, #299) | One compensating entry per scenario already landed, commit id `undo:<jobId>:<scenario>`, restoring the replaced values only in cells that still hold the imported value. | A base blob per scenario | As for imports: atomic per scenario, resumable, and a re-read if an edit lands during the merge. |
+| Idempotency keys (D34) | The delta carries optional `reply` (applied and rejected lists, versions) and `reqHash`. The commit id becomes `idem:<hash(user, key)>`. | A delta over 64 KiB carries them in its blob | Invariant 2 already makes a commit id appear at most once. The lookup queries the entries after the client's version (at most 1,000) by key range, so it adds no index. New optional fields: readers first (#285), writers one release later (#298). |
+| Conditional formatting, charts, pivot (D36, D38, D41) | None | None | None. View state, or model document fields only (D36). |
+| Measures without time (D37; moved to a later release, more specification required) | A change to one has `week = null`. | The base snapshot has a flat section per timeless measure. | A new snapshot format number, readers first. Invariants 4 and 7 (convergence, exact bases) are extended to timeless measures and property-tested with mixed timed and timeless deltas. |
 | Formulas (D39) | None. Calculated measures store no values. | None | None. The formula is in the model document. |
 | Statistical forecasting (D40) | One `base` entry per scenario, commit id `forecast:<jobId>:<scenario>`, like an import (§5.5, §15.3). | A base blob per scenario | As for imports: atomic per scenario, resumable, and a re-read if an edit lands during the merge. |
 | Split weeks (D42) | None | None | None. Values stay by week; only roll-ups change. |
@@ -1561,4 +1562,4 @@ format number for anything that changes a snapshot.
 
 The two that matter most to the protocol are idempotency keys, which store a reply in the
 delta, and measures without time, which add a snapshot section. Both get property tests in
-their build issues (#285, #290).
+their build issues (#298, and the later general measure-domain feature).
