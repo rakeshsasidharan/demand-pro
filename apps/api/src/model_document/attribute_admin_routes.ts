@@ -383,6 +383,15 @@ export function attributeAdminTable(
       },
     },
     {
+      method: 'DELETE',
+      url: '/api/admin/scenarios/:id',
+      shared: true,
+      handler: async (request) => {
+        const { id } = IdParams.parse(request.params);
+        return answer(await service.deleteScenario(getActor(request), id));
+      },
+    },
+    {
       method: 'POST',
       url: '/api/admin/scenarios/:id(\\d+)::copy',
       shared: true,

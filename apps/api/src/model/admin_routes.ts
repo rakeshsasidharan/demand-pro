@@ -248,6 +248,13 @@ export const adminModelRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (
       return reply(await service.updateScenario(getActor(request), id, input));
     }),
   );
+  app.delete(
+    '/api/admin/scenarios/:id',
+    either('DELETE', '/api/admin/scenarios/:id', async (request) => {
+      const { id } = IdParams.parse(request.params);
+      return reply(await service.deleteScenario(getActor(request), id));
+    }),
+  );
   app.post(
     '/api/admin/scenarios/:id(\\d+)::copy',
     either('POST', '/api/admin/scenarios/:id(\\d+)::copy', async (request, res) => {

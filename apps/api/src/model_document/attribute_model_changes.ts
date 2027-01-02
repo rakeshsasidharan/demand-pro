@@ -46,7 +46,13 @@ import {
   valueBlocking,
   type AggregatorRegistry,
 } from './measure_changes';
-import { newScenario, scenarioCopy, scenarioView, updatedScenarios } from './scenario_changes';
+import {
+  deletedScenarios,
+  newScenario,
+  scenarioCopy,
+  scenarioView,
+  updatedScenarios,
+} from './scenario_changes';
 import {
   calendarStructureGuard,
   horizonShrinkError,
@@ -695,6 +701,19 @@ export function updateScenario(
     result: scenarioView(updated.next),
     document: { ...document, scenarios: updated.scenarios },
     change: updated.change,
+  };
+}
+
+/** Deletes a scenario that is neither the default nor the baseline (#223). */
+export function deleteScenario(
+  document: AttributeModelDocument,
+  id: string,
+): AttributeChange<null> {
+  const deleted = deletedScenarios(document.scenarios, id);
+  return {
+    result: null,
+    document: { ...document, scenarios: deleted.scenarios },
+    change: deleted.change,
   };
 }
 

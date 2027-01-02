@@ -335,6 +335,14 @@ export type UpdateScenario = z.infer<typeof UpdateScenarioSchema>;
 export const CopyScenarioSchema = z.strictObject({ code: CodeSchema, name: NameSchema });
 export type CopyScenario = z.infer<typeof CopyScenarioSchema>;
 
+/** The code of the seed scenario (D7). It is the reference plan and cannot be deleted (#223). */
+export const BASELINE_SCENARIO_CODE = 'baseline';
+
+/** The baseline scenario is the one coded `baseline`, whatever the letter case. */
+export function isBaselineScenario(scenario: { readonly code: string }): boolean {
+  return scenario.code.trim().toLowerCase() === BASELINE_SCENARIO_CODE;
+}
+
 // --- Responses ---------------------------------------------------------------
 
 /** One blocking item of a `model_constraint` conflict, for example "measure X has 12,400 values". */
