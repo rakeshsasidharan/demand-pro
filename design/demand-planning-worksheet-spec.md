@@ -956,6 +956,96 @@ default and request confirmation where necessary.
     first release, or should the architecture support additional row
     dimensions later?
 
+### Questions for the later releases (added by #217)
+
+**Needs product-owner review.** Each item has a proposed default, used in
+the definition in §17. None is a decision until the product owner confirms
+it or gives another answer. Item 5 above is answered for v1 by D5 and is
+revisited for release 2 in items 15–16.
+
+*Release 2*
+
+11. **Live editing, presence (§17.3.1):** Should presence show only who has
+    the worksheet open (proposed), or also which cell each person is editing?
+12. **Live editing, visibility:** May every planner see the names of the
+    others on the worksheet (proposed), or only admins?
+13. **Live editing, conflicts:** Confirm that the first saved edit wins and
+    the second is a conflict shown to its author (proposed, D9), with no
+    merging and no automatic overwrite.
+14. **Imports page (§17.3.2):** How long must import jobs and their reports
+    stay visible? Should an admin be able to cancel a running job or re-run
+    a failed one from the page? Proposed: all jobs stay listed, no cancel,
+    and a re-run is a new upload.
+15. **Collapsible measure rows (§17.3.4):** What should a collapsed row
+    member show? Proposed: the worksheet's first measure in its own row.
+    The alternative is no values at all.
+16. **Collapsible measure rows:** Is the collapsed state personal and saved in
+    the browser (proposed, D8), or should an admin set a default per worksheet?
+17. **Conditional formatting (§17.3.5):** Are rules against constants enough
+    (proposed), or are rules against another measure, a baseline or a
+    percentage change needed? Should a threshold apply at aggregate levels,
+    where values are larger, or only to leaf cells?
+18. **Conditional formatting:** Is a fixed set of semantic styles enough
+    (proposed), or must admins pick any colour?
+19. **Measures without time (§17.3.6):** Show the value in every period cell,
+    muted (proposed, as D15), or in one fixed column beside the time columns?
+20. **Measures without time:** Are their values independent of closed periods
+    (proposed)? Should an import of them need a scenario only, with no week?
+21. **Charts (§17.3.7):** Are line and column charts enough? For selections
+    with several units, is one chart per unit acceptable (proposed)? Is saving,
+    sharing or exporting a chart needed in a later release?
+
+*Release 3*
+
+22. **Formulas (§17.4.1):** Calculated measures only (proposed), or also
+    formulas typed into single cells? Cell formulas conflict with spreading
+    and the audit trail and would need their own rules.
+23. **Formulas, aggregation:** Confirm the two modes, *calculate at the leaf,
+    then aggregate* and *calculate on the aggregated inputs*, and say which
+    is the default, or whether the admin must choose every time (proposed).
+24. **Formulas, rules:** Which functions are needed (proposed: `ABS`, `MIN`,
+    `MAX`, `IF` with a comparison)? What does a null input give (proposed:
+    null) and what does a division by zero give (proposed: null)? Calculated
+    measures read-only (proposed)?
+25. **Statistical forecasting (§17.4.2):** Which methods (for example moving
+    average, seasonal naive, exponential smoothing with trend and season)?
+    Which accuracy measure should the report show?
+26. **Statistical forecasting, rules:** How much history is the minimum? Are
+    negative results clamped to zero? May planners run a forecast or only
+    admins (proposed)? Only open future weeks written (proposed)? Manual
+    runs only (proposed)?
+27. **Drag-and-drop pivot (§17.4.3):** What does a slicer mean for totals: a
+    narrower total that covers only the chosen value (proposed), or a filter
+    that leaves totals complete (D6)?
+28. **Drag-and-drop pivot:** May an attribute other than time go on the
+    columns? Proposed: no.
+29. **Drag-and-drop pivot:** Can a planner's layout be saved as a shared view
+    or as the worksheet default? Which attributes may a planner move: all of
+    the worksheet cubes' attributes (proposed), or a list the admin picks?
+30. **Split-week allocation (§17.4.4):** Split by calendar days (proposed) or by
+    working days?
+31. **Split-week allocation:** How should non-sum measures (average, last,
+    maximum) treat a split week? Proposed: average weighted by days, and the
+    others by the whole-week rule.
+32. **Split-week allocation:** When a planner edits a month that contains
+    boundary weeks, the boundary weeks also count in the neighbour month.
+    Proposed: spread only across the weeks that lie wholly in that month, and
+    reject the edit if there are none. Is a displayed total that differs from
+    the typed value by rounding acceptable?
+33. **Split-week allocation:** May the policy change after values exist
+    (proposed: yes, with a confirmation, because weekly values do not change)?
+34. **Separate AWS accounts (§17.4.5):** Which account becomes prod (proposed:
+    the current one, so prod data never moves, and a new dev account is
+    added)? Who owns the AWS organisation and billing? Does DNS stay in its
+    current account?
+35. **Reattribution (§17.4.6):** May a changeover be dated before the
+    closed-through date (proposed: no, unless an admin confirms)?
+36. **Reattribution, changes:** Can a recorded changeover be edited or removed
+    (proposed: yes, by an admin, with an audit record), and may one item have
+    several changeovers on one attribute (proposed: yes, one per week)?
+37. **Reattribution, history and import:** Should history show the value in
+    force in each week (proposed)? Is a bulk file of changeovers needed?
+
 ## 16. Implementation guidance for builder agents
 
 Work in small, testable increments. Recommended order:
@@ -991,46 +1081,345 @@ determines which periods are visible as columns. Each cell is the
 correctly aggregated value for that product member, measure, and time
 period. Product and time expansion operate independently.
 
-## 17. Later releases (to be scoped)
+## 17. Later releases
 
-These features are **not part of the first release**. Each is named here
-with its target release, but none is defined yet. Do not build any of them
-until it has a product definition here and a design in the tech spec.
-Defining them is tracked by #217.
+These features are **not part of the first release**. Each one is now
+**defined** in §17.3 (release 2) or §17.4 (release 3), designed in the tech
+spec (§18, with a decision row in §3) and, where it has UI, entered in the UI
+spec (§12 and §10.10). Defining them was tracked by #217. The definitions
+follow the rules of this spec: where a business rule is not decided, the
+definition states a **proposed default** and the question is recorded in §15
+(items 11–37) for the product owner. **Do not build a feature until its
+questions in §15 are answered.** A proposed default is not a decision.
 
 Each feature is defined in four steps:
 
 1.  A product definition in this spec: the problem, who it is for,
-    behaviour, rules, edge cases and acceptance criteria. Open questions
-    go to the product owner (§15), not into invented rules.
+    behaviour, rules, edge cases and acceptance criteria.
 2.  A design in the tech spec: a decision row in §3, then the model,
-    storage, API, UI, performance, security and cost impact.
+    storage, API, UI, performance, security and cost impact (§18).
 3.  UI spec entries for any new page, panel or control.
 4.  Build issues with acceptance criteria, tests and dependencies, added
-    to tech spec §16.
+    to tech spec §16. Release 2 has them; release 3 gets them after
+    release 2 and the product owner's answers.
 
 ### 17.1 Release 2
 
-| Feature | Source | Today |
-|---|---|---|
-| **Live editing together:** other users' edits appear without a reload, presence (who else has the worksheet open), and how conflicts are shown | §3 | Each edit saves at once. The client polls for new versions every 60 s and on focus. A stale edit is rejected as a conflict (TS D9, §10.3). |
-| **Admin › Imports page** (`/admin/imports`): job list, status, report and upload | UI spec §3.1, §3.3 | The import API exists (#40). The route is listed, but the page has no layout and no issue. |
-| **Server-read idempotency keys** on `PATCH /cells` and `POST /holds` | TS D26 (5), §6.4 | The API accepts the keys, but the HTTP layer does not read them. |
-| **Collapsible measure rows** under each row member | §15 (5), TS D5 | Measures are always visible in v1. |
-| **Conditional formatting** by measure | §6.3 | Not designed. |
-| **Measures without a time dimension**, and how they show when columns are time | TS D14 | Every measure includes time. |
-| **Charts** for a worksheet selection, smaller than a BI suite | §3 | Not designed. The theme already has chart tokens (UI spec §2). |
+| Feature | Source | Today | Defined | Design | Build issues |
+|---|---|---|---|---|---|
+| **Live editing together:** other users' edits appear without a reload, presence, and how conflicts are shown | §3 | Each edit saves at once. The client polls every 60 s and on focus. A stale edit is rejected as a conflict (TS D9, §10.3). | §17.3.1 | TS D32, §18.2; UI §12.1 | #280, #281, #282 |
+| **Admin › Imports page** (`/admin/imports`) | UI spec §3.1, §3.3 | The import API exists (#40). The route is listed, but the page had no layout and no issue. | §17.3.2 | TS D33, §18.3; UI §10.10 | #283, #284 |
+| **Server-read idempotency keys** on `PATCH /cells` and `POST /holds` | TS D26 (5), §6.4 | The API accepts the keys, but the HTTP layer does not read them. | §17.3.3 | TS D34, §18.4 | #285, #286 |
+| **Collapsible measure rows** under each row member | §15 (5), TS D5 | Measures are always visible in v1. | §17.3.4 | TS D35, §18.5; UI §12.2 | #287 |
+| **Conditional formatting** by measure | §6.3 | Not designed. | §17.3.5 | TS D36, §18.6; UI §12.3 | #288, #289 |
+| **Measures without a time dimension**, and how they show when columns are time | TS D14 | Every measure includes time. | §17.3.6 | TS D37, §18.7; UI §12.4 | #290, #291 |
+| **Charts** for a worksheet selection, smaller than a BI suite | §3 | Not designed. The theme already has chart tokens (UI spec §2). | §17.3.7 | TS D38, §18.8; UI §12.5 | #292 |
 
 ### 17.2 Release 3
 
-| Feature | Source | Today |
-|---|---|---|
-| **Formulas:** calculated measures or cell formulas, and how they aggregate and spread | §3 | Measures hold stored values only. |
-| **Statistical forecasting:** generating a baseline measure | §3 | Baselines are imported (TS D21). |
-| **Drag-and-drop pivot:** moving dimensions between rows, columns and slicers per view | §3, TS D10 | Admins fix the rows and slicers per worksheet. Columns are always time. |
-| **Split-week allocation** across months as an explicit calendar policy | §5.3, TS D3 | A week belongs wholly to one month. |
-| **Separate AWS accounts** per environment | TS D18, §17 | Dev and prod share one account, split by prefix and IAM. |
-| **Reattribution:** a page that records a change of a main item's attribute value (for example a server type moving from one vendor to another) with a **changeover date**. Measure values before that date stay with the old value; values from that date on go to the new value, in totals, grouping and history. | #225 | A changed attribute value applies to all weeks at once, and history shows today's value (#225). |
+Release 3 features are defined and designed, but have **no build issues
+yet**. They are broken into issues once release 2 is built and the product
+owner has answered their questions.
+
+| Feature | Source | Today | Defined | Design |
+|---|---|---|---|---|
+| **Formulas:** calculated measures or cell formulas, and how they aggregate and spread | §3 | Measures hold stored values only. | §17.4.1 | TS D39, §18.9; UI §12.6 |
+| **Statistical forecasting:** generating a baseline measure | §3 | Baselines are imported (TS D21). | §17.4.2 | TS D40, §18.10; UI §12.7 |
+| **Drag-and-drop pivot:** moving dimensions between rows, columns and slicers per view | §3, TS D10 | Admins fix the rows per worksheet (D28). Columns are always time. | §17.4.3 | TS D41, §18.11; UI §12.8 |
+| **Split-week allocation** across months as an explicit calendar policy | §5.3, TS D3 | A week belongs wholly to one month. | §17.4.4 | TS D42, §18.12; UI §12.9 |
+| **Separate AWS accounts** per environment | TS D18, §17 | Dev and prod share one account, split by prefix and IAM. | §17.4.5 | TS D43, §18.13 |
+| **Reattribution:** record a change of a main item's attribute value with a **changeover date** | #225 | A changed attribute value applies to all weeks at once, and history shows today's value (#225). | §17.4.6 | TS D44, §18.14; UI §12.10 |
 
 Cell edit history in the grid is not listed here. It is designed (UI spec
 §5.4, TS §8.5) and is open issue #106 in the current release.
+
+### 17.3 Release 2 definitions
+
+Common to every feature below: the product owner's answers to §15 take
+precedence over a proposed default, and every feature keeps the rules of the
+first release (D1 spreads, D13 closed periods, D16 model guards) unless it
+says otherwise.
+
+#### 17.3.1 Live editing together
+
+- **Problem.** Several planners work on one scenario. Today they see each
+  other's edits only after the next 60 s poll and learn of a clash only when
+  their own edit is rejected.
+- **Users.** Planners and admins with the same worksheet and scenario open.
+- **Behaviour.** A cell another user changed updates within a few seconds
+  without a reload, with a brief highlight and "Changed by <user>" in its
+  tooltip. The top bar shows who else has the worksheet open. If a user is
+  editing a cell when someone else changes it, the draft is kept, the new
+  value and its author are shown in the editor, and saving follows the
+  existing expected-value rule: the edit is rejected as a conflict and shows
+  the current value with Retry. If the live connection is lost, the worksheet
+  falls back to polling and says so.
+- **Rules.** No merging or last-write-wins: the first saved edit wins and the
+  second is a conflict (D9). Presence is shown for the same worksheet and
+  scenario only. Live updates never change who may see or edit a value (D12).
+  Presence and connection data are not kept after the session.
+- **Edge cases.** Two users edit the same cell at once; a model change or a
+  scenario switch while connected; a user signs out or the session expires; a
+  laptop wakes from sleep; a very large spread by another user (the client
+  refetches the scenario instead of listing cells); three or more users.
+- **Acceptance criteria.** Another user's edit appears in under 3 s at p95.
+  An edit in progress is never overwritten. Conflicts show the other user's
+  value and name. Presence lists exactly the users on the worksheet and
+  scenario. With the connection down, updates still arrive within 60 s. The
+  idle cost does not rise (TS §18.2).
+- **Open questions.** §15 items 11–13.
+
+#### 17.3.2 Admin › Imports page
+
+- **Problem.** The import API (#40) needs a tool such as `curl`. Admins
+  cannot see job status or the validation report.
+- **Users.** Admins.
+- **Behaviour.** `/admin/imports` lists import jobs newest first (type, file,
+  status, per-scenario progress, who and when). An admin starts an import by
+  choosing a type (and a dimension for main items) and a file, watches it run
+  and opens the report: counts and every issue with file row, column and
+  message, which can be downloaded as CSV.
+- **Rules.** Admin only (D12). The page uses the existing import rules
+  unchanged (§11, TS §5): validation first, nothing written when a row is
+  invalid, atomic per scenario, resumable. It adds no new import type.
+- **Edge cases.** A job that is resumed after a crash; a report with more than
+  200 issues (shown as truncated); two admins upload at once; a job for a
+  dimension that was deleted; a closed-period import (allowed, D13).
+- **Acceptance criteria.** An admin can upload, follow and read a report
+  without using the API directly. Planners cannot open the page. Job status
+  matches the API.
+- **Open questions.** §15 item 14.
+
+#### 17.3.3 Server-read idempotency keys
+
+- **Problem.** If the reply to an edit is lost, the client retries. The retry
+  may turn into a conflict against its own first attempt or repeat a hold
+  action. Users see a false error after a saved edit.
+- **Users.** Every planner, indirectly. No visible control.
+- **Behaviour.** A retry of the same batch returns the original result and
+  changes nothing twice.
+- **Rules.** The key identifies one batch for one user. The same key with a
+  different request is refused. A key is honoured while its commit is still in
+  the log; after that a retry is a new request, and the expected-value check
+  still protects the data. Keys never widen access.
+- **Edge cases.** The reply is lost and the user edits the same cell again; the
+  duplicate is in flight; the key is reused after compaction; a batch where
+  every edit was rejected (nothing to replay).
+- **Acceptance criteria.** A batch retried after a lost reply is applied once
+  and answers with the first result. A different user's key is a new request.
+  A hold sent twice is the same as once.
+- **Open questions.** None. This is technical, and changes no business rule.
+
+#### 17.3.4 Collapsible measure rows
+
+- **Problem.** With many measures, the measure rows under each row member take
+  most of the screen. D5 decided they are always visible in v1.
+- **Users.** Planners.
+- **Behaviour.** A planner collapses the measure rows of one row member with a
+  chevron, or of all rows with a toolbar toggle. A collapsed member keeps its
+  own row, which then shows the worksheet's **first measure** (proposed), and
+  hides the others. Expanding shows them again.
+- **Rules.** Collapsing changes only what is displayed: totals, spreads and
+  history are unchanged. The global toggle clears the local choices, as a
+  global depth change does (D4). The state is saved per worksheet in the
+  browser (D8). The default stays "expanded".
+- **Edge cases.** A row member with one measure; a selection spanning collapsed
+  rows; search or filter hitting a hidden measure row (it expands the row);
+  keyboard focus on a row that collapses.
+- **Acceptance criteria.** Collapsing hides the measure rows and never changes
+  a value. The state survives a reload. Keyboard and screen reader users can
+  collapse and expand.
+- **Open questions.** §15 items 15–16.
+
+#### 17.3.5 Conditional formatting
+
+- **Problem.** Planners scan thousands of cells for the ones that matter, such
+  as a forecast below a threshold. §6.3 left conditional formatting to "a
+  future extension".
+- **Users.** Admins define rules. Planners see them.
+- **Behaviour.** A measure has up to 5 rules, each with a comparison, a value
+  and a style from a fixed set of semantic styles (for example positive,
+  warning, negative, info). Cells of that measure that match the first rule in
+  order take its style at every level, leaf and aggregate alike. A legend
+  lists the rules.
+- **Rules.** Rules compare the displayed value with constants (greater,
+  less, equal, between, empty). Formatting never changes a value and is never
+  the only cue: each rule has a label that screen readers announce. Null cells
+  match only "empty". Rules are part of the measure definition.
+- **Edge cases.** Overlapping rules (first wins); a threshold that means
+  little at aggregate levels (see the open question); units and precision (the
+  displayed rounded value is compared); a rule on an override measure
+  (compared with the effective value).
+- **Acceptance criteria.** Matching cells take the style at all levels.
+  Contrast meets WCAG AA in both themes. Removing a rule restores the default
+  look.
+- **Open questions.** §15 items 17–18.
+
+#### 17.3.6 Measures without a time dimension
+
+- **Problem.** Some values do not vary by week, such as a unit cost per
+  product. Today they have to be stored in every week (D14).
+- **Users.** Admins define them. Planners view and edit them.
+- **Behaviour.** A measure may omit time. In a worksheet whose columns are
+  time, its rows show the one value in every period cell, muted, with a "not
+  by time" indicator (the same treatment as D15), and period totals repeat it.
+  Editing any of those cells edits the one value.
+- **Rules.** Such a measure aggregates over its other dimensions by its own
+  rules. Time is never summed, averaged or spread for it. Its holds and
+  history work as for other measures. A measure's time-ness cannot change
+  while values exist (D16). An override and its baseline must both have time,
+  or both not (D21).
+- **Edge cases.** A worksheet that holds only timeless measures; charts over a
+  timeless measure (drawn as a flat line, or left out; see TS §18.8); a
+  measure used by a calculated measure (§17.4.1); the import file has no week
+  column.
+- **Acceptance criteria.** Values are stored once per intersection. The
+  worksheet shows and edits them as above. Aggregates never use time.
+- **Open questions.** §15 items 19–20.
+
+#### 17.3.7 Charts for a worksheet selection
+
+- **Problem.** Planners want a picture of a few rows over time to check a
+  trend before changing a number. §3 rules out a BI suite.
+- **Users.** Planners.
+- **Behaviour.** A user selects a block of cells and opens the chart panel: a
+  line or column chart with a series per selected row and measure and a
+  point per selected period column. It follows edits and live updates. A
+  table view gives the same numbers.
+- **Rules.** Up to 8 series and 106 points; a larger selection asks the user
+  to narrow it. Series with different units are drawn in separate charts.
+  Nothing is saved, shared or exported in release 2. The chart shows values
+  the user is allowed to see, and nothing more.
+- **Edge cases.** Selections with null cells (gaps); mixed levels (a total and
+  its parts); a selection that includes closed periods; very wide time
+  ranges; dark mode.
+- **Acceptance criteria.** The panel draws the selected cells correctly,
+  follows edits, has a table alternative and adds no more than 5 KB gzipped to
+  the initial worksheet bundle.
+- **Open questions.** §15 item 21.
+
+### 17.4 Release 3 definitions
+
+#### 17.4.1 Formulas
+
+- **Problem.** Planners need values derived from others, such as Revenue =
+  Units × Price, without entering them by hand. §3 rules out an Excel
+  replacement.
+- **Users.** Admins define. Planners view.
+- **Behaviour.** An admin defines a **calculated measure** in the measure
+  form with an expression over other measures of the same cube, for example
+  `[Units] * [Price]`. It appears on the worksheet like any measure, with an
+  "fx" badge, read-only.
+- **Rules (proposed).** Expressions use numbers, `+ - * /`, parentheses, a
+  short list of functions and measure names. They are evaluated for the same
+  intersection and week. **Aggregation is chosen per calculated measure:**
+  either *calculate at the leaf, then aggregate with the measure's rule* (right
+  for Revenue) or *calculate on the aggregated inputs* (right for a ratio such
+  as margin %). No default is assumed until the product owner answers. A cycle
+  is refused. A measure used by a formula cannot be deleted. Calculated
+  measures cannot be edited, held or spread; cell-level formulas are not part
+  of this feature unless the product owner asks for them.
+- **Edge cases.** A null input; division by zero; a formula over a timeless
+  measure (§17.3.6); units of the result; a formula whose inputs are override
+  measures (effective values are used, D21); a very long expression.
+- **Acceptance criteria.** A formula is validated as it is typed. A calculated
+  measure's aggregates equal the chosen rule on sample data. Queries stay
+  within the performance budgets (TS §12).
+- **Open questions.** §15 items 22–24.
+
+#### 17.4.2 Statistical forecasting
+
+- **Problem.** Baseline forecasts are imported from elsewhere (D21). Planners
+  want the system to generate a baseline from history.
+- **Users.** Admins run a forecast. Planners override the result as today.
+- **Behaviour.** An admin chooses a history measure (for example Actuals), a
+  method from a fixed list, a horizon and a scenario, and starts a run. The
+  result is written to a baseline measure as one committed change, with a
+  report of how many series were forecast and skipped.
+- **Rules (proposed).** A run writes only open future weeks. It never changes
+  overrides (they keep priority, D21) or holds. It is audited like an import.
+  Series with too little history are skipped and listed.
+- **Edge cases.** Intermittent demand; negative results; history with holes;
+  a 53-week year; re-running after overrides exist (effective values move
+  under non-overridden leaves); a run while another user edits.
+- **Acceptance criteria.** A run produces reproducible values for a fixed
+  input, reports skipped series and is atomic per scenario.
+- **Open questions.** §15 items 25–26.
+
+#### 17.4.3 Drag-and-drop pivot
+
+- **Problem.** Only admins set a worksheet's rows (D28). Planners who want
+  another grouping must ask an admin.
+- **Users.** Planners, per view.
+- **Behaviour (proposed).** A "Fields" panel lets a planner drag attributes
+  into and out of the row list and reorder it, within the limits of D28 (1 to
+  10), and pick a single value of an attribute as a **slicer**. Keyboard
+  controls do the same.
+- **Rules.** The admin-set rows remain the default, and "Reset view"
+  restores them. A planner's layout is a view setting (D8) and does not
+  change the worksheet. Columns stay time unless the product owner decides
+  otherwise. What a slicer means for totals is an open question.
+- **Edge cases.** An attribute from a dimension the worksheet's cubes do not
+  use; removing every row attribute (only All remains); a slicer on a value no
+  item has; an edit on a sliced view.
+- **Acceptance criteria.** A planner can regroup without an admin. A reset
+  restores the default. Totals on any grouping equal the same data grouped
+  another way, except as the slicer rule says.
+- **Open questions.** §15 items 27–29.
+
+#### 17.4.4 Split-week allocation
+
+- **Problem.** A week that spans two months belongs wholly to one (D3), so a
+  month total can be off by a few days against the calendar.
+- **Users.** Admins set the policy. Planners see monthly figures.
+- **Behaviour (proposed).** The time configuration gets a policy: *whole
+  week* (today) or *split by days*. With a split, a boundary week counts in
+  each month in proportion to its days in that month.
+- **Rules.** Weeks stay the base grain and keep their values. Only
+  roll-ups to month, quarter and year change. Non-additive measures are an
+  open question. The policy is explicit, never inferred.
+- **Edge cases.** A week split across a quarter or year end; a 53-week year;
+  editing a month that contains boundary weeks; a fiscal calendar (weeks
+  already align with months, so nothing splits).
+- **Acceptance criteria.** Month totals under *split by days* equal the
+  day-weighted sum of weeks. Under *whole week* nothing changes.
+- **Open questions.** §15 items 30–33.
+
+#### 17.4.5 Separate AWS accounts per environment
+
+- **Problem.** Dev and prod share one account (D18). A dev mistake or
+  credential could reach prod despite prefixes and IAM.
+- **Users.** The owner and operators. Users see no difference.
+- **Behaviour (proposed).** Dev and prod run in separate AWS accounts under one
+  organisation. The app, domains and sign-in work the same.
+- **Rules.** No production data is copied out of prod. Deploys keep the
+  pipeline order (dev, then prod from `main`). Costs stay within TS §15.6.
+- **Edge cases.** DNS in the shared `rpillai.dev` zone; the Google sign-in
+  redirect URIs; cost allocation and budgets per account; the disaster
+  recovery bundle.
+- **Acceptance criteria.** A credential for the dev account cannot read or
+  change prod resources. Both environments deploy from the pipeline.
+- **Open questions.** §15 item 34.
+
+#### 17.4.6 Reattribution
+
+- **Problem.** A main item can change an attribute value over time, for
+  example a server type moving from one vendor to another. Today a change
+  applies to every week (D29), so past totals move to the new vendor.
+- **Users.** Admins record it. Planners see the result.
+- **Behaviour.** An admin records: main item, attribute, new value and a
+  **changeover week**. Values before the week stay with the old value and
+  values from it belong to the new value, in totals, grouping and history.
+  An item's timeline of values is visible on its page.
+- **Rules (proposed).** The changeover is the start of a week. Several
+  changeovers per item and attribute are allowed in order. Stored values do
+  not change, only which group they count in. An attribute value that a
+  timeline uses cannot be deleted (D16).
+- **Edge cases.** A changeover before the closed-through date; two changeovers
+  on one week; removing a changeover; an aggregate edit whose scope contains
+  an item in two groups; history entries written before the change; an item
+  that is only in the new group for part of the horizon.
+- **Acceptance criteria.** A vendor's total for a past week is the same before
+  and after a later changeover. A week after the changeover counts in the new
+  vendor. History on both vendors shows the right weeks.
+- **Open questions.** §15 items 35–37.
