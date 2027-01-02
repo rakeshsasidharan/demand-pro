@@ -11,3 +11,4 @@ export * from './document_override_service';
 export * from './reason_store';
 export * from './attribute_cell_services';
 export * from './attribute_evaluation';
+export * from './attribute_cell_detail';

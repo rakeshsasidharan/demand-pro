@@ -1,7 +1,10 @@
 import {
+  AttributeCellDetailQuerySchema,
   AttributeCellEditRequestSchema,
   AttributeCellQuerySchema,
   AttributeHoldRequestSchema,
+  type AttributeCellDetail,
+  type AttributeCellDetailQuery,
   type AttributeCellEditRequest,
   type AttributeCellQuery,
   type AttributeCellQueryResult,
@@ -47,6 +50,8 @@ export interface CellRoutesOptions {
    * Without it every request is read as a tree request.
    */
   attributeService?: AttributeCellPorts;
+  /** Serves `GET /cells/detail`, the override and hold detail of one cell; without it the route does not exist. */
+  detailService?: { detail(query: AttributeCellDetailQuery): Promise<AttributeCellDetail> };
   /** Serves `PATCH /cells`; without it only the query route exists. */
   editService?: CellEditPort;
   /** Serves `POST /holds`; without it the route does not exist. */
@@ -110,6 +115,15 @@ export const cellRoutes: FastifyPluginAsync<CellRoutesOptions> = async (
     }
     return options.service.query(CellQuerySchema.parse(request.body));
   });
+
+  const { detailService } = options;
+  if (detailService !== undefined) {
+    // Read on demand for a hovered or focused marker, so it is never cached.
+    app.get('/cells/detail', async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      return detailService.detail(AttributeCellDetailQuerySchema.parse(request.query));
+    });
+  }
 
   const { editService } = options;
   if (editService !== undefined) {

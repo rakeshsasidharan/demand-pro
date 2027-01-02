@@ -4,8 +4,10 @@ import {
   FLAG_ALL_OVERRIDDEN,
   FLAG_SOME_HELD,
   FLAG_SOME_OVERRIDDEN,
+  detailTitles,
   holdCoverage,
   markerTitles,
+  percentChange,
   overrideCoverage,
   stateWords,
 } from './cell_flags';
@@ -56,5 +58,79 @@ describe('cell flags', () => {
       'Override: 5',
       'Some cells below are held',
     ]);
+  });
+});
+
+describe('detail titles', () => {
+  const format = {
+    number: (value: number | null) => (value === null ? '—' : value.toLocaleString('en-US')),
+    date: () => '12 Dec',
+  };
+  const stamp = { user: 'Rakesh', at: '2026-12-12T09:00:00Z', reasonName: 'Promotion' };
+
+  it('writes the percentage from the baseline, and nothing without one', () => {
+    expect(percentChange(1250, 1100)).toBe('+13.6%');
+    expect(percentChange(900, 1000)).toBe('-10.0%');
+    expect(percentChange(5, 0)).toBeUndefined();
+    expect(percentChange(null, 10)).toBeUndefined();
+    expect(percentChange(10, null)).toBeUndefined();
+  });
+
+  it('describes an overridden leaf as in the UI spec', () => {
+    expect(
+      detailTitles(
+        {
+          leafCount: 1,
+          overriddenCount: 1,
+          heldCount: 0,
+          value: 1250,
+          baseline: 1100,
+          override: stamp,
+        },
+        format,
+      ),
+    ).toEqual(['Override: 1,250 (baseline 1,100, +13.6%) · Rakesh · 12 Dec · Promotion']);
+  });
+
+  it('drops what the server did not know', () => {
+    expect(
+      detailTitles(
+        {
+          leafCount: 1,
+          overriddenCount: 1,
+          heldCount: 0,
+          value: 10,
+          override: { user: null, at: null, reasonName: null },
+        },
+        format,
+      ),
+    ).toEqual(['Override: 10']);
+  });
+
+  it('counts the cells of a partly overridden or held aggregate', () => {
+    expect(
+      detailTitles({ leafCount: 26, overriddenCount: 4, heldCount: 4, value: 1 }, format),
+    ).toEqual(['Overrides on 4 of 26 cells', '4 of 26 cells held']);
+  });
+
+  it('says who held a held cell', () => {
+    expect(
+      detailTitles(
+        {
+          leafCount: 1,
+          overriddenCount: 0,
+          heldCount: 1,
+          value: 1,
+          hold: { user: 'Rakesh', at: 'x' },
+        },
+        format,
+      ),
+    ).toEqual(['Held: excluded from spreads · Rakesh · 12 Dec']);
+  });
+
+  it('has no lines for a cell without markers', () => {
+    expect(
+      detailTitles({ leafCount: 3, overriddenCount: 0, heldCount: 0, value: 1 }, format),
+    ).toEqual([]);
   });
 });

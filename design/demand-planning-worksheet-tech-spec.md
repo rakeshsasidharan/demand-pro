@@ -1191,6 +1191,17 @@ before it resolves or caches a scope, so the same set of values in any order
 is the same cell. Cell cache keys (§10.3), audit scopes (§4.3) and history
 queries use the same canonical form.
 
+`GET /cells/detail?scenarioId&worksheetId&measureId&periodId&path=<json>` answers
+what the override and hold tooltips (UI spec §4.4) say beyond `cellFlags`:
+`{ leafCount, overriddenCount, heldCount, value, baseline?, override?, hold? }`.
+The counts and `baseline` (the baseline measure over the same scope, only when a
+leaf is overridden) come from the scenario replica. `override` and `hold` are
+`{ user, at, reasonName? }` of the newest edit or hold in the cell's history
+(`null` where unknown); the history is read only when the cell has a marker. The
+grid calls it for a marked cell that has been hovered or focused for 250 ms, never
+for every visible cell, and keeps the answer while the cell's value and flags stay
+the same.
+
 ### 8.4 Cell edit
 
 ```ts

@@ -25,6 +25,7 @@ import { HoldGlyph, OverrideGlyph } from '../../components/cell_glyphs';
 import { ReasonForm } from '../../components/reason_form';
 import type { ReasonAnswer, ReasonChoice } from '../cell_editor';
 import { holdCoverage, markerTitles, overrideCoverage, stateWords } from '../cell_flags';
+import { useCellDetails, type CellDetailLoader } from '../cell_detail';
 import type { CellMenuAction, GridMenu } from '../cell_menu';
 import { TREE_COLUMN_KEY, type CellAddress, type RowReveal } from '../interaction_store';
 import { columnIndexOf, commandForKey, rowIndexOf, type GridCommand } from '../keyboard_navigation';
@@ -182,6 +183,12 @@ export interface WorksheetGridProps {
   readonly closedPeriodIds?: ReadonlySet<string> | undefined;
   /** The cell context menu (UI spec §5.3); without it the grid has none. */
   readonly menu?: GridMenu | undefined;
+  /**
+   * The tooltip lines of a marked cell with its override and hold detail (UI spec §4.4). Called
+   * only after a cell has been hovered or focused for a moment; without it the tooltips say what
+   * the `cellFlags` say.
+   */
+  readonly loadDetail?: CellDetailLoader | undefined;
 }
 
 const DIMENSION_COLOURS = [
@@ -399,6 +406,8 @@ interface ValueCellProps {
   readonly editor: CellEditorProps | undefined;
   readonly notice: GridNotice | undefined;
   readonly handlers: CellHandlers | undefined;
+  /** The tooltip lines with the override and hold detail, once the server has sent them. */
+  readonly detail: readonly string[] | undefined;
 }
 
 /** The inline editor: an `Input` in the cell. Enter and Tab save, Escape cancels. */
@@ -589,6 +598,7 @@ const ValueCell = memo(
     editor,
     notice,
     handlers,
+    detail,
   }: ValueCellProps) {
     const base =
       'group relative flex h-7 w-24 items-center justify-end border-r border-b px-2 text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
@@ -626,7 +636,7 @@ const ValueCell = memo(
     const title =
       [
         ...(why === undefined ? [] : [why]),
-        ...markerTitles(cell.flags, cell.text, cell.aggregate),
+        ...(detail ?? markerTitles(cell.flags, cell.text, cell.aggregate)),
       ].join(' · ') || undefined;
     const override = overrideCoverage(cell.flags);
     const hold = holdCoverage(cell.flags);
@@ -635,6 +645,7 @@ const ValueCell = memo(
       <div
         role="gridcell"
         {...position}
+        data-stamp={cell.flags === 0 ? undefined : `${String(cell.flags)}|${cell.text}`}
         aria-readonly={!cell.editable || cell.locked}
         aria-busy={cell.pending || undefined}
         title={title}
@@ -679,6 +690,7 @@ const ValueCell = memo(
     prev.inRange === next.inRange &&
     prev.notice === next.notice &&
     prev.handlers === next.handlers &&
+    prev.detail === next.detail &&
     prev.editor?.draft === next.editor?.draft &&
     prev.editor?.selectAll === next.editor?.selectAll &&
     prev.editor?.error === next.editor?.error &&
@@ -773,7 +785,9 @@ export function WorksheetGrid({
   editing,
   closedPeriodIds,
   menu,
+  loadDetail,
 }: WorksheetGridProps) {
+  const details = useCellDetails(loadDetail);
   const scrollRef = useRef<HTMLDivElement>(null);
   // The cell the context menu was opened on, and whether it is open.
   const [menuTarget, setMenuTarget] = useState<CellAddress | undefined>(undefined);
@@ -915,6 +929,17 @@ export function WorksheetGrid({
     },
     [takeFocus],
   );
+
+  /** A hover or focus on a marked cell asks for its override and hold detail after a rest. */
+  const probeDetail = (target: EventTarget) => {
+    const element = (target as HTMLElement).closest<HTMLElement>('[data-stamp]');
+    const address = element === null ? undefined : addressOfElement(element);
+    if (element === null || address === undefined) {
+      details.cancel();
+      return;
+    }
+    details.probe(address, element.dataset.stamp as string);
+  };
 
   const addressOf = useCallback((target: EventTarget): CellAddress | undefined => {
     const element = (target as HTMLElement).closest<HTMLElement>('[data-cell]');
@@ -1181,7 +1206,13 @@ export function WorksheetGrid({
       onKeyDown={handleKeyDown}
       onCopy={handleCopy}
       onPaste={handlePaste}
-      onFocus={handleFocus}
+      onFocus={(event) => {
+        handleFocus(event);
+        probeDetail(event.target);
+      }}
+      onBlur={details.cancel}
+      onPointerOver={(event) => probeDetail(event.target)}
+      onPointerLeave={details.cancel}
     >
       <div
         className="relative"
@@ -1326,6 +1357,14 @@ export function WorksheetGrid({
                               : undefined
                           }
                           handlers={editing === undefined ? undefined : cellHandlers}
+                          detail={
+                            cell === undefined || cell.flags === 0
+                              ? undefined
+                              : details.linesOf(
+                                  { rowKey: row.key, columnKey: column.key },
+                                  `${String(cell.flags)}|${cell.text}`,
+                                )
+                          }
                         />
                       );
                     })}
